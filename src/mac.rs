@@ -996,6 +996,7 @@ impl Controller {
         #[allow(deprecated)] // the replacement needs macOS 14
         NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
         window.makeKeyAndOrderFront(None);
+        window.makeFirstResponder(None); // not the Client ID box: its blinking caret costs more than the whole room
         self.ivars().settings.replace(Some(window));
     }
 

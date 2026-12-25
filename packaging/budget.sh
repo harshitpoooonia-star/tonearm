@@ -11,7 +11,7 @@ open /Applications/Tonearm.app; sleep 5
 app=$(pgrep -x tonearm)
 osascript -e 'tell application "System Events" to tell process "tonearm" to return name of windows & name of UI elements of window "Tonearm"' > dist/window.txt 2>&1 || true
 cat dist/window.txt; screencapture -x dist/window.png || true
-osascript -e 'tell application "System Events" to tell process "tonearm" to click button 1 of window "Tonearm"' || true
+osascript -e 'tell application "System Events" to tell process "tonearm" to click (first button of window "Tonearm" whose subrole is "AXCloseButton")' || true
 target/release/examples/fake_player tests/covers/sun.png 60 & sleep 10
 screencapture -x dist/playing.png || true
 a0=$(secs "$app"); d0=$(secs "$ws"); sleep 30; a1=$(secs "$app"); d1=$(secs "$ws")
