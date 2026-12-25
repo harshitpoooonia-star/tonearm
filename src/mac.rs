@@ -389,11 +389,21 @@ impl Player {
             return None;
         }
         let source = format!("with timeout of 3 seconds\ntell application id \"{}\"\n{what}\nend tell\nend timeout", self.id());
-        let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(&source))?;
-        let mut error = None;
-        let r = unsafe { script.executeAndReturnError(Some(&mut error)) };
-        error.is_none().then_some(r)
+        answer(&source)
     }
+}
+
+/// Nothing when the script fails, as when a player is open without a track. The library's own version of this call
+/// says there is always an answer, and ends the app when there isn't.
+fn answer(source: &str) -> Option<Retained<NSAppleEventDescriptor>> {
+    let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(source))?;
+    unsafe { msg_send![&script, executeAndReturnError: std::ptr::null_mut::<*mut NSDictionary>()] }
+}
+
+#[test]
+fn a_failing_script_is_no_answer() {
+    assert!(answer("error \"no track\"").is_none());
+    assert_eq!(answer("return 7").map(|d| d.int32Value()), Some(7));
 }
 
 enum Cover {

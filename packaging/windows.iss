@@ -2,7 +2,7 @@
 [Setup]
 AppId=Tonearm
 AppName=Tonearm
-AppVersion=0.4.0
+AppVersion=0.4.1
 AppPublisher=Tonearm
 DefaultDirName={localappdata}\Programs\Tonearm
 DisableProgramGroupPage=yes
