@@ -23,6 +23,7 @@ for k in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
 S
 swiftc -o "$t/click" "$t/click.swift"
 "$t/click" 512 548 0; sleep 6 # "Start Listening" on its welcome screen, on a 1024 x 768 display
+"$t/click" 325 620 0; sleep 6 # "Not Now" to its notifications
 screencapture -x dist/music-start.png
 music "set t to (add POSIX file \"$t/a.m4a\")
 set name of t to \"Real Pressing\"

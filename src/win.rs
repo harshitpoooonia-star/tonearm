@@ -21,7 +21,7 @@ use windows::Win32::Security::Credentials::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Web::Http::Filters::HttpBaseProtocolFilter;
 use windows::Web::Http::Headers::HttpCredentialsHeaderValue;
 use windows::Web::Http::{HttpClient, HttpMethod, HttpRequestMessage, HttpStringContent};
@@ -860,7 +860,8 @@ struct App {
     screen: Screen,
     media: Option<Media>,
     off: Vec<String>,
-    clicks: Option<HHOOK>,
+    /// The thread that listens for clicks.
+    clicks: Option<u32>,
     /// When the needle was last moved by hand, so the player's next word on it is heard at once.
     sought: Option<Instant>,
 }
@@ -912,9 +913,9 @@ impl App {
         // Watch the mouse only while the desktop itself has focus.
         let on_desktop = unsafe { is_shell(GetForegroundWindow()) };
         match (on_desktop, self.clicks) {
-            (true, None) => self.clicks = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), None, 0).ok() },
-            (false, Some(h)) => {
-                unsafe { _ = UnhookWindowsHookEx(h) };
+            (true, None) => self.clicks = listen(),
+            (false, Some(thread)) => {
+                unsafe { _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
                 self.clicks = None;
             }
             _ => {}
@@ -1048,6 +1049,23 @@ unsafe extern "system" fn on_window_event(_: HWINEVENTHOOK, _: u32, _: HWND, obj
     if object == OBJID_WINDOW.0 {
         post(MSG_WINDOWS, 0, 0);
     }
+}
+
+/// Listens for clicks on a thread that does nothing else. Windows drops a click, and in time the listener,
+/// when the answer takes too long, and the main thread is busy when it draws or asks a player something.
+fn listen() -> Option<u32> {
+    let (tell, hear) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        let mut msg = MSG::default();
+        _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE); // gives the thread its queue, so it can be told to stop
+        let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), None, 0).ok();
+        _ = tell.send(hook.map(|_| GetCurrentThreadId()));
+        if let Some(hook) = hook {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {}
+            _ = UnhookWindowsHookEx(hook);
+        }
+    });
+    hear.recv().ok().flatten()
 }
 
 unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {

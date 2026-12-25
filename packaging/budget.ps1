@@ -34,11 +34,11 @@ Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll", CharSe
 function Click($x, $y) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $s = [Math]::Max($b.Width / 2880, $b.Height / 1800)
   [W.U]::SetCursorPos([int]($x * $s + ($b.Width - 2880 * $s) / 2), [int]($y * $s + ($b.Height - 1800 * $s) / 2)) | Out-Null
-  [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
+  [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
 }
 # the build machine's own notice about its paging file likes to sit on the record
 [W.U]::PostMessage([W.U]::FindWindow('#32770', 'System Properties'), 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep 1
-Click 1400 1500; Click 1412 1062; Click 1300 1000 # bare desk to give the desktop the focus, late on the needle's path, the record
+Click 1400 1500; foreach ($i in 1..5) { Click 1412 1062; Click 1300 1000 } # bare desk to give the desktop the focus, late on the needle's path, the record
 $heard = Get-Content dist\player.txt
 Stop-Process $player; Start-Sleep 6
 $a = Cpu $app; Start-Sleep 20; $rest = (Cpu $app) - $a
@@ -53,5 +53,5 @@ if ($cpu -gt 0.1 -or $sys -gt 1 -or $mb -gt 60 -or $rest -gt 0.02) { throw 'over
 # Some server versions of Windows have no media controls at all; then nothing below can be tried.
 if (-not ($heard -match '^session')) { "::warning::NOT CHECKED with music: this Windows shows no player to any app" | Tee-Object dist\budget.txt -Append; exit 0 }
 if (-not (Lit 'playing')) { throw 'the cover never appeared' }
-if (-not ($heard -match '^seek 1[5-9]\d')) { throw 'a click on the needle path did not reach the player' }
-if (-not ($heard -match '^button')) { throw 'a click on the record did not reach the player' }
+if (@($heard -match '^seek 1[5-9]\d').Count -ne 5) { throw 'a click on the needle path did not reach the player' }
+if (@($heard -match '^button').Count -ne 5) { throw 'a click on the record did not reach the player' }
