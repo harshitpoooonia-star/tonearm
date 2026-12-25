@@ -28,7 +28,7 @@ pub type Values = [u8; ROWS.len()];
 pub const ROWS: [Row; 8] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
-    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net." },
+    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "Looks them up at lrclib.net by title, artist and length, unless the player shares its own." },
     Row { key: "Lamp", label: "Lamp", options: ON_OFF, default: 1, note: "" },
     Row { key: "Pile", label: "Pile up played records", options: ON_OFF, default: 1, note: "" },
     Row { key: "OwnWallpaper", label: "Keep my own wallpaper", options: ON_OFF, default: 0, note: "" },

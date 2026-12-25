@@ -62,14 +62,48 @@ pub fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
     unsafe { CGImage::new(p.w, p.h, 8, 32, p.w * 4, Some(&space), info, Some(&provider), std::ptr::null(), true, CGColorRenderingIntent::RenderingIntentDefault) }
 }
 
-fn put(layer: &CALayer, image: &CGImage, fade: f64) {
+#[link(name = "IOSurface", kind = "framework")]
+unsafe extern "C" {}
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGColorSpaceCopyPropertyList(space: *const CGColorSpace) -> *mut AnyObject;
+}
+
+/// A picture in memory shared with the window server. Of a plain image Core Animation would draw itself a second copy,
+/// which costs more time than everything else a playing record does, and 20 MB for the room.
+fn surface(p: &Picture) -> Option<Retained<AnyObject>> {
+    let keys = [ns_string!("IOSurfaceWidth"), ns_string!("IOSurfaceHeight"), ns_string!("IOSurfaceBytesPerElement"), ns_string!("IOSurfacePixelFormat")];
+    let values = [p.w, p.h, 4, u32::from_be_bytes(*b"BGRA") as usize].map(NSNumber::new_usize);
+    let is = NSDictionary::from_retained_objects(&keys, &values);
+    let space = unsafe { CGColorSpace::with_name(Some(kCGColorSpaceSRGB)) }?;
+    unsafe {
+        let s: Option<Retained<AnyObject>> = msg_send![msg_send![objc2::class!(IOSurface), alloc], initWithProperties: &*is];
+        let s = s?;
+        if let Some(srgb) = Retained::from_raw(CGColorSpaceCopyPropertyList(&*space)) {
+            let _: () = msg_send![&s, setAttachment: &*srgb, forKey: ns_string!("IOSurfaceColorSpace")];
+        }
+        let locked: i32 = msg_send![&s, lockWithOptions: 0u32, seed: std::ptr::null_mut::<u32>()];
+        if locked != 0 {
+            return None;
+        }
+        let to: *mut std::ffi::c_void = msg_send![&s, baseAddress];
+        let row: isize = msg_send![&s, bytesPerRow];
+        for (y, line) in p.bgra.chunks_exact(p.w * 4).enumerate() {
+            std::ptr::copy_nonoverlapping(line.as_ptr(), to.cast::<u8>().add(y * row as usize), line.len());
+        }
+        let _: i32 = msg_send![&s, unlockWithOptions: 0u32, seed: std::ptr::null_mut::<u32>()];
+        Some(s)
+    }
+}
+
+fn put(layer: &CALayer, image: &AnyObject, fade: f64) {
     if fade > 0.0 && unsafe { layer.contents() }.is_some() {
         let t = CATransition::new();
         t.setType(unsafe { kCATransitionFade });
         t.setDuration(fade);
         layer.addAnimation_forKey(&t, Some(ns_string!("fade")));
     }
-    unsafe { layer.setContents(Some(image.as_ref())) };
+    unsafe { layer.setContents(Some(image)) };
 }
 
 fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
@@ -153,11 +187,11 @@ impl Display {
         let (k, x, y) = fit(frame.size.width, frame.size.height);
         let root = CALayer::new();
         root.setFrame(rect(0.0, 0.0, frame.size.width, frame.size.height));
-        root.setMasksToBounds(true);
         // The room counts pixels from the top. Not set on the root, where AppKit manages it.
         let flip = CALayer::new();
         flip.setFrame(root.bounds());
         flip.setGeometryFlipped(true);
+        flip.setMasksToBounds(true); // nor this: AppKit would switch it off
         root.addSublayer(&flip);
         let room = CALayer::new();
         room.setAnchorPoint(CGPoint::new(0.0, 0.0));
@@ -193,7 +227,7 @@ const TURN: &str = "transform.rotation.z";
 
 impl Stage for Screen {
     fn room(&mut self, r: &Room) {
-        let (Some(back), Some(label), Some(spindle)) = (image(&r.back), image(&r.label), image(&r.spindle)) else { return };
+        let (Some(back), Some(label), Some(spindle)) = (surface(&r.back), surface(&r.label), surface(&r.spindle)) else { return };
         plainly(|| {
             for d in &self.displays {
                 put(&d.back, &back, 0.8);
@@ -204,7 +238,7 @@ impl Stage for Screen {
     }
 
     fn arm(&mut self, p: &Picture, quick: bool) {
-        let Some(arm) = image(p) else { return };
+        let Some(arm) = surface(p) else { return };
         plainly(|| self.displays.iter().for_each(|d| put(&d.arm, &arm, if quick { 0.06 } else { 0.5 })));
     }
 
@@ -213,14 +247,14 @@ impl Stage for Screen {
     }
 
     fn lyric(&mut self, p: Option<&Picture>) {
-        let words = p.and_then(image);
+        let words = p.and_then(surface);
         plainly(|| {
             for d in &self.displays {
                 let t = CATransition::new();
                 t.setType(unsafe { kCATransitionFade });
                 t.setDuration(0.25);
                 d.lyric.addAnimation_forKey(&t, Some(ns_string!("fade")));
-                unsafe { d.lyric.setContents(words.as_deref().map(|w| w.as_ref())) };
+                unsafe { d.lyric.setContents(words.as_deref()) };
             }
         });
     }
@@ -574,13 +608,7 @@ impl App {
     }
 
     fn rebuild(&mut self, mtm: MainThreadMarker) {
-        for d in self.screen.displays.drain(..) {
-            if d.inside {
-                d.view.removeFromSuperview();
-            } else {
-                d.window.close();
-            }
-        }
+        let old = std::mem::take(&mut self.screen.displays);
         let (desk, _) = self.placed;
         let inside = self.window.as_ref().and_then(Window::room).and_then(|(v, r)| Display::within(&v, r, mtm));
         self.screen.displays.extend(inside);
@@ -589,6 +617,14 @@ impl App {
         }
         if !self.screen.displays.is_empty() {
             self.deck.redraw(clock(), &mut self.screen);
+        }
+        // only now, so the desktop is never bare
+        for d in old {
+            if d.inside {
+                d.view.removeFromSuperview();
+            } else {
+                d.window.close();
+            }
         }
         self.deck.cover(self.screen.displays.is_empty(), clock(), &mut self.screen);
     }

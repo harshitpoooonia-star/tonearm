@@ -196,6 +196,9 @@ impl Window {
             let c = CreateWindowExW(Default::default(), class, &HSTRING::from(&i.text), style, x, y, w, h, Some(self.h), Some(HMENU((ID + i.id) as _)), Some(GetModuleHandleW(None)?.into()), None)?;
             SetWindowLongPtrW(c, GWLP_USERDATA, mark);
             send(c, WM_SETFONT, self.fonts[font].0 as usize, 0);
+            if i.kind == Kind::Field {
+                send(c, 0x1501, 1, w!("Client ID").0 as isize); // EM_SETCUEBANNER
+            }
             Ok(c)
         }
     }

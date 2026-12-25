@@ -922,8 +922,9 @@ impl App {
     fn rebuild(&mut self) {
         match Screen::new(&self.off, self.placed.0, self.placed.1) {
             Ok(s) => {
-                self.screen = s;
+                let old = std::mem::replace(&mut self.screen, s);
                 self.deck.redraw(clock(), &mut self.screen);
+                drop(old); // only now, so the desktop is never bare
                 self.windows_moved();
             }
             Err(e) => {
