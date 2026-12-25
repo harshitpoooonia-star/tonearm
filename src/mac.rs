@@ -5,9 +5,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFData, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
 use objc2_foundation::*;
+use objc2_io_surface::*;
 use objc2_quartz_core::*;
 use tonearm::{apple, deck::*, light::Art, log::log, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
 use std::alloc::{self, GlobalAlloc, Layout};
@@ -86,25 +87,40 @@ fn plainly(f: impl FnOnce()) {
 }
 
 fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
-    unsafe extern "C-unwind" fn done(pixels: *mut c_void, _: NonNull<c_void>, _: usize) {
-        drop(unsafe { Box::from_raw(pixels as *mut Vec<u8>) });
-    }
-    let pixels = Box::new(p.bgra.clone());
-    let (data, size) = (pixels.as_ptr(), pixels.len());
-    let provider = unsafe { CGDataProvider::with_data(Box::into_raw(pixels) as _, data as _, size, Some(done)) }?;
+    let data = CFData::from_bytes(&p.bgra);
+    let provider = CGDataProvider::with_cf_data(Some(&data))?;
     let space = unsafe { CGColorSpace::with_name(Some(kCGColorSpaceSRGB)) }?;
     let info = CGBitmapInfo(CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0);
     unsafe { CGImage::new(p.w, p.h, 8, 32, p.w * 4, Some(&space), info, Some(&provider), std::ptr::null(), true, CGColorRenderingIntent::RenderingIntentDefault) }
 }
 
-fn put(layer: &CALayer, image: &CGImage, fade: f64) {
+/// The same for the whole room, 20 MB, in memory that the window server reads too. Of a `CGImage` macOS 26 keeps a second copy.
+fn shared(p: &Picture) -> Option<Retained<IOSurface>> {
+    let n = |v: usize| NSNumber::new_usize(v);
+    unsafe {
+        let keys = [IOSurfacePropertyKeyWidth, IOSurfacePropertyKeyHeight, IOSurfacePropertyKeyBytesPerElement, IOSurfacePropertyKeyPixelFormat];
+        let (w, h, bytes, bgra) = (n(p.w), n(p.h), n(4), n(u32::from_be_bytes(*b"BGRA") as usize));
+        let s = IOSurface::initWithProperties(IOSurface::alloc(), &NSDictionary::from_slices(&keys, &[w.as_ref(), h.as_ref(), bytes.as_ref(), bgra.as_ref()]))?;
+        let string = |s: &'static CFString| &*(s as *const CFString as *const NSString); // the same object under two names
+        s.setAttachment_forKey(string(kCGColorSpaceSRGB), string(kIOSurfaceColorSpace));
+        if s.lockWithOptions_seed(IOSurfaceLockOptions::empty(), std::ptr::null_mut()) != 0 {
+            return None;
+        }
+        let (to, row) = (s.baseAddress().as_ptr() as *mut u8, s.bytesPerRow() as usize);
+        p.bgra.chunks_exact(p.w * 4).enumerate().for_each(|(y, line)| line.as_ptr().copy_to_nonoverlapping(to.add(y * row), line.len()));
+        s.unlockWithOptions_seed(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
+        Some(s)
+    }
+}
+
+fn put(layer: &CALayer, image: &AnyObject, fade: f64) {
     if fade > 0.0 && unsafe { layer.contents() }.is_some() {
         let t = CATransition::new();
         t.setType(unsafe { kCATransitionFade });
         t.setDuration(fade);
         layer.addAnimation_forKey(&t, Some(ns_string!("fade")));
     }
-    unsafe { layer.setContents(Some(image.as_ref())) };
+    unsafe { layer.setContents(Some(image)) };
 }
 
 fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
@@ -238,19 +254,19 @@ const TURN: &str = "transform.rotation.z";
 
 impl Stage for Screen {
     fn room(&mut self, r: &Room) {
-        let (Some(back), Some(label), Some(spindle)) = (image(&r.back), image(&r.label), image(&r.spindle)) else { return };
+        let (Some(back), Some(label), Some(spindle)) = (shared(&r.back), image(&r.label), image(&r.spindle)) else { return };
         plainly(|| {
             for d in &self.displays {
                 put(&d.back, &back, 0.8);
-                put(&d.label, &label, 0.8);
-                put(&d.spindle, &spindle, 0.8);
+                put(&d.label, (*label).as_ref(), 0.8);
+                put(&d.spindle, (*spindle).as_ref(), 0.8);
             }
         });
     }
 
     fn arm(&mut self, p: &Picture, quick: bool) {
         let Some(arm) = image(p) else { return };
-        plainly(|| self.displays.iter().for_each(|d| put(&d.arm, &arm, if quick { 0.06 } else { 0.5 })));
+        plainly(|| self.displays.iter().for_each(|d| put(&d.arm, (*arm).as_ref(), if quick { 0.06 } else { 0.5 })));
     }
 
     fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8> {
