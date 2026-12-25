@@ -11,28 +11,19 @@ say -o "$t/a.aiff" "$(yes 'round and round it goes' | head -60)"
 afconvert -f m4af -d aac "$t/a.aiff" "$t/a.m4a"
 music() { osascript -e 'with timeout of 40 seconds' -e "tell application \"Music\"" -e "$1" -e 'end tell' -e 'end timeout'; }
 open -a Music; sleep 12
-for i in 1 2 3 4; do # its welcome screens
-  screencapture -x "dist/music-start-$i.png"
-  osascript -e 'tell application "System Events" to tell process "Music"
-    set seen to {}
-    repeat with w in windows
-      set end of seen to name of w
-      repeat with e in (entire contents of w)
-        try
-          if role of e is "AXButton" then
-            set end of seen to (name of e as text)
-            if name of e is in {"Start Listening", "Continue", "Not Now", "Agree", "Get Started"} then
-              click e
-              return "clicked " & name of e
-            end if
-          end if
-        end try
-      end repeat
-    end repeat
-    return seen
-  end tell' || true
-  sleep 3
-done
+cat > "$t/click.swift" <<'S'
+import AppKit
+let b = CGDisplayBounds(CGMainDisplayID()), s = max(b.width / 2880, b.height / 1800)
+let v = CommandLine.arguments.dropFirst().map { Double($0)! }
+// a place in Tonearm's room, or with a third number a place on the screen
+let p = v.count > 2 ? CGPoint(x: v[0], y: v[1]) : CGPoint(x: v[0] * s + (b.width - 2880 * s) / 2, y: v[1] * s + (b.height - 1800 * s) / 2)
+for k in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    CGEvent(mouseEventSource: nil, mouseType: k, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(100_000)
+}
+S
+swiftc -o "$t/click" "$t/click.swift"
+"$t/click" 512 548 0; sleep 6 # "Start Listening" on its welcome screen, on a 1024 x 768 display
+screencapture -x dist/music-start.png
 music "set t to (add POSIX file \"$t/a.m4a\")
 set name of t to \"Real Pressing\"
 set artist of t to \"Somebody\"
@@ -42,16 +33,6 @@ osascript -e 'tell application "System Events" to set visible of process "Music"
 sleep 3; open dist/Tonearm.app; sleep 10
 screencapture -x dist/music.png
 echo "length $(music 'get duration of current track')  before: $(music 'get player position') $(music 'get player state')"
-cat > "$t/click.swift" <<'S'
-import AppKit
-let b = CGDisplayBounds(CGMainDisplayID()), s = max(b.width / 2880, b.height / 1800)
-let v = CommandLine.arguments.dropFirst().map { Double($0)! }
-let p = CGPoint(x: v[0] * s + (b.width - 2880 * s) / 2, y: v[1] * s + (b.height - 1800 * s) / 2)
-for k in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    CGEvent(mouseEventSource: nil, mouseType: k, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(100_000)
-}
-S
-swiftc -o "$t/click" "$t/click.swift"
 "$t/click" 1412 1062; sleep 2; at=$(music 'get player position'); len=$(music 'get duration of current track')
 "$t/click" 1300 1000; sleep 2; state=$(music 'get player state')
 echo "after the needle: $at of $len, after the record: $state"
