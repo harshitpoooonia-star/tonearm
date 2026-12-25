@@ -172,7 +172,8 @@ impl Screen {
             turn.SetCenterY2(LABEL_SIZE as f32 / 2.0)?;
             let mut animate = BOOL(1);
             _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut animate as _), Default::default());
-            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], missing: false, windowed, singing: false, still: !animate.as_bool(), angle: 0.0, since: None };
+            log(&format!("animations allowed by Windows: {}", animate.as_bool()));
+            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], missing: false, windowed, singing: false, still: !animate.as_bool() || std::env::var("TONEARM_TEST").is_ok_and(|t| t == "still"), angle: 0.0, since: None };
             // Explorer may not have a desktop yet, as when everything starts at login.
             let place = if windowed { Ok((HWND::default(), None)) } else { desktop() };
             for (area, name) in monitors().into_iter().take(if hidden { 0 } else if windowed { 1 } else { usize::MAX }) {
@@ -360,8 +361,21 @@ impl Screen {
         unsafe {
             if on && !self.still {
                 let a = self.comp.CreateAnimation()?;
-                a.AddCubic(0.0, self.angle, SPEED, 0.0, 0.0)?;
+                let test = std::env::var("TONEARM_TEST").unwrap_or_default();
+                if let Some(n) = test.strip_prefix("step").and_then(|n| n.parse::<u32>().ok()) {
+                    let count = (1.8 * n as f64).round() as u32;
+                    for i in 0..count {
+                        a.AddCubic(1.8 * i as f64 / count as f64, self.angle + 360.0 * i as f32 / count as f32, 0.0, 0.0, 0.0)?;
+                    }
+                } else {
+                    a.AddCubic(0.0, self.angle, SPEED, 0.0, 0.0)?;
+                }
                 a.AddRepeat(1.8, 1.8)?;
+                if test == "tiny" {
+                    for d in &self.displays {
+                        d.label.SetClip2(&windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F { left: 300.0, top: 188.0, right: 308.0, bottom: 196.0 })?;
+                    }
+                }
                 self.turn.SetAngle(&a)?;
                 self.since = Some(Instant::now());
             } else {
