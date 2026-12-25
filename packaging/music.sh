@@ -11,6 +11,28 @@ say -o "$t/a.aiff" "$(yes 'round and round it goes' | head -60)"
 afconvert -f m4af -d aac "$t/a.aiff" "$t/a.m4a"
 music() { osascript -e 'with timeout of 40 seconds' -e "tell application \"Music\"" -e "$1" -e 'end tell' -e 'end timeout'; }
 open -a Music; sleep 12
+for i in 1 2 3 4; do # its welcome screens
+  screencapture -x "dist/music-start-$i.png"
+  osascript -e 'tell application "System Events" to tell process "Music"
+    set seen to {}
+    repeat with w in windows
+      set end of seen to name of w
+      repeat with e in (entire contents of w)
+        try
+          if role of e is "AXButton" then
+            set end of seen to (name of e as text)
+            if name of e is in {"Start Listening", "Continue", "Not Now", "Agree", "Get Started"} then
+              click e
+              return "clicked " & name of e
+            end if
+          end if
+        end try
+      end repeat
+    end repeat
+    return seen
+  end tell' || true
+  sleep 3
+done
 music "set t to (add POSIX file \"$t/a.m4a\")
 set name of t to \"Real Pressing\"
 set artist of t to \"Somebody\"

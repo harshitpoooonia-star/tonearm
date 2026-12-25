@@ -36,6 +36,8 @@ function Click($x, $y) {
   [W.U]::SetCursorPos([int]($x * $s + ($b.Width - 2880 * $s) / 2), [int]($y * $s + ($b.Height - 1800 * $s) / 2)) | Out-Null
   [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
 }
+# the build machine's own notice about its paging file likes to sit on the record
+[W.U]::PostMessage([W.U]::FindWindow('#32770', 'System Properties'), 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep 1
 Click 1400 1500; Click 1412 1062; Click 1300 1000 # bare desk to give the desktop the focus, late on the needle's path, the record
 $heard = Get-Content dist\player.txt
 Stop-Process $player; Start-Sleep 6
