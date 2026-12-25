@@ -1,39 +1,77 @@
 # Tonearm
 
-A turntable on your desktop, lit by the album you are playing. Windows 10/11 and macOS 13+.
+A turntable on your desktop, lit by the album you are playing.
 
-- The cover is a light source: its four quarters light the desk, its two main colours light the wall.
-- Three rooms: night, morning and a listening bar.
-- Played records pile up on the desk, the last five covers, newest on top. Play one again and it comes off the pile.
-- Synced lyrics on the wall, in a colour that reads in the room's light. Off until you turn them on.
-- Click the strip the needle travels along to put it down there: the track jumps to that moment.
-- Click the record to play or pause, the sleeve to skip, the lamp to switch it.
-- The tray or menu bar icon has the player buttons and Settings: room, strength of the cover light, lyrics, lamp,
-  pile, your own wallpaper behind the turntable, which displays, open at login.
-- Windows: any player that shows up in the system media controls. Mac: Spotify and Apple Music.
-- Covers come from the player: Spotify's own cover, Apple Music's own picture, or Apple's public catalogue when the
-  Music app has none.
-- Lyrics come from the Music app on the Mac when a track has timed lyrics saved in it, otherwise from
-  [lrclib.net](https://lrclib.net). Neither Spotify nor Apple lets other apps read their own synced lyrics.
-- Optional: control Spotify on your phone or speakers too. Needs Premium and your own free app in
-  [Spotify's dashboard](https://developer.spotify.com/dashboard) with the redirect address
-  `http://127.0.0.1:8000/callback`; paste its Client ID in Settings. Commands go this way only when the player on this
-  computer can't do them. On Windows it also fetches the 640 pixel cover for the sleeve, because Spotify gives the
-  system one of 233. The light, the label and the small covers on the pile use the system's picture. Spotify ends each sign-in after six
-  months. The sign-in is kept in Windows Credential Manager or the Mac keychain.
-- No account needed and no telemetry. It only goes online for covers on the Mac (Spotify's link, or artist and title to
-  Apple's catalogue) and, with lyrics on, to send artist, title and length to lrclib.net.
-  With Spotify connected, it also sends your commands to Spotify and, on Windows,
-  asks it for the current cover.
+**[Download for Windows](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.exe)** (15 MB, Windows 10 or 11, 64-bit)
+&nbsp;·&nbsp;
+**[Download for Mac](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-mac.zip)** (27 MB, macOS 13 or later, Apple silicon or Intel)
+
+![A record playing on a walnut desk, the wall glowing in the colours of its cover, played records piled at the side](docs/night.jpg)
+
+| Morning | Listening bar |
+|---|---|
+| ![The morning room, sunlight from a window on the wall](docs/morning.jpg) | ![The listening bar, a black turntable and bottles in front of a slatted wall](docs/bar.jpg) |
 
 ## Install
 
-The builds are not signed with a paid certificate, so both systems warn the first time.
+Tonearm is not signed with a paid certificate, so both systems warn you the first time you open it.
 
-- Windows 10 or 11, 64-bit: run `Tonearm.exe`. If SmartScreen stops it: More info, Run anyway.
-- macOS 13 or later, Apple silicon or Intel: unzip, move Tonearm to Applications and open it. macOS refuses once. Then
-  open System Settings, Privacy & Security, scroll down and click Open Anyway. (On macOS 13 and 14, right-click the
-  app and choose Open.) When it asks to control Spotify or Music, choose Allow: that is how it sees what is playing.
+**Windows**
+
+1. Run `Tonearm.exe`. There is nothing to install.
+2. If SmartScreen appears, click More info, then Run anyway.
+
+**Mac**
+
+1. Unzip `Tonearm-mac.zip`, move Tonearm to Applications and open it. macOS blocks it once.
+2. Open System Settings > Privacy & Security, scroll down and click **Open Anyway**. On macOS 13 or 14, right-click the
+   app and choose Open instead.
+3. When it asks to control Spotify or Music, click **Allow**. That is how it sees what is playing.
+
+Then play something. Tonearm lives in the tray on Windows and in the menu bar on the Mac: Settings and Quit are there.
+
+## What it does
+
+- **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
+- **Three rooms:** night, morning and a listening bar. Or keep your own wallpaper behind the turntable.
+- **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and
+  the track jumps to that moment.
+- **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
+- **Synced lyrics on the wall**, if you turn them on in Settings.
+- **Works with** any Windows player that shows up in the system media controls, and with Spotify and Apple Music on the Mac.
+
+| On macOS | On Windows |
+|---|---|
+| ![Tonearm behind the Dock on a Mac](docs/mac.jpg) | ![Tonearm behind the desktop icons on Windows](docs/windows.jpg) |
+
+## Privacy
+
+No account needed and no telemetry. It goes online only for:
+
+- **Covers on the Mac:** Spotify's own link or, when the Music app has no picture, a search of Apple's catalogue by artist and title.
+- **Lyrics, off by default:** artist, title and length go to [lrclib.net](https://lrclib.net), unless the Mac's Music app has
+  timed lyrics saved in the track. Spotify and Apple don't let other apps read their synced lyrics.
+- **Spotify on other devices, off by default:** see below.
+
+<details>
+<summary><b>Control Spotify on your phone or speakers</b> (optional, needs Premium)</summary>
+
+1. Create an app in [Spotify's dashboard](https://developer.spotify.com/dashboard) with the redirect address
+   `http://127.0.0.1:8000/callback`.
+2. Paste its Client ID in Tonearm's Settings and press Connect.
+
+It is used only when the player on this computer can't do what you asked. On Windows it also fetches a sharper cover for
+the sleeve, 640 pixels instead of 233. The sign-in is kept in Windows Credential Manager or the Mac keychain, and Spotify
+ends it after six months.
+</details>
+
+## What has been tested
+
+| Tested on build machines | Not tested yet |
+|---|---|
+| macOS 15, Apple silicon: Apple Music playing, cover, light, jumping and pausing by click | Spotify, on any system |
+| Windows Server 2025 (the Windows 11 desktop): a test player, cover, light, pile, settings and clicks | Lyrics inside the apps |
+| Windows Server 2022: starts, draws and opens Settings, no music | Windows 10 PCs, Intel Macs, large displays |
 
 ## Why it is light
 
@@ -42,7 +80,7 @@ album only needs a weighted sum of those layers: one short burst of work per tra
 the record. In a 3:30 track the app wakes 37 times, only to move the arm, plus once per line if lyrics are on. Once
 the arm is parked or the desktop is covered it does not wake at all. `cargo run --release --example cost` (add
 `-- lyrics`) measures the shared core on Linux: about 1 s of CPU per track, 0.45% of one core, with or without lyrics.
-Peak memory there is about 71 MB, over the 60 MB goal. 
+Peak memory there is about 71 MB, over the 60 MB goal.
 
 Measured by CI on build machines with a 1024 x 768 display and a test track playing:
 
@@ -51,7 +89,7 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
 | Windows Server 2025 (the Windows 11 desktop) | up to 0.03% | up to 0.16% | 7 to 8 MB |
 | macOS 15, Apple silicon | 0.03 to 0.05% | 0.26 to 0.39% | 31 to 37 MB |
 
-Not covered: a real Windows 10 PC, an Intel Mac, large displays, and Spotify itself.
+## For developers
 
 | Path | What it is |
 |---|---|
@@ -64,7 +102,7 @@ Not covered: a real Windows 10 PC, an Intel Mac, large displays, and Spotify its
 | `src/win.rs`, `src/mac.rs` | The two native apps |
 | `preview/` | The same core compiled for the browser |
 
-## Build
+### Build
 
     cargo test --release
     cargo build --release                                  # Windows
