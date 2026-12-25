@@ -5,12 +5,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_core_foundation::{CFData, CFRetained, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_quartz_core::*;
 use tonearm::{apple, deck::*, light::Art, log::log, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use std::alloc::{self, GlobalAlloc, Layout};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
@@ -18,6 +20,38 @@ use std::time::Duration;
 
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
+
+// ---------------------------------------------------------------- memory
+
+/// Pictures go straight to the system and back. macOS 26 keeps large freed blocks and counts them as the app's: 27 to 71 MB here.
+struct Memory;
+
+#[global_allocator]
+static MEMORY: Memory = Memory;
+
+const LARGE: usize = 1 << 20;
+
+unsafe extern "C" {
+    fn mmap(at: *mut c_void, size: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut c_void;
+    fn munmap(at: *mut c_void, size: usize) -> i32;
+}
+
+unsafe impl GlobalAlloc for Memory {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if l.size() < LARGE {
+            return unsafe { alloc::System.alloc(l) };
+        }
+        // readable and writable, private and anonymous; pages are 4096 bytes or more, which no type here exceeds
+        let p = unsafe { mmap(std::ptr::null_mut(), l.size(), 3, 0x1002, -1, 0) };
+        if p as isize == -1 { std::ptr::null_mut() } else { p as _ }
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        if l.size() < LARGE { unsafe { alloc::System.alloc_zeroed(l) } } else { unsafe { self.alloc(l) } }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if l.size() < LARGE { unsafe { alloc::System.dealloc(p, l) } } else { unsafe { munmap(p as _, l.size()) }; }
+    }
+}
 
 // ---------------------------------------------------------------- drawing
 
@@ -52,8 +86,12 @@ fn plainly(f: impl FnOnce()) {
 }
 
 fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
-    let data = CFData::from_bytes(&p.bgra);
-    let provider = CGDataProvider::with_cf_data(Some(&data))?;
+    unsafe extern "C-unwind" fn done(pixels: *mut c_void, _: NonNull<c_void>, _: usize) {
+        drop(unsafe { Box::from_raw(pixels as *mut Vec<u8>) });
+    }
+    let pixels = Box::new(p.bgra.clone());
+    let (data, size) = (pixels.as_ptr(), pixels.len());
+    let provider = unsafe { CGDataProvider::with_data(Box::into_raw(pixels) as _, data as _, size, Some(done)) }?;
     let space = unsafe { CGColorSpace::with_name(Some(kCGColorSpaceSRGB)) }?;
     let info = CGBitmapInfo(CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0);
     unsafe { CGImage::new(p.w, p.h, 8, 32, p.w * 4, Some(&space), info, Some(&provider), std::ptr::null(), true, CGColorRenderingIntent::RenderingIntentDefault) }
