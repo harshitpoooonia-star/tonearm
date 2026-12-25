@@ -1,0 +1,522 @@
+//! Decides what to draw and, more importantly, when to do nothing. Shared by both systems.
+use crate::light::{Art, Glow, glow};
+use crate::lyrics::{self, Lines};
+use crate::room::*;
+use crate::scene::*;
+use crate::settings::*;
+use std::time::Duration;
+
+/// Time since the app started. The deck never reads a clock itself, so tests and the web preview bring their own.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clock() -> Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// What the player says right now.
+#[derive(Clone, Default)]
+pub struct Track {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// Lyrics the player itself handed over, if any. Only useful when they carry times.
+    pub words: String,
+    /// Identifies the picture, so the same cover is never mixed twice.
+    pub art_id: u64,
+    pub art: Option<Art>,
+    pub playing: bool,
+    pub position: Duration,
+    pub length: Duration,
+}
+
+impl Track {
+    pub fn name(&self) -> String {
+        if self.artist.is_empty() { self.title.clone() } else { format!("{} - {}", self.title, self.artist) }
+    }
+}
+
+/// The window system's side. Nothing here may start a timer or loop of its own.
+pub trait Stage {
+    fn room(&mut self, room: &Room);
+    fn arm(&mut self, arm: &Picture, quick: bool);
+    /// The system's own text drawing: `line` large, `next` smaller and greyer below it, centred, white on black,
+    /// `LYRIC_SIZE` pixels, one byte each. `size` is the height of the large letters.
+    fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8>;
+    /// The lettering for the wall, or nothing.
+    fn lyric(&mut self, p: Option<&Picture>);
+    /// Handed to the system compositor, which turns the label without waking the app.
+    fn spin(&mut self, on: bool);
+    /// One timer. `None` means sleep until the player or the user does something.
+    fn wake(&mut self, after: Option<Duration>);
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Touch {
+    PlayPause,
+    Next,
+    Lamp,
+    /// The needle, set down this far (0..1) into the track.
+    Seek(f32),
+}
+
+/// How far into the track (0..1) the needle stands at this point, if it can reach it.
+pub fn groove(x: f64, y: f64) -> Option<f32> {
+    // From scene/room.py, in metres and degrees. A pose is one degree, so the poses give the angle.
+    const PIVOT: (f64, f64) = (0.165, 0.105);
+    const CENTRE: (f64, f64) = (-0.045, -0.005);
+    const NEEDLE: f64 = 0.243;
+    const REST: f64 = 44.7;
+    const REACH: f64 = 0.016;
+    let (u, v) = project(&invert(&square_to_quad(&RECORD)), x, y);
+    let (dx, dy) = ((u - 0.5) * 0.3 + CENTRE.0 - PIVOT.0, (0.5 - v) * 0.3 + CENTRE.1 - PIVOT.1);
+    let towards = (CENTRE.1 - PIVOT.1).atan2(CENTRE.0 - PIVOT.0);
+    let turned = (dy.atan2(dx) - towards).to_degrees().rem_euclid(360.0);
+    let done = (REST - turned - LEAD_IN as f64) / (POSES - 1 - LEAD_IN) as f64;
+    ((dx.hypot(dy) - NEEDLE).abs() < REACH && (-0.04..1.04).contains(&done)).then_some(done.clamp(0.0, 1.0) as f32)
+}
+
+/// What a click at this point of the room means.
+pub fn touch(x: f64, y: f64) -> Option<Touch> {
+    let lamp = x >= LAMP[0].0 as f64 && x <= LAMP[1].0 as f64 && y >= LAMP[0].1 as f64 && y <= LAMP[1].1 as f64;
+    if lamp {
+        Some(Touch::Lamp)
+    } else if let Some(done) = groove(x, y) {
+        Some(Touch::Seek(done))
+    } else if inside(&RECORD, x, y) {
+        Some(Touch::PlayPause)
+    } else if inside(&SLEEVE, x, y) {
+        Some(Touch::Next)
+    } else {
+        None
+    }
+}
+
+/// Fills the screen with the room, cropping what doesn't fit: scale, left, top.
+pub fn fit(w: f64, h: f64) -> (f64, f64, f64) {
+    let s = (w / W as f64).max(h / H as f64);
+    (s, (w - W as f64 * s) / 2.0, (h - H as f64 * s) / 2.0)
+}
+
+/// Pixels across a cover on the pile.
+const PILED: usize = 160;
+const SWING: Duration = Duration::from_millis(60);
+
+pub struct Deck {
+    pub set: Values,
+    pub track: Track,
+    seen: Duration,
+    glow: Option<Glow>,
+    drawn: Option<(Look, u64, bool, Vec<u64>)>,
+    /// A finer picture for the sleeve, when there is one.
+    sharp: Option<Art>,
+    mix: Mix,
+    ink: [u8; 3],
+    /// Small copies of covers that have been played, newest last.
+    pile: Vec<(u64, Art)>,
+    played: bool,
+    lines: Lines,
+    asked: Option<String>,
+    sung: (String, String, [u8; 3]),
+    pose: usize,
+    arm_drawn: bool,
+    covered: bool,
+    spinning: bool,
+}
+
+impl Deck {
+    pub fn new(set: Values) -> Self {
+        Deck {
+            set,
+            track: Track::default(),
+            seen: Duration::ZERO,
+            glow: None,
+            drawn: None,
+            sharp: None,
+            mix: Mix::default(),
+            ink: [0; 3],
+            pile: vec![],
+            played: false,
+            lines: vec![],
+            asked: None,
+            sung: Default::default(),
+            pose: 0,
+            arm_drawn: false,
+            covered: false,
+            spinning: false,
+        }
+    }
+
+    pub fn look(&self) -> Look {
+        let v = &self.set;
+        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: v[OWN] == 1 }
+    }
+
+    pub fn play(&mut self, track: Track, now: Duration, stage: &mut impl Stage) {
+        if (&track.title, &track.artist) != (&self.track.title, &self.track.artist) {
+            self.lines = lyrics::parse(&track.words);
+            self.asked = None;
+        }
+        if track.art_id != self.track.art_id {
+            self.glow = track.art.as_ref().map(glow);
+            // The old record goes on the pile, and one played again comes off it.
+            if let Some(art) = self.track.art.take_if(|_| self.played) {
+                self.pile.push((self.track.art_id, art.small(PILED)));
+            }
+            self.pile.retain(|p| p.0 != track.art_id);
+            if self.pile.len() > PILE.len() {
+                self.pile.remove(0);
+            }
+            self.played = false;
+            self.sharp = None;
+        }
+        self.played |= track.playing;
+        self.track = track;
+        self.seen = now;
+        self.refresh(now, stage);
+    }
+
+    /// The window system lost our pictures (new display, new graphics device): draw them again.
+    pub fn redraw(&mut self, now: Duration, stage: &mut impl Stage) {
+        self.drawn = None;
+        self.sung = Default::default();
+        self.spinning = false;
+        self.refresh(now, stage);
+    }
+
+    /// No display shows the desktop: stop everything, including the compositor's animation.
+    pub fn cover(&mut self, covered: bool, now: Duration, stage: &mut impl Stage) {
+        if covered != self.covered {
+            self.covered = covered;
+            self.refresh(now, stage);
+        }
+    }
+
+    pub fn refresh(&mut self, now: Duration, stage: &mut impl Stage) {
+        if self.covered {
+            self.set_spin(false, stage);
+            return stage.wake(None);
+        }
+        let pile = if self.set[PILE_ON] == 1 { &self.pile[..] } else { &[] };
+        let want = (self.look(), self.track.art_id, self.sharp.is_some(), pile.iter().map(|p| p.0).collect());
+        if self.drawn.as_ref() != Some(&want) {
+            let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
+            let room = render_room(self.track.art.as_ref(), self.sharp.as_ref(), self.glow.as_ref(), want.0, &covers);
+            stage.room(&room);
+            (self.mix, self.ink) = (room.mix, room.ink);
+            self.drawn = Some(want);
+            self.arm_drawn = false;
+        }
+        self.tick(now, stage);
+    }
+
+    /// A finer picture for the sleeve. The light, the label and the pile stay with the player's own.
+    pub fn sharpen(&mut self, art_id: u64, art: Art, now: Duration, stage: &mut impl Stage) {
+        if art_id == self.track.art_id {
+            (self.sharp, self.drawn) = (Some(art), None);
+            self.refresh(now, stage);
+        }
+    }
+
+    /// Corrects the clock, so jumping around in a track moves the arm at its next step.
+    pub fn seek(&mut self, position: Duration, length: Duration, now: Duration) {
+        (self.track.position, self.track.length, self.seen) = (position, length, now);
+    }
+
+    /// The moment a needle drop asks for. `None` when the length is unknown, as on radio.
+    pub fn moment(&self, done: f32) -> Option<Duration> {
+        // stops just short of the end, which would skip to the next track
+        (!self.track.length.is_zero()).then(|| self.track.length.mul_f32(done.min(0.99)))
+    }
+
+    /// The current track with its clock brought up to date.
+    pub fn now_playing(&self, now: Duration) -> Track {
+        Track { position: self.at(now), ..self.track.clone() }
+    }
+
+    fn at(&self, now: Duration) -> Duration {
+        self.track.position + if self.track.playing { now.saturating_sub(self.seen) } else { Duration::ZERO }
+    }
+
+    /// Where to look up the words, once per song and only if they are wanted and the player had none.
+    pub fn lookup(&mut self) -> Option<String> {
+        let ask = self.set[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
+        ask.then(|| self.asked.insert(lyrics::url(&self.track)).clone())
+    }
+
+    /// There are words that depend on the exact position.
+    pub fn singing(&self) -> bool {
+        self.set[LYRICS] > 0 && self.track.playing && !self.lines.is_empty()
+    }
+
+    /// The answer to a `lookup`. Late answers for an earlier song are ignored.
+    pub fn answer(&mut self, url: &str, json: &str, now: Duration, stage: &mut impl Stage) {
+        if self.asked.as_deref() == Some(url) {
+            self.lines = lyrics::parse(&lyrics::synced(json));
+            self.tick(now, stage);
+        }
+    }
+
+    /// Puts the current words on the wall and says how long they stay.
+    fn sing(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
+        let (mode, t) = (self.set[LYRICS], self.at(now));
+        let (line, next, until) = if mode > 0 { lyrics::at(&self.lines, t) } else { ("", "", None) };
+        let next = if mode == 2 { next } else { "" };
+        let shown = !(line.is_empty() && next.is_empty());
+        let want = (line.to_string(), next.to_string(), if shown { self.ink } else { [0; 3] });
+        if want != self.sung {
+            let p = shown.then(|| letter(&stage.letters(line, next, lyrics::size(line)), self.ink, self.set[OWN] == 1));
+            stage.lyric(p.as_ref());
+            self.sung = want;
+        }
+        until.filter(|_| self.track.playing).map(|u| u - t + Duration::from_millis(10))
+    }
+
+    fn done(&self, now: Duration) -> f32 {
+        let t = self.at(now);
+        if self.track.length.is_zero() { 0.0 } else { (t.as_secs_f32() / self.track.length.as_secs_f32()).min(1.0) }
+    }
+
+    /// Moves the arm at most one step and says when it next needs to move.
+    pub fn tick(&mut self, now: Duration, stage: &mut impl Stage) {
+        if self.covered {
+            return stage.wake(None);
+        }
+        let done = self.done(now);
+        let goal = if self.track.playing { pose_at(done) } else { 0 };
+        let next = if goal > self.pose { self.pose + 1 } else { self.pose - (goal < self.pose) as usize };
+        let swinging = next != goal;
+        if next != self.pose || !self.arm_drawn {
+            stage.arm(&render_arm(next, &self.mix, self.set[SCENE] as usize, self.set[OWN] == 1), swinging);
+            self.pose = next;
+            self.arm_drawn = true;
+        }
+        self.set_spin(self.track.playing, stage);
+        let words = self.sing(now, stage);
+        let arm = if swinging {
+            Some(SWING)
+        } else if self.track.playing && done < 1.0 && !self.track.length.is_zero() {
+            let step = 1.0 / (POSES - 1 - LEAD_IN) as f32;
+            let next_at = (goal - LEAD_IN + 1) as f32 * step;
+            Some(self.track.length.mul_f32((next_at - done).max(0.0)) + Duration::from_millis(50))
+        } else {
+            None
+        };
+        stage.wake(arm.into_iter().chain(words).min());
+    }
+
+    fn set_spin(&mut self, on: bool, stage: &mut impl Stage) {
+        if on != self.spinning {
+            self.spinning = on;
+            stage.spin(on);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        rooms: usize,
+        arms: usize,
+        words: Vec<String>,
+        spin: bool,
+        wake: Option<Duration>,
+    }
+
+    impl Stage for Fake {
+        fn room(&mut self, _: &Room) {
+            self.rooms += 1;
+        }
+        fn arm(&mut self, _: &Picture, _: bool) {
+            self.arms += 1;
+        }
+        fn letters(&mut self, line: &str, next: &str, _: f64) -> Vec<u8> {
+            self.words.push(format!("{line}|{next}"));
+            vec![255; LYRIC_SIZE.0 * LYRIC_SIZE.1]
+        }
+        fn lyric(&mut self, p: Option<&Picture>) {
+            if p.is_none() {
+                self.words.push("-".into());
+            }
+        }
+        fn spin(&mut self, on: bool) {
+            self.spin = on;
+        }
+        fn wake(&mut self, after: Option<Duration>) {
+            self.wake = after;
+        }
+    }
+
+    const SET: Values = [0, 2, 0, 1, 1, 0];
+
+    fn song(id: u64) -> Track {
+        Track {
+            title: format!("Song {id}"),
+            artist: "Someone".into(),
+            album: String::new(),
+            words: String::new(),
+            art_id: id,
+            art: Some(Art { size: 32, rgb: [200, 40, 60].repeat(32 * 32) }),
+            playing: true,
+            position: Duration::ZERO,
+            length: Duration::from_secs(210),
+        }
+    }
+
+    /// Runs the clock until `until`, waking only when the deck asked for it. Returns the wake count.
+    fn run(d: &mut Deck, s: &mut Fake, now: &mut Duration, until: Duration) -> usize {
+        let mut n = 0;
+        while let Some(w) = s.wake.filter(|w| *now + *w <= until) {
+            *now += w;
+            d.tick(*now, s);
+            n += 1;
+        }
+        *now = until;
+        n
+    }
+
+    #[test]
+    fn a_whole_track_costs_one_room_and_a_handful_of_wakes() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(song(1), now, &mut s);
+        let end = now + Duration::from_secs(210);
+        let wakes = run(&mut d, &mut s, &mut now, end);
+        assert_eq!(s.rooms, 1);
+        assert!(s.spin && wakes <= POSES + 2, "{wakes} wakes");
+        run(&mut d, &mut s, &mut now, end + Duration::from_secs(3600));
+        assert_eq!(d.pose, POSES - 1);
+        assert_eq!(s.wake, None, "a finished track must not keep the app awake");
+    }
+
+    #[test]
+    fn paused_parks_the_arm_then_sleeps() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(song(1), now, &mut s);
+        let t = now + Duration::from_secs(100);
+        run(&mut d, &mut s, &mut now, t);
+        d.play(Track { playing: false, ..song(1) }, now, &mut s);
+        run(&mut d, &mut s, &mut now, t + Duration::from_secs(5));
+        assert_eq!((d.pose, s.spin, s.wake), (0, false, None));
+        let (rooms, arms) = (s.rooms, s.arms);
+        run(&mut d, &mut s, &mut now, t + Duration::from_secs(86400));
+        assert_eq!((s.rooms, s.arms), (rooms, arms));
+    }
+
+    #[test]
+    fn covered_draws_nothing_even_when_tracks_change() {
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(song(1), now, &mut s);
+        d.cover(true, now, &mut s);
+        let before = (s.rooms, s.arms);
+        for id in 2..9 {
+            d.play(song(id), now, &mut s);
+        }
+        assert_eq!((s.rooms, s.arms, s.spin, s.wake), (before.0, before.1, false, None));
+        d.cover(false, now, &mut s);
+        assert_eq!((s.rooms, s.spin), (before.0 + 1, true));
+    }
+
+    #[test]
+    fn a_finer_sleeve_leaves_light_and_pile_alone() {
+        let (mut d, mut s, now) = (Deck::new([0, 2, 0, 1, 1, 0]), Fake::default(), Duration::ZERO);
+        d.play(song(1), now, &mut s);
+        let light = d.mix;
+        let blue = || Art { size: 8, rgb: [0, 0, 255].repeat(64) };
+        d.sharpen(7, blue(), now, &mut s);
+        assert!(d.sharp.is_none(), "it came too late, for another track");
+        d.sharpen(1, blue(), now, &mut s);
+        assert!(d.sharp.is_some() && d.mix == light);
+        d.play(Track { art: Some(Art { size: 640, rgb: vec![9; 640 * 640 * 3] }), ..song(2) }, now, &mut s);
+        assert!(d.sharp.is_none() && d.pile[0].1.rgb[0] == 200, "the pile has the player's picture");
+        d.play(song(3), now, &mut s);
+        assert_eq!((d.pile[1].1.size, d.pile[1].1.rgb.len()), (160, 160 * 160 * 3));
+    }
+
+    #[test]
+    fn played_records_pile_up_and_come_back_off() {
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        let ids = |d: &Deck| d.pile.iter().map(|p| p.0).collect::<Vec<_>>();
+        for id in 1..=8 {
+            d.play(song(id), now, &mut s);
+        }
+        assert_eq!(ids(&d), [3, 4, 5, 6, 7]);
+        d.play(song(5), now, &mut s);
+        assert_eq!(ids(&d), [3, 4, 6, 7, 8], "the one playing is not on the pile");
+        d.play(Track { playing: false, ..song(9) }, now, &mut s);
+        d.play(song(10), now, &mut s);
+        assert_eq!(ids(&d), [4, 6, 7, 8, 5], "one that never played is not piled up");
+        d.set[PILE_ON] = 0;
+        let rooms = s.rooms;
+        d.refresh(now, &mut s);
+        assert_eq!((s.rooms, d.drawn.as_ref().unwrap().3.len()), (rooms + 1, 0));
+    }
+
+    #[test]
+    fn words_change_on_time_and_only_then() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(song(1), now, &mut s);
+        assert_eq!(d.lookup(), None, "off means nothing is sent anywhere");
+        d.set[LYRICS] = 2;
+        let url = d.lookup().unwrap();
+        assert_eq!(d.lookup(), None, "asked once");
+        let json = r#"{"syncedLyrics":"[00:10.00]a\n[00:20.00]b\n[00:30.00]"}"#;
+        d.answer("https://lrclib.net/another", json, now, &mut s);
+        assert!(s.words.is_empty());
+        d.answer(&url, json, now, &mut s);
+        let wakes = run(&mut d, &mut s, &mut now, Duration::from_secs(210));
+        assert_eq!(s.words, ["|a", "a|b", "b|", "-"]);
+        assert!(wakes <= POSES + 5, "{wakes} wakes");
+        run(&mut d, &mut s, &mut now, Duration::from_secs(3600));
+        assert_eq!((s.words.len(), s.wake), (4, None), "nothing left to do after the last line");
+        d.play(song(2), now, &mut s);
+        assert!(d.lines.is_empty() && d.lookup().is_some());
+        d.play(Track { words: "just words\rno times".into(), ..song(3) }, now, &mut s);
+        assert!(d.lookup().is_some(), "words without times cannot be followed, so look further");
+        d.play(Track { words: "[00:01.00]from the player".into(), ..song(4) }, now, &mut s);
+        assert!(d.lines.len() == 1 && d.lookup().is_none(), "the player's own words come first and nothing is sent");
+    }
+
+    #[test]
+    fn repeated_events_for_the_same_state_are_free() {
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        for _ in 0..50 {
+            d.play(song(1), now, &mut s);
+        }
+        assert_eq!(s.rooms, 1);
+    }
+
+    /// The arm is whatever differs from the median of all poses. It has to be where a click means that pose.
+    #[test]
+    fn the_needle_is_drawn_where_the_clicks_are() {
+        let arms: Vec<Picture> = (LEAD_IN..POSES).map(|p| render_arm(p, &[[1.0; 3]; 8], 0, false)).collect();
+        let (w, h) = (arms[0].w, arms[0].h);
+        let reach: Vec<(usize, f32)> = (0..w * h).filter_map(|i| Some((i, groove((CROP[0] + i % w) as f64, (CROP[1] + i / w) as f64)?))).collect();
+        let mut seen = vec![vec![]; arms.len()];
+        for (i, done) in reach {
+            let v: Vec<i32> = arms.iter().map(|a| a.bgra[i * 4 + 1] as i32).collect();
+            let mut mid = v.clone();
+            mid.sort();
+            v.iter().zip(&mut seen).filter(|(v, _)| (*v - mid[mid.len() / 2]).abs() > 40).for_each(|(_, s)| s.push(done));
+        }
+        for (k, s) in seen.iter().enumerate() {
+            let (want, mean) = (k as f32 / (arms.len() - 1) as f32, s.iter().sum::<f32>() / s.len() as f32);
+            assert!(s.len() > 50 && (mean - want).abs() < 0.12, "step {k}: {} pixels at {mean}, not {want}", s.len());
+        }
+    }
+
+    #[test]
+    fn clicks_land_on_the_right_things() {
+        let mid = |q: [(f32, f32); 4]| project(&square_to_quad(&q), 0.5, 0.5);
+        let (r, s) = (mid(RECORD), mid(SLEEVE));
+        assert_eq!(touch(r.0, r.1), Some(Touch::PlayPause));
+        assert_eq!(touch(s.0, s.1), Some(Touch::Next));
+        assert_eq!(touch((LAMP[0].0 + LAMP[1].0) as f64 / 2.0, (LAMP[0].1 + LAMP[1].1) as f64 / 2.0), Some(Touch::Lamp));
+        assert_eq!(touch(5.0, 5.0), None);
+        for (w, h) in [(3840.0, 2160.0), (3440.0, 1440.0), (1080.0, 1920.0), (1512.0, 982.0)] {
+            let (k, x, y) = fit(w, h);
+            assert!(x <= 0.0 && y <= 0.0 && W as f64 * k + x >= w - 1e-6 && H as f64 * k + y >= h - 1e-6);
+        }
+    }
+}

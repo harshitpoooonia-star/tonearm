@@ -1,0 +1,35 @@
+name: build
+on: # once per change, Mac minutes are dear
+  pull_request:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022] # the desktop is built differently on each
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release
+      - run: cargo build --release --bin tonearm --example fake_player
+      - run: mkdir dist; copy target\release\tonearm.exe dist\Tonearm.exe
+      - run: packaging\budget.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "Tonearm-${{ matrix.os }}", path: dist }
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: cargo test --release
+      - run: cargo build --release --example fake_player
+      - run: packaging/mac.sh
+      - run: packaging/budget.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: Tonearm-mac, path: "dist/*.*" }

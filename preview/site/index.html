@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Tonearm preview</title>
+<meta name="claude:search" content="Interactive preview of Tonearm, a desktop turntable for Windows and Mac. A photorealistic record player in three rooms: night, morning and a listening bar. The record spins, the tonearm follows the track, the album cover lights the desk and wall, synced lyrics appear on the wall and played covers pile up on the desk. Switch covers or add your own, play and pause, and try the settings. A now-playing vinyl widget, album art player.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--l:255 170 110;--r:200 120 255}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#120d0b;color:#f4e9df;font:16px/1.5 Jost,"Century Gothic",Futura,sans-serif;overflow-x:clip}
+#desk{position:relative;width:min(100%,calc((100vh - 190px)*1.6));min-width:min(100%,640px);aspect-ratio:16/10;margin:auto;overflow:hidden;background:#0b0807}
+#desk.own{background:radial-gradient(120% 90% at 20% 10%,#f3b48c,transparent 60%),radial-gradient(100% 90% at 90% 20%,#7fa3c7,transparent 60%),linear-gradient(#5c7a9c,#28394f)}
+#room{position:absolute;left:0;top:0;transform-origin:0 0}
+#room canvas,#tilt,#sing{position:absolute;left:0;top:0;transform-origin:0 0}
+#room #tilt canvas{transform-origin:50% 50%;animation:turn 1.8s linear infinite paused}
+#room #tilt.on canvas{animation-play-state:running}
+@keyframes turn{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#room #tilt canvas{animation:none}}
+#wait{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;transition:opacity .6s}
+#wait.gone{opacity:0;pointer-events:none}
+progress{width:200px;height:4px;accent-color:#ffb27a}
+main{max-width:1240px;margin:auto;padding:18px max(16px,3vw) 32px;display:grid;gap:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,label.b{font:inherit;font-weight:500;color:inherit;background:#2a1f1a;border:0;border-radius:8px;min-height:44px;padding:0 16px;cursor:pointer;display:inline-flex;align-items:center}
+button:hover,label.b:hover{background:#3a2b23}
+button[aria-pressed=true]{background:#f4e9df;color:#1a120e}
+:focus-visible,label.b:focus-within{outline:2px solid #ffb27a;outline-offset:3px}
+.c{width:56px;height:56px;padding:0;border-radius:3px;background-size:cover}
+.c[aria-pressed=true]{background-size:cover;outline:3px solid #f4e9df;outline-offset:3px}
+label.b input{position:absolute;opacity:0;width:1px;height:1px}
+#set{display:grid;gap:12px 32px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+#set>:last-child{grid-column:1/-1}
+fieldset{border:0;margin:0;padding:0}
+legend{padding:0 0 6px;color:#cfc0b4}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+small{display:block;margin-top:6px;color:#a89a8f;font-size:14px}
+.t{flex:1 1 260px;display:flex;gap:12px;align-items:center}
+input[type=range]{flex:1;height:44px;accent-color:#ffb27a}
+h1{font-weight:500;font-size:clamp(24px,3vw,34px);line-height:1.1;margin:0}
+p{margin:0;max-width:68ch;color:#cfc0b4}
+output{font-variant-numeric:tabular-nums}
+</style></head><body>
+<div id="desk" aria-label="A turntable on a desk, lit by the album cover"><div id="room"></div>
+<div id="wait"><span id="msg">Carrying the light layers in</span><progress id="bar" max="1" value="0"></progress></div></div>
+<main>
+<div class="row" id="covers"><label class="b">Use your own cover<input type="file" id="file" accept="image/*"></label></div>
+<div class="row">
+<button id="play">Pause</button>
+<div class="t"><label for="seek">Track</label><input type="range" id="seek" min="0" max="210" value="63"><output id="time">1:03</output></div>
+</div>
+<div id="set"></div>
+<h1>Tonearm</h1>
+<p>Click the record to play or pause, or the strip the needle travels along to put the needle down there. Click the sleeve for the next cover, the lamp to switch it. The covers and lyrics here are made up for the test.</p>
+<p>This page runs the desktop app’s own lighting, lyrics and timing code on the same path-traced layers. <output id="stat"></output></p>
+</main>
+<script type="module">
+{
+const $=i=>document.getElementById(i), LEN=210e3, now=()=>performance.now();
+const room=$('room'), tilt=document.createElement('div'); tilt.id='tilt';
+let X, G, timer, wakes=0, cur=0, busy=false, S={playing:true,at:63e3,since:0}, R, V;
+const verses={
+  sun:['Last light on the dashboard','We left the city on low','Every window was amber','Nobody told us to go','Turn it over, side two','','Let the needle find the road'],
+  tide:['Blue is a room with the door left open','I hear the harbour breathing slow','','Green comes in on the second wave','And takes the words I didn’t say','Hold still','The water knows the way'],
+  garden:['Pink on the hedges, gold on the gate','Somebody’s singing a little too late','Bring your good shoes','Bring all the noise','','We planted a summer','And up came the boys'],
+  mono:['No colour today','Just paper and rain','','I drew you a circle','You drew it again'],
+  yours:['This one is yours','So I don’t know the words','La la la','','La la la la']};
+const lrc=n=>{const v=verses[n],o=[];for(let t=2,i=0;t<205;t+=4.5,i++)o.push(`[${Math.floor(t/60)}:${(t%60).toFixed(2)}]${v[i%v.length]}`);return JSON.stringify({syncedLyrics:o.join('\n')})};
+const names=['sun','tide','garden','mono'], art=names.map(n=>({src:n+'.png',name:n}));
+const slots=[[],[],[],[],[]], sing=document.createElement('div'); sing.id='sing';
+const text=(p,n)=>new TextDecoder().decode(new Uint8Array(X.memory.buffer,p,n).slice());
+
+// the calls the app makes on Windows and macOS, answered by canvases
+const env={
+  show(slot,ptr,w,h,quick){
+    const c=document.createElement('canvas'); c.width=w; c.height=h;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(X.memory.buffer,ptr,w*h*4).slice(),w,h),0,0);
+    const s=slots[slot], ms=slot===4?250:slot>1?0:slot===0?800:quick?60:500;
+    if(slot===1){c.style.left=G[2]+'px';c.style.top=G[3]+'px'}
+    if(slot===3){c.style.left=G[6]+'px';c.style.top=G[7]+'px'}
+    const old=s.splice(0); s.push(c);
+    const box=[room.children[0],room.children[2],tilt,room.children[4],sing][slot];
+    if(slot===2&&old[0]){old[0].getContext('2d').clearRect(0,0,w,h);old[0].getContext('2d').drawImage(c,0,0);s[0]=old[0];return}
+    box.append(c);
+    const drop=()=>old.forEach(o=>o.remove());
+    if(slot===4)old.forEach(o=>o.animate([{opacity:1},{opacity:0}],{duration:ms,fill:'forwards'}));
+    if(ms&&(old.length||slot===4)){c.animate([{opacity:0},{opacity:1}],ms).finished.then(drop,drop)}else drop();
+  },
+  hush(){slots[4].splice(0).forEach(o=>o.animate([{opacity:1},{opacity:0}],{duration:250,fill:'forwards'}).finished.finally(()=>o.remove()))},
+  letters(a,n,b,m,size,out){
+    const [w,h]=[G[20],G[21]], c=document.createElement('canvas'); c.width=w; c.height=h;
+    const g=c.getContext('2d'); g.textAlign='center'; g.textBaseline='middle';
+    const rows=[];
+    for(const [t,px,grey] of [[text(a,n),size,'#fff'],[text(b,m),Math.min(size,82)*.55,'#8c8c8c']]){
+      if(!t)continue;
+      const font=`600 ${px}px Jost,"Century Gothic",Futura,sans-serif`; g.font=font; let line='';
+      for(const word of t.split(' ')){const more=line?line+' '+word:word;if(line&&g.measureText(more).width>w){rows.push([line,px,grey,font,0]);line=word}else line=more}
+      rows.push([line,px,grey,font,14]);
+    }
+    let y=(h-rows.reduce((s,r)=>s+r[1]*1.2+r[4],0)+14)/2;
+    for(const [t,px,grey,font,gap] of rows){g.font=font;g.fillStyle=grey;g.fillText(t,w/2,y+px*.6);y+=px*1.2+gap}
+    const d=g.getImageData(0,0,w,h).data, o=new Uint8Array(X.memory.buffer,out,w*h);
+    for(let i=0;i<o.length;i++)o[i]=d[i*4]*d[i*4+3]/255;
+  },
+  turn(on){tilt.classList.toggle('on',!!on)},
+  wake_in(ms){clearTimeout(timer); if(ms>=0)timer=setTimeout(()=>{wakes++;X.tick(now());stat()},ms)}
+};
+const at=()=>Math.min(LEN,S.at+(S.playing?now()-S.since:0));
+const stat=ms=>{if(ms)stat.ms=ms;$('stat').textContent=`Last relight: ${Math.round(stat.ms||0)} ms of work in your browser. App timer wakes so far: ${wakes}, only to move the arm and change the words.`};
+const timed=f=>{const t=now();f();stat(now()-t)};
+const time=()=>{const s=Math.floor(at()/1000);$('time').textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;if(document.activeElement!==$('seek')||S.playing)$('seek').value=s};
+const press=(id,v)=>$(id).setAttribute('aria-pressed',v);
+
+function put(i){
+  const a=art[i]; cur=i;
+  document.querySelectorAll('.c').forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+  const n=a.size, p=X.room_for(n*n*3), out=new Uint8Array(X.memory.buffer,p,n*n*3);
+  for(let k=0,j=0;k<a.px.length;k+=4){out[j++]=a.px[k];out[j++]=a.px[k+1];out[j++]=a.px[k+2]}
+  timed(()=>X.cover(p,n,i+1,S.playing?1:0,at(),LEN,now())); words();
+}
+function words(){const b=new TextEncoder().encode(lrc(art[cur].name)),p=X.room_for(b.length);new Uint8Array(X.memory.buffer,p,b.length).set(b);X.words(p,b.length,now())}
+function choice(i,v){V[i]=v;$('desk').classList.toggle('own',V[row('OwnWallpaper')]===1);timed(()=>X.set(i,v,now()));words();paint()}
+const row=k=>R.findIndex(r=>r.key===k), flip=k=>choice(row(k),1-V[row(k)]);
+const paint=()=>document.querySelectorAll('#set button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===undefined?V[b.dataset.i]===1:V[b.dataset.i]===+b.dataset.v));
+function panel(){
+  const p=X.rows(), m=new Uint8Array(X.memory.buffer); R=JSON.parse(text(p,m.indexOf(0,p)-p)); V=R.map(r=>r.value);
+  const button=(t,i,v)=>{const b=document.createElement('button');b.textContent=t;b.dataset.i=i;if(v===undefined)b.onclick=()=>choice(i,1-V[i]);else{b.dataset.v=v;b.onclick=()=>choice(i,v)}return b};
+  const flips=document.createElement('fieldset'); flips.innerHTML='<legend>Also</legend><div class="seg"></div>';
+  R.forEach((r,i)=>{
+    if(r.options.length===2)return flips.lastChild.append(button(r.label,i));
+    const f=document.createElement('fieldset'), l=document.createElement('legend'), d=document.createElement('div');
+    l.textContent=r.label; d.className='seg'; r.options.forEach((o,v)=>d.append(button(o,i,v))); f.append(l,d);
+    if(r.note){const n=document.createElement('small');n.textContent='Off until you turn it on in the app. '+r.note;f.append(n)}
+    $('set').append(f);
+  });
+  $('set').append(flips); paint();
+}
+function choose(i){S.at=0;S.since=now();put(i);time()}
+function toggle(){S.at=at();S.since=now();S.playing=!S.playing;if(S.playing&&S.at>=LEN)S.at=0;$('play').textContent=S.playing?'Pause':'Play';timed(()=>X.transport(S.playing?1:0,S.at,now()));words();time()}
+async function load(blob,a){
+  const b=await createImageBitmap(blob), n=Math.min(640,b.width,b.height), m=Math.min(b.width,b.height);
+  const c=document.createElement('canvas'); c.width=c.height=n; const g=c.getContext('2d',{willReadFrequently:true});
+  g.fillStyle='#fff'; g.fillRect(0,0,n,n); g.drawImage(b,(b.width-m)/2,(b.height-m)/2,m,m,0,0,n,n);
+  a.size=n; a.px=g.getImageData(0,0,n,n).data; a.thumb=c.toDataURL('image/jpeg',.8);
+}
+function thumb(a,i){
+  const b=document.createElement('button'); b.className='c'; b.setAttribute('aria-label','Cover: '+a.name); b.style.backgroundImage=`url(${a.thumb})`;
+  b.onclick=()=>choose(i); $('covers').insertBefore(b,$('covers').lastElementChild);
+}
+function fit(){const k=$('desk').clientWidth/G[0];room.style.transform=`scale(${k})`}
+
+async function start(){
+  const covers=Promise.all(art.map(async a=>load(await (await fetch(a.src)).blob(),a)));
+  const res=await fetch('room.wasm'); if(!res.ok)throw Error('room.wasm '+res.status);
+  const total=14147007, parts=[]; let got=0;
+  for(const r=res.body.getReader();;){const {done,value}=await r.read();if(done)break;parts.push(value);got+=value.length;$('bar').value=got/total}
+  X=(await WebAssembly.instantiate(await new Blob(parts).arrayBuffer(),{env})).instance.exports;
+  const g=X.geometry(); G=[...new Float64Array(X.memory.buffer,g,31)]; // the call can move the memory, so it goes first
+  room.style.width=G[0]+'px'; room.style.height=G[1]+'px';
+  for(const e of [0,sing,0,tilt,0])room.append(e||document.createElement('div'));
+  const lay=(e,w,h,m)=>{e.style.width=w+'px';e.style.height=h+'px';e.style.transform=`matrix3d(${[m[0]/w,m[3]/w,0,m[6]/w,m[1]/h,m[4]/h,0,m[7]/h,0,0,1,0,m[2],m[5],0,1].join()})`};
+  lay(tilt,G[10],G[10],G.slice(11,20)); lay(sing,G[20],G[21],G.slice(22));
+  const ro=new ResizeObserver(fit); ro.observe($('desk')); fit();
+  await covers; art.forEach(thumb); panel(); await document.fonts.load('600 60px Jost').catch(()=>{});
+  $('msg').textContent='Lighting the room'; await new Promise(r=>setTimeout(r,30));
+  V[row('Lyrics')]=2; X.set(row('Lyrics'),2,now()); paint(); // shown here, off at first in the app
+  S.since=now(); put(0); $('wait').classList.add('gone'); time(); setInterval(()=>{if(S.playing){if(at()>=LEN)choose((cur+1)%art.length);time()}},500);
+  $('play').onclick=toggle;
+  const drop=ms=>{S.at=ms;S.since=now();timed(()=>X.transport(+S.playing,S.at,now()));words();time()};
+  $('seek').onchange=e=>drop(e.target.value*1000);
+  $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const a={name:'yours'};try{await load(f,a)}catch{$('stat').textContent='That file could not be read as a picture.';return}art.push(a);thumb(a,art.length-1);choose(art.length-1);e.target.value=''};
+  const spot=e=>{const b=$('desk').getBoundingClientRect(),k=b.width/G[0];return X.hit((e.clientX-b.left)/k,(e.clientY-b.top)/k)};
+  $('desk').onclick=e=>{const h=spot(e);h>=4?drop(LEN*Math.min(h-4,.99)):[()=>{},toggle,()=>choose((cur+1)%art.length),()=>flip('Lamp')][h]()};
+  $('desk').onmousemove=e=>{$('desk').style.cursor=(h=>h>=4?'crosshair':h?'pointer':'')(spot(e))};
+}
+start().catch(e=>{$('msg').textContent='The room could not load: '+e.message;$('bar').remove()});
+}
+</script></body></html>
