@@ -1,6 +1,6 @@
 # Tonearm downloads
 
-Version 0.4.0, built and tested by CI from commit 5226c9d. Install steps are in the [main README](https://github.com/harshitpoooonia-star/tonearm#install).
+Version 0.4.1, built and tested by CI from commit 28e0b44. Install steps are in the [main README](https://github.com/harshitpoooonia-star/tonearm#install).
 
 - [Tonearm-Setup.exe](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-Setup.exe): Windows installer
 - [Tonearm.exe](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.exe): Windows, without installer
