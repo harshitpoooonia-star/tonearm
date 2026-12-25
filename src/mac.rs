@@ -12,7 +12,7 @@ use objc2_quartz_core::*;
 use crate::mac_window::Window;
 use tonearm::pages::{self, ABSENT, ALLOWED, ASKING, NEEDED, Page, REFUSED, UNKNOWN, View};
 use tonearm::{apple, deck::*, light::Art, log::log, room::*, scene::*, settings::*, spotify::*};
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout, System as Heap};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::NonNull;
@@ -77,7 +77,7 @@ unsafe extern "C" {
 unsafe impl GlobalAlloc for Memory {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         if l.size() < BIG {
-            return unsafe { System.alloc(l) };
+            return unsafe { Heap.alloc(l) };
         }
         // readable and writable, private and anonymous; comes zeroed and aligned to a page
         let p = unsafe { mmap(std::ptr::null_mut(), l.size(), 3, 0x1002, -1, 0) };
@@ -85,17 +85,17 @@ unsafe impl GlobalAlloc for Memory {
     }
 
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
-        unsafe { if l.size() < BIG { System.alloc_zeroed(l) } else { self.alloc(l) } }
+        unsafe { if l.size() < BIG { Heap.alloc_zeroed(l) } else { self.alloc(l) } }
     }
 
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        unsafe { if l.size() < BIG { System.dealloc(p, l) } else { _ = munmap(p, l.size()) } }
+        unsafe { if l.size() < BIG { Heap.dealloc(p, l) } else { _ = munmap(p, l.size()) } }
     }
 
     unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
         unsafe {
             if l.size() < BIG && size < BIG {
-                return System.realloc(p, l, size);
+                return Heap.realloc(p, l, size);
             }
             let new = self.alloc(Layout::from_size_align_unchecked(size, l.align()));
             if !new.is_null() {
