@@ -14,8 +14,9 @@ cat dist/window.txt; screencapture -x dist/window.png || true
 osascript -e 'tell application "System Events" to tell process "tonearm" to click (first button of window "Tonearm" whose subrole is "AXCloseButton")' || true
 target/release/examples/fake_player tests/covers/sun.png 60 & sleep 10
 screencapture -x dist/playing.png || true
-a0=$(secs "$app"); d0=$(secs "$ws"); sleep 30; a1=$(secs "$app"); d1=$(secs "$ws")
+a0=$(secs "$app"); d0=$(secs "$ws"); for i in 1 2 3 4 5 6; do sleep 5; secs "$app"; done | xargs echo "app seconds, every 5 s, from $a0:"; a1=$(secs "$app"); d1=$(secs "$ws")
 mb=$(footprint -p "$app" | awk '/phys_footprint:/ { v = $2; if ($3 == "KB") v /= 1024; if ($3 == "GB") v *= 1024; print v; exit }')
+sample "$app" 12 1 -mayDie -file dist/sample.txt > /dev/null 2>&1 || true # what it did, for when it is over budget
 wait; sleep 6
 r0=$(secs "$app"); sleep 20; r1=$(secs "$app")
 screencapture -x dist/stopped.png || true
