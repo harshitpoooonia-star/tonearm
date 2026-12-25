@@ -25,7 +25,7 @@ $player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_play
 $app = Start-Process dist\Tonearm.exe -ArgumentList '--quiet' -PassThru
 Start-Sleep 10
 if ($app.HasExited) { throw "app exited with $($app.ExitCode)" }
-Shot 'playing'
+& "$PSScriptRoot\clear.ps1"; Shot 'playing'
 $a = Cpu $app; $d = Cpu $dwm; Start-Sleep 30
 $cores = [Environment]::ProcessorCount
 $cpu = ((Cpu $app) - $a) / 30 / $cores * 100
