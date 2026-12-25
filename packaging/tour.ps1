@@ -18,7 +18,7 @@ Need ([Math]::Abs($c.R - $d.R) + [Math]::Abs($c.G - $d.G) + [Math]::Abs($c.B - $
 Press $NEXT; Start-Sleep 1; Shot 'tour-2' (App)
 ClickRoom 1412 1062; Start-Sleep 1; Shot 'tour-2-after-a-click-on-the-needle-path' (App)
 Press $NEXT; Start-Sleep 1; Shot 'tour-3' (App)
-Press $NEXT; Start-Sleep 2; Shot 'tour-4' (App)
+Press $NEXT; Start-Sleep 3; Shot 'tour-4' (App) # between two lines, not in the fade
 Press $NEXT; Start-Sleep 1; Shot 'tour-5' (App)
 Press $NEXT; Start-Sleep 1
 Need (Checked $NIGHT) 'the night room is the first choice'

@@ -23,7 +23,7 @@ need "a click on the cover puts another one there" not cmp -s dist/tour-1.png di
 press Next; shot tour-2
 $desk room 1412 1062; sleep 1; shot tour-2-after-a-click-on-the-needle-path
 press Next; shot tour-3
-press Next; sleep 1; shot tour-4
+press Next; sleep 3; shot tour-4 # between two lines, not in the fade
 press Next; shot tour-5
 press "Connect Apple Music"
 if $desk allow; then
