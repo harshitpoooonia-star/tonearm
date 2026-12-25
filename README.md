@@ -26,6 +26,15 @@ A turntable on your desktop, lit by the album you are playing. Windows 10/11 and
   With Spotify connected, it also sends your commands to Spotify and, on Windows,
   asks it for the current cover.
 
+## Install
+
+The builds are not signed with a paid certificate, so both systems warn the first time.
+
+- Windows 10 or 11, 64-bit: run `Tonearm.exe`. If SmartScreen stops it: More info, Run anyway.
+- macOS 13 or later, Apple silicon or Intel: unzip, move Tonearm to Applications and open it. macOS refuses once. Then
+  open System Settings, Privacy & Security, scroll down and click Open Anyway. (On macOS 13 and 14, right-click the
+  app and choose Open.) When it asks to control Spotify or Music, choose Allow: that is how it sees what is playing.
+
 ## Why it is light
 
 The room is path-traced once, ahead of time, with every light stored as its own layer. Light adds up, so a new
@@ -33,7 +42,16 @@ album only needs a weighted sum of those layers: one short burst of work per tra
 the record. In a 3:30 track the app wakes 37 times, only to move the arm, plus once per line if lyrics are on. Once
 the arm is parked or the desktop is covered it does not wake at all. `cargo run --release --example cost` (add
 `-- lyrics`) measures the shared core on Linux: about 1 s of CPU per track, 0.45% of one core, with or without lyrics.
-Peak memory there is about 71 MB, over the 60 MB goal. The Windows and Mac apps themselves have not been measured yet.
+Peak memory there is about 71 MB, over the 60 MB goal. 
+
+Measured by CI on build machines with a 1024 x 768 display and a test track playing:
+
+| | App CPU | Compositor CPU | Memory |
+|---|---|---|---|
+| Windows Server 2025 (the Windows 11 desktop) | under 0.01% | up to 0.16% | 7 to 8 MB |
+| macOS 15, Apple silicon | 0.03 to 0.05% | 0.26 to 0.39% | 31 to 37 MB |
+
+Not covered: a real Windows 10 PC, an Intel Mac, large displays, and Spotify itself.
 
 | Path | What it is |
 |---|---|
@@ -53,4 +71,5 @@ Peak memory there is about 71 MB, over the 60 MB goal. The Windows and Mac apps 
     packaging/mac.sh                                       # macOS, makes dist/Tonearm.zip
     cargo run --release --example still tests/covers/sun.png out.png
 
-CI runs the real app on Windows and macOS and fails above 0.1% app CPU, 1% added compositor CPU or 60 MB.
+CI runs the real app on Windows and macOS, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
+and fails above 0.1% app CPU, 1% added compositor CPU or 60 MB.
