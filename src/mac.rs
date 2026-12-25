@@ -94,15 +94,16 @@ fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
     unsafe { CGImage::new(p.w, p.h, 8, 32, p.w * 4, Some(&space), info, Some(&provider), std::ptr::null(), true, CGColorRenderingIntent::RenderingIntentDefault) }
 }
 
-/// The same for the whole room, 20 MB, in memory that the window server reads too. Of a `CGImage` macOS 26 keeps a second copy.
+/// The same in memory that the window server reads too. Of a `CGImage` macOS 26 keeps a second copy, 20 MB for the room.
 fn shared(p: &Picture) -> Option<Retained<IOSurface>> {
     let n = |v: usize| NSNumber::new_usize(v);
     unsafe {
         let keys = [IOSurfacePropertyKeyWidth, IOSurfacePropertyKeyHeight, IOSurfacePropertyKeyBytesPerElement, IOSurfacePropertyKeyPixelFormat];
         let (w, h, bytes, bgra) = (n(p.w), n(p.h), n(4), n(u32::from_be_bytes(*b"BGRA") as usize));
         let s = IOSurface::initWithProperties(IOSurface::alloc(), &NSDictionary::from_slices(&keys, &[w.as_ref(), h.as_ref(), bytes.as_ref(), bgra.as_ref()]))?;
-        let string = |s: &'static CFString| &*(s as *const CFString as *const NSString); // the same object under two names
-        s.setAttachment_forKey(string(kCGColorSpaceSRGB), string(kIOSurfaceColorSpace));
+        let srgb = CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).and_then(|c| c.property_list())?;
+        // the same objects under their other names
+        s.setAttachment_forKey(&*(&raw const *srgb as *const AnyObject), &*(kIOSurfaceColorSpace as *const CFString as *const NSString));
         if s.lockWithOptions_seed(IOSurfaceLockOptions::empty(), std::ptr::null_mut()) != 0 {
             return None;
         }
@@ -254,19 +255,19 @@ const TURN: &str = "transform.rotation.z";
 
 impl Stage for Screen {
     fn room(&mut self, r: &Room) {
-        let (Some(back), Some(label), Some(spindle)) = (shared(&r.back), image(&r.label), image(&r.spindle)) else { return };
+        let (Some(back), Some(label), Some(spindle)) = (shared(&r.back), shared(&r.label), shared(&r.spindle)) else { return };
         plainly(|| {
             for d in &self.displays {
                 put(&d.back, &back, 0.8);
-                put(&d.label, (*label).as_ref(), 0.8);
-                put(&d.spindle, (*spindle).as_ref(), 0.8);
+                put(&d.label, &label, 0.8);
+                put(&d.spindle, &spindle, 0.8);
             }
         });
     }
 
     fn arm(&mut self, p: &Picture, quick: bool) {
-        let Some(arm) = image(p) else { return };
-        plainly(|| self.displays.iter().for_each(|d| put(&d.arm, (*arm).as_ref(), if quick { 0.06 } else { 0.5 })));
+        let Some(arm) = shared(p) else { return };
+        plainly(|| self.displays.iter().for_each(|d| put(&d.arm, &arm, if quick { 0.06 } else { 0.5 })));
     }
 
     fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8> {
@@ -274,7 +275,7 @@ impl Stage for Screen {
     }
 
     fn lyric(&mut self, p: Option<&Picture>) {
-        let words = p.and_then(image);
+        let words = p.and_then(shared);
         plainly(|| {
             for d in &self.displays {
                 let t = CATransition::new();
@@ -380,11 +381,21 @@ impl Player {
             return None;
         }
         let source = format!("with timeout of 3 seconds\ntell application id \"{}\"\n{what}\nend tell\nend timeout", self.id());
-        let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(&source))?;
-        let mut error = None;
-        let r = unsafe { script.executeAndReturnError(Some(&mut error)) };
-        error.is_none().then_some(r)
+        answer(&source)
     }
+}
+
+/// Nothing when the script fails, as when a player is open without a track. The library's own version of this call
+/// expects an answer always, and ends the app when there is none.
+fn answer(source: &str) -> Option<Retained<NSAppleEventDescriptor>> {
+    let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(source))?;
+    unsafe { msg_send![&script, executeAndReturnError: std::ptr::null_mut::<*mut NSDictionary>()] }
+}
+
+#[test]
+fn a_failing_script_is_no_answer() {
+    assert!(answer("error \"no track\"").is_none());
+    assert_eq!(answer("return 7").map(|d| d.int32Value()), Some(7));
 }
 
 enum Cover {
