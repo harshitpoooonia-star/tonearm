@@ -33,7 +33,7 @@ set artist of t to \"Somebody\"
 set data of artwork 1 of t to (read (POSIX file \"$PWD/tests/covers/sun.png\") as picture)
 play t"
 osascript -e 'tell application "System Events" to set visible of process "Music" to false' || true
-sleep 3; open dist/Tonearm.app; sleep 10
+sleep 3; open /Applications/Tonearm.app; sleep 10
 screencapture -x dist/music.png
 echo "length $(music 'get duration of current track')  before: $(music 'get player position') $(music 'get player state')"
 "$t/click" 1412 1062; sleep 2; at=$(music 'get player position'); len=$(music 'get duration of current track')

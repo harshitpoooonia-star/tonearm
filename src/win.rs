@@ -1,6 +1,6 @@
 //! Windows: a DirectComposition tree behind the desktop icons. The system compositor turns the
 //! record; this process only wakes for a new track, a click, or the arm's next step.
-use tonearm::{apple, deck::*, light::Art, room::*, scene::*, settings::*, spotify::*};
+use tonearm::{apple, deck::*, light::Art, log::log, room::*, scene::*, settings::*, spotify::*};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Security::Credentials::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Web::Http::Filters::HttpBaseProtocolFilter;
@@ -42,9 +42,12 @@ const MSG_LYRICS: u32 = WM_APP + 5;
 const MSG_SET: u32 = WM_APP + 6;
 const MSG_SPOTIFY: u32 = WM_APP + 7;
 const MSG_SHARP: u32 = WM_APP + 8;
+const MSG_ROOM: u32 = WM_APP + 9;
+const MSG_NEWS: u32 = WM_APP + 10;
 const TIMER_DECK: usize = 1;
 const TIMER_FADE: usize = 2;
 const TIMER_MEDIA: usize = 3;
+const TIMER_ROOM: usize = 4;
 
 /// The hidden window that owns the tray icon and timers. Hooks and media events only post to it.
 static MAIN: AtomicIsize = AtomicIsize::new(0);
@@ -65,6 +68,7 @@ fn post(msg: u32, w: usize, l: isize) {
 
 struct Display {
     window: HWND,
+    /// Where it was put. Ask `place` instead, a window can be moved.
     area: RECT,
     _target: IDCompositionTarget,
     back: IDCompositionVisual,
@@ -77,6 +81,17 @@ struct Display {
 }
 
 impl Display {
+    fn place(&self) -> RECT {
+        let (mut r, mut p) = (RECT::default(), POINT::default());
+        unsafe {
+            if GetParent(self.window).is_ok() || GetClientRect(self.window, &mut r).is_err() || !ClientToScreen(self.window, &mut p).as_bool() {
+                return self.area;
+            }
+            _ = OffsetRect(&mut r, p.x, p.y);
+        }
+        r
+    }
+
     fn holder(&self, slot: usize) -> &IDCompositionVisual {
         [&self.back, &self.arm, &self.lyric][slot]
     }
@@ -87,6 +102,9 @@ struct Screen {
     comp: IDCompositionDevice,
     turn: IDCompositionRotateTransform,
     displays: Vec<Display>,
+    /// A display that should show the room could not, so try again.
+    missing: bool,
+    windowed: bool,
     singing: bool,
     still: bool,
     angle: f32,
@@ -138,14 +156,12 @@ fn monitors() -> Vec<(RECT, String)> {
 }
 
 impl Screen {
-    fn new(off: &[String]) -> Result<Self> {
+    fn new(off: &[String], windowed: bool, hidden: bool) -> Result<Self> {
         unsafe {
             let mut device = None;
             let mut context = None;
             for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                // One thread, no shaders: keeps the driver's own footprint small.
-                let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-                if D3D11CreateDevice(None, kind, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context)).is_ok() {
+                if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context)).is_ok() {
                     break;
                 }
             }
@@ -156,12 +172,18 @@ impl Screen {
             turn.SetCenterY2(LABEL_SIZE as f32 / 2.0)?;
             let mut animate = BOOL(1);
             _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut animate as _), Default::default());
-            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], singing: false, still: !animate.as_bool(), angle: 0.0, since: None };
-            let (host, icons) = desktop()?;
-            for (area, name) in monitors() {
-                if !off.contains(&name) {
-                    let d = s.display(host, icons, area)?;
-                    s.displays.push(d);
+            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], missing: false, windowed, singing: false, still: !animate.as_bool(), angle: 0.0, since: None };
+            // Explorer may not have a desktop yet, as when everything starts at login.
+            let place = if windowed { Ok((HWND::default(), None)) } else { desktop() };
+            for (area, name) in monitors().into_iter().take(if hidden { 0 } else if windowed { 1 } else { usize::MAX }) {
+                if windowed || !off.contains(&name) {
+                    match place.clone().and_then(|(host, icons)| s.display(host, icons, area)) {
+                        Ok(d) => s.displays.push(d),
+                        Err(e) => {
+                            s.missing = true;
+                            log(&format!("no room on a display: {:#x}", e.code().0));
+                        }
+                    }
                 }
             }
             s.comp.Commit()?;
@@ -169,14 +191,29 @@ impl Screen {
         }
     }
 
-    unsafe fn display(&self, host: HWND, icons: Option<HWND>, area: RECT) -> Result<Display> {
+    unsafe fn display(&self, host: HWND, icons: Option<HWND>, mut area: RECT) -> Result<Display> {
         unsafe {
             let mut at = POINT { x: area.left, y: area.top };
-            _ = ScreenToClient(host, &mut at);
-            let (w, h) = (area.right - area.left, area.bottom - area.top);
+            if !self.windowed {
+                _ = ScreenToClient(host, &mut at);
+            }
+            let (mut w, mut h) = (area.right - area.left, area.bottom - area.top);
             let layered = if icons.is_some() { WS_EX_LAYERED } else { Default::default() };
             let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | layered;
-            let window = CreateWindowExW(ex, w!("TonearmRoom"), None, WS_CHILD, at.x, at.y, w, h, Some(host), None, None, None)?;
+            let window = if self.windowed {
+                // shortcut: one size, a third of the room's own; make it resizable if people ask
+                let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+                let window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, w!("TonearmRoom"), w!("Tonearm"), style, CW_USEDEFAULT, CW_USEDEFAULT, 960, 600, None, None, None, None)?;
+                let dpi = GetDpiForWindow(window);
+                (w, h) = (960 * dpi as i32 / 96, 600 * dpi as i32 / 96);
+                area = RECT { left: 0, top: 0, right: w, bottom: h };
+                let mut r = area;
+                AdjustWindowRectExForDpi(&mut r, style, false, WS_EX_NOREDIRECTIONBITMAP, dpi)?;
+                SetWindowPos(window, None, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?;
+                window
+            } else {
+                CreateWindowExW(ex, w!("TonearmRoom"), None, WS_CHILD, at.x, at.y, w, h, Some(host), None, None, None)?
+            };
             if let Some(icons) = icons {
                 SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA)?;
                 SetWindowPos(window, Some(icons), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
@@ -334,11 +371,27 @@ impl Screen {
         }
     }
 
+    /// Explorer can put a new wallpaper on top of the room. Puts the room back right under the icons.
+    fn surface(&self) {
+        for d in &self.displays {
+            unsafe {
+                let Ok(icons) = GetParent(d.window).and_then(|p| FindWindowExW(Some(p), None, w!("SHELLDLL_DefView"), None)) else { continue };
+                let above = GetWindow(d.window, GW_HWNDPREV).map(class_of).unwrap_or_default();
+                if above != "SHELLDLL_DefView" && above != "TonearmRoom" {
+                    _ = SetWindowPos(d.window, Some(icons), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
+    }
+
     /// True when a maximised or full-screen window hides every display we draw on.
     fn covered(&self) -> bool {
         unsafe extern "system" fn each(w: HWND, out: LPARAM) -> BOOL {
             unsafe {
                 let left = &mut *(out.0 as *mut Vec<RECT>);
+                if class_of(w) == "TonearmRoom" {
+                    return false.into(); // what lies below our own window doesn't hide it
+                }
                 let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
                 let glass = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOREDIRECTIONBITMAP.0;
                 let mut r = RECT::default();
@@ -348,13 +401,16 @@ impl Screen {
                         let mid = POINT { x: (a.left + a.right) / 2, y: (a.top + a.bottom) / 2 };
                         let inside = r.left <= mid.x && mid.x < r.right && r.top <= mid.y && mid.y < r.bottom;
                         let full = r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom;
-                        !(inside && zoomed || full && ex & glass == 0)
+                        !(inside && zoomed && ex & WS_EX_TRANSPARENT.0 == 0 || full && ex & glass == 0)
                     });
                 }
                 (!left.is_empty()).into()
             }
         }
-        let mut left: Vec<RECT> = self.displays.iter().map(|d| d.area).collect();
+        if self.windowed && self.displays.iter().any(|d| unsafe { IsIconic(d.window).as_bool() }) {
+            return true;
+        }
+        let mut left: Vec<RECT> = self.displays.iter().map(Display::place).collect();
         unsafe { _ = EnumWindows(Some(each), LPARAM(&raw mut left as _)) };
         left.is_empty()
     }
@@ -366,6 +422,9 @@ impl Drop for Screen {
             unsafe {
                 let host = GetParent(d.window).ok();
                 _ = DestroyWindow(d.window);
+                if host.is_none() {
+                    continue; // it was a window of its own
+                }
                 _ = RedrawWindow(host, None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             }
         }
@@ -501,13 +560,10 @@ impl Media {
     fn time(&self) -> Option<(Duration, Duration)> {
         let s = self.session.as_ref()?;
         let t = s.GetTimelineProperties().ok()?;
-        let ticks = |t: windows::Foundation::TimeSpan| Duration::from_nanos(t.duration.max(0) as u64 * 100);
-        let (at, len) = (ticks(t.Position().ok()?), ticks(t.EndTime().ok()?));
         // The position is from when the player last reported it, which can be long ago.
         let reported = t.LastUpdatedTime().ok()?.universal_time;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64 / 100 + 116_444_736_000_000_000;
-        let age = Duration::from_nanos((now - reported).clamp(0, len.as_nanos() as i64 / 100) as u64 * 100);
-        Some((if self.playing() { at + age } else { at }, len))
+        Some(timeline(t.Position().ok()?.duration, t.EndTime().ok()?.duration, reported, now, self.playing()))
     }
 
     fn playing(&self) -> bool {
@@ -614,7 +670,9 @@ impl System for Native {
             let quiet = HttpBaseProtocolFilter::new()?;
             quiet.SetAllowUI(false)?; // or Windows answers a refusal with a password box
             let q = HttpRequestMessage::Create(&HttpMethod::Create(&HSTRING::from(method))?, &Uri::CreateUri(&HSTRING::from(url))?)?;
-            q.SetContent(&HttpStringContent::CreateFromStringWithEncodingAndMediaType(&HSTRING::from(form), windows::Storage::Streams::UnicodeEncoding::Utf8, h!("application/x-www-form-urlencoded"))?)?;
+            if method != "GET" {
+                q.SetContent(&HttpStringContent::CreateFromStringWithEncodingAndMediaType(&HSTRING::from(form), windows::Storage::Streams::UnicodeEncoding::Utf8, h!("application/x-www-form-urlencoded"))?)?;
+            }
             if let Some(t) = bearer {
                 q.Headers()?.SetAuthorization(&HttpCredentialsHeaderValue::CreateFromSchemeWithToken(h!("Bearer"), &HSTRING::from(t))?)?;
             }
@@ -700,6 +758,15 @@ fn read(key: PCWSTR, name: impl Param<PCWSTR>) -> Option<String> {
     Some(String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1)]))
 }
 
+/// Something Windows says about itself.
+fn read_machine(name: PCWSTR) -> String {
+    let mut b = [0u16; 64];
+    let mut n = size_of_val(&b) as u32;
+    let key = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    unsafe { _ = RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) };
+    String::from_utf16_lossy(&b).trim_end_matches('\0').into()
+}
+
 fn write(key: PCWSTR, name: impl Param<PCWSTR>, value: &str) {
     let v: Vec<u16> = value.encode_utf16().chain([0]).collect();
     unsafe { _ = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2) };
@@ -711,7 +778,7 @@ fn at_login() -> bool {
 
 fn set_at_login(on: bool) {
     match std::env::current_exe() {
-        Ok(p) if on => write(RUN, w!("Tonearm"), &format!("\"{}\"", p.display())),
+        Ok(p) if on => write(RUN, w!("Tonearm"), &format!("\"{}\" --quiet", p.display())),
         _ => unsafe { _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Tonearm")) },
     }
 }
@@ -723,6 +790,13 @@ const DISCONNECT: usize = 11;
 const OPEN_DASHBOARD: usize = 12;
 const CLIENT: usize = 20;
 const STATUS: usize = 21;
+const TITLE: usize = 22;
+const NOTICE: usize = 23;
+/// Added to a menu command to make a button's id, because Windows keeps 1 and 2 for Enter and Esc.
+const BUTTON: usize = 30;
+/// SS_NOPREFIX and SS_ENDELLIPSIS: a title as it is, cut off with dots.
+const SS_PLAIN: u32 = 0x4080;
+const SS_NOPREFIX: u32 = 0x80;
 
 fn send(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     unsafe { SendMessageW(h, msg, Some(WPARAM(w)), Some(LPARAM(l))).0 }
@@ -738,16 +812,35 @@ fn show_values(v: &Values) {
     }
 }
 
+/// Brings an open window in line with the player and what there is to tell.
+fn show_track(name: &str, playing: bool, notice: Option<(String, &str)>) {
+    let h = HWND(SETTINGS.load(Relaxed) as _);
+    if !h.is_invalid() {
+        unsafe {
+            _ = SetDlgItemTextW(h, TITLE as i32, &HSTRING::from(if name.is_empty() { "Nothing playing" } else { name }));
+            _ = SetDlgItemTextW(h, (BUTTON + 1) as i32, if playing { w!("Pause") } else { w!("Play") });
+            let (text, help) = notice.unwrap_or_default();
+            _ = SetDlgItemTextW(h, NOTICE as i32, &HSTRING::from(text));
+            if let Ok(b) = GetDlgItem(Some(h), (BUTTON + 16) as i32) {
+                _ = SetWindowTextW(b, &HSTRING::from(help));
+                _ = ShowWindow(b, if help.is_empty() { SW_HIDE } else { SW_SHOW });
+            }
+        }
+    }
+}
+
 // shortcut: laid out once for the display it opens on, add WM_DPICHANGED if people drag it between displays
-fn settings(v: &Values, off: &[String]) -> Result<()> {
+fn settings(a: &App) -> Result<()> {
+    let (v, off) = (&a.deck.set, &a.off);
     unsafe {
         let open = HWND(SETTINGS.load(Relaxed) as _);
         if !open.is_invalid() {
+            _ = ShowWindow(open, SW_RESTORE);
             return SetForegroundWindow(open).ok();
         }
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-        let h = CreateWindowExW(Default::default(), w!("TonearmSettings"), w!("Tonearm Settings"), style, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, None, None, Some(inst), None)?;
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let h = CreateWindowExW(Default::default(), w!("TonearmSettings"), w!("Tonearm"), style, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, None, None, Some(inst), None)?;
         SETTINGS.store(h.0 as isize, Relaxed);
         let dpi = GetDpiForWindow(h);
         let px = |v: i32| v * dpi as i32 / 96;
@@ -760,15 +853,27 @@ fn settings(v: &Values, off: &[String]) -> Result<()> {
             send(c, WM_SETFONT, font.0 as usize, 1);
             Ok(c)
         };
-        let check = |text: &str, y: i32, id: usize, on: bool| -> Result<()> {
-            let c = add(w!("BUTTON"), text, BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0, (20, y, 400, 24), id)?;
+        let push = |text: &str, x: i32, y: i32, w: i32, id: usize| add(w!("BUTTON"), text, WS_TABSTOP.0, (x, y, w, 28), id);
+        let check = |text: &str, x: i32, y: i32, id: usize, on: bool| -> Result<()> {
+            let c = add(w!("BUTTON"), text, BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0, (x, y, 400, 24), id)?;
             send(c, BM_SETCHECK, on as usize, 0);
             Ok(())
         };
-        let mut y = 18;
+        // what is playing, then the room on the left and everything else on the right
+        add(w!("STATIC"), "", SS_PLAIN, (20, 18, if a.first { 290 } else { 840 }, 22), TITLE)?;
+        push("Previous", 20, 46, 90, BUTTON + 3)?;
+        push("Play", 118, 46, 90, BUTTON + 1)?;
+        push("Next", 216, 46, 90, BUTTON + 2)?;
+        add(w!("STATIC"), "", SS_NOPREFIX, (20, 90, 640, 38), NOTICE)?;
+        push("", 680, 92, 180, BUTTON + 16)?;
+        if a.first {
+            add(w!("STATIC"), WELCOME, 0, (330, 18, 530, 56), 0)?;
+        }
+        const TOP: i32 = 142;
+        let mut y = TOP;
         for (i, r) in ROWS.iter().enumerate() {
             if r.options == ON_OFF {
-                check(r.label, y, ROW + i, v[i] == 1)?;
+                check(r.label, 20, y, ROW + i, v[i] == 1)?;
             } else {
                 add(w!("STATIC"), r.label, 0, (20, y + 4, 170, 22), 0)?;
                 let c = add(w!("COMBOBOX"), "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, (200, y, 220, 240), ROW + i)?;
@@ -783,27 +888,35 @@ fn settings(v: &Values, off: &[String]) -> Result<()> {
                 y += 46;
             }
         }
+        let left = y;
+        let mut y = TOP;
         for (i, (r, name)) in monitors().iter().enumerate() {
-            check(&format!("Show on display {} ({} x {})", i + 1, r.right - r.left, r.bottom - r.top), y, 100 + i, !off.contains(name))?;
+            check(&format!("Show on display {} ({} x {})", i + 1, r.right - r.left, r.bottom - r.top), 460, y, 100 + i, !off.contains(name))?;
             y += 36;
         }
-        check("Open at login", y, 7, at_login())?;
+        check("Start Tonearm when I log in", 460, y, 7, at_login())?;
         y += 40;
-        add(w!("STATIC"), "Spotify on other devices", 0, (20, y, 400, 22), 0)?;
+        add(w!("STATIC"), "Spotify on other devices", 0, (460, y, 400, 22), 0)?;
         y += 24;
         let status = SPOTIFY.status();
         if SPOTIFY.connected() {
-            add(w!("BUTTON"), "Disconnect", WS_TABSTOP.0, (20, y, 110, 28), DISCONNECT)?;
+            push("Disconnect", 460, y, 110, DISCONNECT)?;
         } else {
-            add(w!("STATIC"), &format!("Optional, needs Premium. Controls Spotify on your phone or speakers, and gets sharper covers. In the dashboard, create an app with the redirect address {REDIRECT} and paste its Client ID here."), 0, (20, y, 400, 74), 0)?;
+            add(w!("STATIC"), &format!("Optional, needs Premium. Controls Spotify on your phone or speakers, and gets sharper covers. In the dashboard, create an app with the redirect address {REDIRECT} and paste its Client ID here."), 0, (460, y, 400, 74), 0)?;
             y += 78;
-            add(w!("EDIT"), "", ES_AUTOHSCROLL as u32 | WS_TABSTOP.0 | WS_BORDER.0, (20, y + 2, 230, 24), CLIENT)?;
-            add(w!("BUTTON"), "Connect", WS_TABSTOP.0, (258, y, 76, 28), CONNECT)?;
-            add(w!("BUTTON"), "Dashboard", WS_TABSTOP.0, (340, y, 80, 28), OPEN_DASHBOARD)?;
+            add(w!("EDIT"), "", ES_AUTOHSCROLL as u32 | WS_TABSTOP.0 | WS_BORDER.0, (460, y + 2, 230, 24), CLIENT)?;
+            push("Connect", 698, y, 76, CONNECT)?;
+            push("Dashboard", 780, y, 80, OPEN_DASHBOARD)?;
         }
         y += 34;
-        add(w!("STATIC"), &status, 0, (20, y, 400, 38), STATUS)?;
-        let mut r = RECT { left: 0, top: 0, right: px(440), bottom: px(y + 48) };
+        add(w!("STATIC"), &status, 0, (460, y, 400, 38), STATUS)?;
+        let y = left.max(y + 48) + 8;
+        add(w!("STATIC"), "Closing this window leaves the turntable on your desktop. Click its icon by the clock to get back here.", 0, (20, y, 420, 38), 0)?;
+        push("Reset to Defaults", 460, y, 140, BUTTON + 15)?;
+        push("Open Log Folder", 608, y, 124, BUTTON + 9)?;
+        push("Quit Tonearm", 740, y, 120, BUTTON + 8)?;
+        a.tell();
+        let mut r = RECT { left: 0, top: 0, right: px(880), bottom: px(y + 52) };
         AdjustWindowRectExForDpi(&mut r, style, false, Default::default(), dpi)?;
         SetWindowPos(h, None, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER)?;
         _ = ShowWindow(h, SW_SHOW);
@@ -839,6 +952,7 @@ unsafe extern "system" fn on_settings(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     });
                 }
                 None if id == OPEN_DASHBOARD => Native.browse(DASHBOARD),
+                None if (BUTTON + 1..BUTTON + 20).contains(&id) => post(WM_COMMAND, id - BUTTON, 0),
                 None if id == 7 || id >= 100 => post(WM_COMMAND, id, 0),
                 _ => {}
             }
@@ -864,6 +978,13 @@ struct App {
     clicks: Option<u32>,
     /// When the needle was last moved by hand, so the player's next word on it is heard at once.
     sought: Option<Instant>,
+    /// The user put the room away for now.
+    hidden: bool,
+    /// The first time ever that it runs.
+    first: bool,
+    /// The run before this one ended without a goodbye.
+    broke: bool,
+    update: Option<String>,
 }
 
 impl App {
@@ -872,6 +993,51 @@ impl App {
             write(KEY, &HSTRING::from(r.key), &v.to_string());
         }
         write(KEY, w!("DisplaysOff"), &self.off.join("|"));
+    }
+
+    fn notice(&self) -> Option<(String, &'static str)> {
+        notice(false, self.broke, self.update.as_deref(), self.deck.track.title.is_empty())
+    }
+
+    fn tell(&self) {
+        show_track(&self.deck.track.name(), self.deck.track.playing, self.notice());
+    }
+
+    /// The button next to the notice.
+    fn help(&mut self) {
+        if self.update.is_some() {
+            Native.browse(PAGE);
+        } else if self.broke {
+            self.command(9);
+            self.broke = false;
+            self.tell();
+        } else {
+            // the app if it is there, else the web player, which Tonearm sees just as well
+            let app = unsafe { RegGetValueW(HKEY_CLASSES_ROOT, w!("spotify"), w!("URL Protocol"), RRF_RT_ANY, None, None, None).is_ok() };
+            Native.browse(if app { "spotify:" } else { "https://open.spotify.com" });
+        }
+    }
+
+    /// Brings the room into view, for someone who opened Tonearm again and wants to see it.
+    fn reveal(&mut self) {
+        if self.hidden || self.lost() {
+            self.hidden = false;
+            self.rebuild();
+        }
+        let Some(d) = self.screen.displays.first() else {
+            _ = settings(self); // it is off on every display
+            return;
+        };
+        unsafe {
+            if self.screen.windowed {
+                _ = ShowWindow(d.window, SW_RESTORE);
+                _ = SetForegroundWindow(d.window);
+            } else if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), None) {
+                // the taskbar's own "Show the desktop", which only ever minimises
+                _ = PostMessageW(Some(bar), WM_COMMAND, WPARAM(419), LPARAM(0));
+            }
+        }
+        balloon("Tonearm is running", "Click this icon for play controls and settings.");
     }
 
     fn changed(&mut self) {
@@ -894,11 +1060,30 @@ impl App {
     }
 
     fn rebuild(&mut self) {
-        // Explorer or the display driver may still be restarting; the next event tries again.
-        if let Ok(s) = Screen::new(&self.off) {
-            self.screen = s;
-            self.deck.redraw(clock(), &mut self.screen);
-            self.windows_moved();
+        match Screen::new(&self.off, self.deck.set[WINDOWED] == 1, self.hidden) {
+            Ok(s) => {
+                self.screen = s;
+                self.deck.redraw(clock(), &mut self.screen);
+                self.windows_moved();
+            }
+            Err(e) => {
+                self.screen.missing = true;
+                log(&format!("no graphics: {:#x}", e.code().0));
+            }
+        }
+        // Explorer or the display driver may still be restarting.
+        if self.screen.missing {
+            unsafe { SetTimer(Some(main_window()), TIMER_ROOM, 3000, None) };
+        }
+    }
+
+    /// Explorer drops the room when it renews the desktop, and may cover it with a new wallpaper.
+    fn mend(&mut self) {
+        if !self.hidden && (self.screen.missing || self.lost()) {
+            log("putting the room back");
+            self.rebuild();
+        } else {
+            self.screen.surface();
         }
     }
 
@@ -907,11 +1092,12 @@ impl App {
     }
 
     fn windows_moved(&mut self) {
+        self.screen.surface();
         let covered = self.screen.covered();
         self.deck.cover(covered, clock(), &mut self.screen);
         self.words();
         // Watch the mouse only while the desktop itself has focus.
-        let on_desktop = unsafe { is_shell(GetForegroundWindow()) };
+        let on_desktop = !self.hidden && !self.screen.windowed && unsafe { is_shell(GetForegroundWindow()) };
         match (on_desktop, self.clicks) {
             (true, None) => self.clicks = listen(),
             (false, Some(thread)) => {
@@ -930,6 +1116,7 @@ impl App {
         }
         let (old, id, title) = (self.deck.track.art_id, t.art_id, t.title.clone());
         self.deck.play(t, clock(), &mut self.screen);
+        self.tell();
         self.words();
         let spotify = || self.media.as_ref()?.session.as_ref()?.SourceAppUserModelId().ok().filter(|i| i.to_string_lossy().contains("Spotify"));
         if id != old && id != 0 && spotify().is_some() {
@@ -956,9 +1143,9 @@ impl App {
     }
 
     fn click(&mut self, p: POINT) {
-        let Some(d) = self.screen.displays.iter().find(|d| unsafe { PtInRect(&d.area, p).as_bool() }) else { return };
-        let (k, x, y) = fit((d.area.right - d.area.left) as f64, (d.area.bottom - d.area.top) as f64);
-        if let Some(t) = touch(((p.x - d.area.left) as f64 - x) / k, ((p.y - d.area.top) as f64 - y) / k) {
+        let Some(d) = self.screen.displays.iter().map(Display::place).find(|r| unsafe { PtInRect(r, p).as_bool() }) else { return };
+        let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64);
+        if let Some(t) = touch(((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k) {
             self.act(t);
         }
     }
@@ -969,7 +1156,24 @@ impl App {
             2 => self.act(Touch::Next),
             3 => control(self.media.as_ref().and_then(|m| m.session.clone()), Command::Previous),
             4 => self.act(Touch::Lamp),
-            5 => _ = settings(&self.deck.set, &self.off),
+            5 => _ = settings(self),
+            6 if self.hidden => self.reveal(),
+            6 => {
+                self.hidden = true;
+                self.rebuild();
+            }
+            9 => Native.browse(&tonearm::log::path().with_file_name("").to_string_lossy()),
+            14 => self.reveal(),
+            15 => {
+                self.deck.set = load(|_| None);
+                self.off.clear();
+                set_at_login(false);
+                self.save();
+                self.rebuild();
+                unsafe { _ = DestroyWindow(HWND(SETTINGS.load(Relaxed) as _)) };
+                _ = settings(self);
+            }
+            16 => self.help(),
             7 => set_at_login(!at_login()),
             100.. => {
                 if let Some((_, name)) = monitors().into_iter().nth(id as usize - 100) {
@@ -1014,8 +1218,18 @@ fn tray(what: NOTIFY_ICON_MESSAGE, tip: &str) {
     }
 }
 
+/// A word from the tray icon.
+fn balloon(title: &str, text: &str) {
+    unsafe {
+        let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: main_window(), uID: 1, uFlags: NIF_INFO, dwInfoFlags: NIIF_RESPECT_QUIET_TIME, ..Default::default() };
+        n.szInfoTitle.iter_mut().take(63).zip(title.encode_utf16()).for_each(|(d, s)| *d = s);
+        n.szInfo.iter_mut().take(255).zip(text.encode_utf16()).for_each(|(d, s)| *d = s);
+        _ = Shell_NotifyIconW(NIM_MODIFY, &n);
+    }
+}
+
 fn menu() {
-    let Some((title, look)) = APP.with(|a| a.try_borrow().ok()?.as_ref().map(|a| (a.deck.track.name(), a.deck.look()))) else { return };
+    let Some((title, look, hidden)) = APP.with(|a| a.try_borrow().ok()?.as_ref().map(|a| (a.deck.track.name(), a.deck.look(), a.hidden))) else { return };
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |m: HMENU, id: usize, text: &str, on: bool| {
@@ -1031,6 +1245,7 @@ fn menu() {
         add(m, 3, "Previous", false);
         line();
         add(m, 4, "Lamp", look.lamp);
+        add(m, 6, if hidden { "Show the room" } else { "Hide the room" }, false);
         add(m, 5, "Settings...", false);
         line();
         add(m, 8, "Quit Tonearm", false);
@@ -1096,6 +1311,10 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     _ = KillTimer(Some(h), TIMER_FADE);
                     _ = a.screen.settle();
                 },
+                TIMER_ROOM => {
+                    unsafe { _ = KillTimer(Some(h), TIMER_ROOM) };
+                    a.mend();
+                }
                 _ => {
                     unsafe { _ = KillTimer(Some(h), TIMER_MEDIA) };
                     a.media_changed();
@@ -1122,7 +1341,7 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             // show how it went
             with(m, |a| {
                 unsafe { _ = DestroyWindow(HWND(SETTINGS.load(Relaxed) as _)) };
-                _ = settings(&a.deck.set, &a.off);
+                _ = settings(a);
             });
             LRESULT(0)
         }
@@ -1142,12 +1361,53 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             });
             LRESULT(0)
         }
+        // a room window has gone, or there is a new wallpaper: look once Explorer has finished
+        MSG_ROOM | WM_SETTINGCHANGE => {
+            if msg == MSG_ROOM || w.0 as u32 == SPI_SETDESKWALLPAPER.0 {
+                with(m, |a| unsafe {
+                    if msg == WM_SETTINGCHANGE || a.lost() {
+                        SetTimer(Some(h), TIMER_ROOM, 1000, None);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_ENDSESSION => {
+            if w.0 != 0 {
+                log("quit, Windows is closing the session");
+            }
+            LRESULT(0)
+        }
+        // back from sleep: the player may have moved on, and the graphics driver may have restarted
+        WM_POWERBROADCAST => {
+            if w.0 as u32 == PBT_APMRESUMEAUTOMATIC {
+                unsafe {
+                    SetTimer(Some(h), TIMER_ROOM, 2000, None);
+                    SetTimer(Some(h), TIMER_MEDIA, 2500, None);
+                }
+            }
+            LRESULT(1)
+        }
+        MSG_NEWS => {
+            with(m, |a| {
+                a.update = UPDATE.lock().unwrap().take();
+                if let Some(v) = &a.update {
+                    balloon(&format!("Tonearm {v} is available"), "Click this icon to see it. Nothing is installed by itself.");
+                }
+                a.tell();
+            });
+            LRESULT(0)
+        }
         MSG_SET => {
             // any program can post here, so check
             if ROWS.get(w.0).is_some_and(|r| (0..r.options.len() as isize).contains(&l.0)) {
                 with(m, |a| {
                     a.deck.set[w.0] = l.0 as u8;
                     a.changed();
+                    if w.0 == WINDOWED {
+                        a.hidden = false;
+                        a.rebuild();
+                    }
                 });
             }
             LRESULT(0)
@@ -1164,13 +1424,16 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             LRESULT(0)
         }
         MSG_TRAY => {
-            if matches!(l.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) {
-                menu();
+            match l.0 as u32 {
+                WM_RBUTTONUP => menu(),
+                WM_LBUTTONUP => post(WM_COMMAND, 5, 0),
+                _ => {}
             }
             LRESULT(0)
         }
         WM_COMMAND => {
             if w.0 == 8 {
+                log("quit by the user");
                 unsafe { _ = DestroyWindow(h) };
             } else {
                 with(m, |a| a.command(w.0 as u32));
@@ -1195,19 +1458,77 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
     }
 }
 
+/// The newer version that was found.
+static UPDATE: Mutex<Option<String>> = Mutex::new(None);
+
+/// A room window. Explorer takes the one on the desktop along when it renews the desktop.
+unsafe extern "system" fn on_room(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_NCDESTROY => post(MSG_ROOM, 0, 0),
+        // the rest only happens to a room in a window of its own
+        WM_CLOSE => {
+            post(WM_COMMAND, 6, 0);
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let mut p = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
+            unsafe { _ = ClientToScreen(h, &mut p) };
+            post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
+        }
+        WM_SIZE => post(MSG_WINDOWS, 0, 0),
+        _ => {}
+    }
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+
+/// Crashes outside our own code, as in a graphics driver: write down which file, then let Windows do its usual.
+fn watch() {
+    #[repr(C)]
+    struct Record {
+        code: u32,
+        flags: u32,
+        next: *const Record,
+        address: *const u16,
+    }
+    #[repr(C)]
+    struct Pointers {
+        record: *const Record,
+        context: *const u8,
+    }
+    windows::core::link!("kernel32.dll" "system" fn SetUnhandledExceptionFilter(f: unsafe extern "system" fn(*const Pointers) -> i32) -> *const u8);
+    unsafe extern "system" fn crashed(p: *const Pointers) -> i32 {
+        unsafe {
+            let r = &*(*p).record;
+            let (mut m, mut b) = (HMODULE::default(), [0u16; 512]);
+            _ = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, PCWSTR(r.address), &mut m);
+            let n = GetModuleFileNameW(Some(m), &mut b) as usize;
+            let file = String::from_utf16_lossy(&b[..n]);
+            log(&format!("CRASH {:#x} in {} +{:#x}", r.code, file.rsplit('\\').next().unwrap_or_default(), (r.address as usize).wrapping_sub(m.0 as usize)));
+        }
+        0
+    }
+    tonearm::log::watch();
+    unsafe { SetUnhandledExceptionFilter(crashed) };
+}
+
 fn start() -> Result<()> {
     unsafe {
         let once = CreateMutexW(None, true, w!("Local\\Tonearm"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            return Ok(());
+            // already running: have it show the room
+            let h = FindWindowW(w!("Tonearm"), w!("Tonearm"))?;
+            let mut id = 0;
+            GetWindowThreadProcessId(h, Some(&mut id));
+            _ = AllowSetForegroundWindow(id);
+            return PostMessageW(Some(h), WM_COMMAND, WPARAM(14), LPARAM(0));
         }
+        watch();
+        let broke = tonearm::log::broke();
+        log(&format!("Tonearm {} starts, {} displays, Windows {}", env!("CARGO_PKG_VERSION"), monitors().len(), read_machine(w!("CurrentBuildNumber"))));
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-        unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-            unsafe { DefWindowProcW(h, m, w, l) }
-        }
-        for (name, f) in [(w!("Tonearm"), on_message as unsafe extern "system" fn(_, _, _, _) -> _), (w!("TonearmRoom"), plain)] {
-            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst, lpszClassName: name, ..Default::default() });
+        for (name, f) in [(w!("Tonearm"), on_message as unsafe extern "system" fn(_, _, _, _) -> _), (w!("TonearmRoom"), on_room)] {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst, hIcon: LoadIconW(Some(inst), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: name, ..Default::default() });
         }
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(on_settings),
@@ -1226,12 +1547,32 @@ fn start() -> Result<()> {
 
         let set = load(|k| read(KEY, &HSTRING::from(k))?.parse().ok());
         let off: Vec<String> = read(KEY, w!("DisplaysOff")).unwrap_or_default().split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
-        let screen = Screen::new(&off)?;
-        let mut app = App { deck: Deck::new(set), screen, media: Media::new().ok(), off, clicks: None, sought: None };
+        let screen = Screen::new(&off, set[WINDOWED] == 1, false)?;
+        let media = Media::new().inspect_err(|e| log(&format!("no media controls: {:#x}", e.code().0))).ok();
+        let mut app = App { deck: Deck::new(set), screen, media, off, clicks: None, sought: None, hidden: false, first: read(KEY, w!("Scene")).is_none(), broke, update: None };
         tray(NIM_ADD, "");
         app.media_changed();
         app.windows_moved();
+        if app.screen.missing {
+            SetTimer(Some(h), TIMER_ROOM, 3000, None);
+        }
+        if at_login() {
+            set_at_login(true); // the program may have moved since
+        }
+        if !std::env::args().any(|a| a == "--quiet") {
+            _ = settings(&app);
+        }
+        app.save();
+        if app.deck.set[UPDATES] == 1 {
+            std::thread::spawn(|| {
+                if let Some(v) = newer(&Native.http("GET", LATEST, None, "").1) {
+                    *UPDATE.lock().unwrap() = Some(v);
+                    post(MSG_NEWS, 0, 0);
+                }
+            });
+        }
         APP.set(Some(app));
+        log("running");
 
         // Foreground, end of a move or resize, minimise and restore: enough to know when the desktop is hidden.
         for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)] {
@@ -1253,6 +1594,7 @@ fn start() -> Result<()> {
 
 pub fn run() {
     if let Err(e) = start() {
+        log(&format!("could not start: {:#x}", e.code().0));
         let text = HSTRING::from(format!("Tonearm could not start.\n\n{}", e.message()));
         unsafe { MessageBoxW(None, &text, w!("Tonearm"), MB_ICONERROR) };
     }

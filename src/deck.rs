@@ -13,6 +13,16 @@ pub fn clock() -> Duration {
     START.get_or_init(std::time::Instant::now).elapsed()
 }
 
+/// Position and length from what Windows reports, all in its 100 ns ticks. `reported` is when the position was true.
+/// Live streams claim to be 29,000 years long; those count as having no known length.
+pub fn timeline(position: i64, end: i64, reported: i64, now: i64, playing: bool) -> (Duration, Duration) {
+    const DAY: i64 = 864_000_000_000;
+    let ticks = |t: i64| Duration::from_nanos(t as u64 * 100);
+    let end = if (0..=7 * DAY).contains(&end) { end } else { 0 };
+    let age = if playing { now.saturating_sub(reported).clamp(0, end) } else { 0 };
+    (ticks(position.clamp(0, 7 * DAY) + age), ticks(end))
+}
+
 /// What the player says right now.
 #[derive(Clone, Default)]
 pub struct Track {
@@ -192,7 +202,8 @@ impl Deck {
     }
 
     pub fn refresh(&mut self, now: Duration, stage: &mut impl Stage) {
-        if self.covered {
+        // The first room is drawn even then, so the desktop is never left bare.
+        if self.covered && self.drawn.is_some() {
             self.set_spin(false, stage);
             return stage.wake(None);
         }
@@ -349,7 +360,7 @@ mod tests {
         }
     }
 
-    const SET: Values = [0, 2, 0, 1, 1, 0];
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {
@@ -375,6 +386,26 @@ mod tests {
         }
         *now = until;
         n
+    }
+
+    #[test]
+    fn starting_behind_a_full_screen_window_still_draws_one_room() {
+        let (mut d, mut s) = (Deck::new(SET), Fake::default());
+        d.cover(true, Duration::ZERO, &mut s);
+        d.play(song(1), Duration::ZERO, &mut s);
+        d.play(song(2), Duration::ZERO, &mut s);
+        assert_eq!((s.rooms, s.spin, s.wake), (1, false, None));
+        d.cover(false, Duration::ZERO, &mut s);
+        assert!(s.rooms == 2 && s.spin);
+    }
+
+    #[test]
+    fn a_live_stream_has_no_length() {
+        let s = Duration::from_secs;
+        assert_eq!(timeline(50_000_000, i64::MAX, 0, i64::MAX, true), (s(5), s(0)));
+        assert_eq!(timeline(i64::MIN, i64::MIN, i64::MAX, i64::MIN, true), (s(0), s(0)));
+        assert_eq!(timeline(50_000_000, 600_000_000, 100, 20_000_100, true), (s(7), s(60)));
+        assert_eq!(timeline(50_000_000, 600_000_000, 100, 20_000_100, false), (s(5), s(60)));
     }
 
     #[test]
@@ -420,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_finer_sleeve_leaves_light_and_pile_alone() {
-        let (mut d, mut s, now) = (Deck::new([0, 2, 0, 1, 1, 0]), Fake::default(), Duration::ZERO);
+        let (mut d, mut s, now) = (Deck::new([0, 2, 0, 1, 1, 0, 0, 0]), Fake::default(), Duration::ZERO);
         d.play(song(1), now, &mut s);
         let light = d.mix;
         let blue = || Art { size: 8, rgb: [0, 0, 255].repeat(64) };

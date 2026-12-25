@@ -10,20 +10,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-2022] # the desktop is built differently on each
+        os: [windows-2025, windows-2022, windows-11-arm] # the desktop is built differently on each; the last is a real Windows 11, running the same x64 program
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --release
-      - run: cargo build --release --bin tonearm --example fake_player
-      - run: mkdir dist; copy target\release\tonearm.exe dist\Tonearm.exe
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo test --release --target x86_64-pc-windows-msvc
+      - run: cargo build --release --target x86_64-pc-windows-msvc --bin tonearm --example fake_player
+      - run: mkdir dist; copy target\x86_64-pc-windows-msvc\release\tonearm.exe dist\Tonearm.exe
       - run: if (Select-String -Quiet -Path dist\Tonearm.exe -Pattern 'VCRUNTIME|api-ms-win-crt') { throw 'needs a runtime that a clean Windows may not have' }
+      - run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress | Out-Null }
+          & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
+      - run: packaging\survive.ps1
       - run: packaging\budget.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: dist }
   mac:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
@@ -31,8 +41,10 @@ jobs:
       - run: cargo build --release --example fake_player
       - run: packaging/mac.sh
       - run: codesign --verify --deep --strict --verbose=2 dist/Tonearm.app; lipo -archs dist/Tonearm.app/Contents/MacOS/tonearm; otool -L dist/Tonearm.app/Contents/MacOS/tonearm | head -20
+      - run: packaging/gate.sh
       - run: packaging/budget.sh
       - run: packaging/music.sh
+        if: matrix.os == 'macos-15' # knows where that system's dialogs appear
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: Tonearm-mac, path: "dist/*.*" }
+        with: { name: "Tonearm-${{ matrix.os }}", path: "dist/*.*" }

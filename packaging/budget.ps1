@@ -20,8 +20,8 @@ function Lit($name) {
 function Cpu($p) { $p.Refresh(); $p.TotalProcessorTime.TotalSeconds }
 $dwm = Get-Process dwm | Select-Object -First 1
 $d0 = Cpu $dwm; Start-Sleep 20; $idle = (Cpu $dwm) - $d0
-$player = Start-Process target\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '150' -PassThru -NoNewWindow -RedirectStandardOutput dist\player.txt -RedirectStandardError dist\player-errors.txt
-$app = Start-Process target\release\tonearm.exe -PassThru
+$player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '150' -PassThru -NoNewWindow -RedirectStandardOutput dist\player.txt -RedirectStandardError dist\player-errors.txt
+$app = Start-Process dist\Tonearm.exe -ArgumentList '--quiet' -PassThru
 Start-Sleep 10
 if ($app.HasExited) { throw "app exited with $($app.ExitCode)" }
 Shot 'playing'
@@ -45,8 +45,9 @@ $a = Cpu $app; Start-Sleep 20; $rest = (Cpu $app) - $a
 Shot 'stopped'
 [W.U]::PostMessage([W.U]::FindWindow('Tonearm', 'Tonearm'), 0x111, [IntPtr]5, [IntPtr]0) | Out-Null
 Start-Sleep 3; Shot 'settings'
-if ([W.U]::FindWindow('TonearmSettings', 'Tonearm Settings') -eq [IntPtr]::Zero) { throw 'the settings window did not open' }
-Stop-Process $app
+if ([W.U]::FindWindow('TonearmSettings', 'Tonearm') -eq [IntPtr]::Zero) { throw 'the settings window did not open' }
+[W.U]::PostMessage([W.U]::FindWindow('Tonearm', 'Tonearm'), 0x111, [IntPtr]8, [IntPtr]0) | Out-Null
+if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' }
 $heard; Get-Content dist\player-errors.txt
 "app CPU {0:n3}%  compositor +{1:n3}%  private memory {2:n1} MB  CPU while stopped {3:n3}s" -f $cpu, $sys, $mb, $rest | Tee-Object dist\budget.txt
 if ($cpu -gt 0.1 -or $sys -gt 1 -or $mb -gt 60 -or $rest -gt 0.02) { throw 'over budget' }
