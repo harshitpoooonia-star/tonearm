@@ -1,6 +1,6 @@
 # Tonearm
 
-A turntable on your desktop, lit by the album you are playing.
+A turntable for whatever you play, lit by the album's cover. In its own window and, if you like, on your desktop.
 
 | [![Download for Windows](docs/get-windows.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-Setup.exe) | [![Download for Mac](docs/get-mac.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.dmg) |
 |:---:|:---:|
@@ -32,28 +32,33 @@ There is also a [version without installer](https://github.com/harshitpoooonia-s
 
    Click **Done**, not Move to Trash.
 3. Open System Settings > Privacy & Security, scroll down to Security and click **Open Anyway**, then confirm.
-4. Start a song in Spotify or Apple Music. macOS asks whether Tonearm may control it: click **Allow**. That is how it sees
-   what is playing. If you said no, Tonearm's window has a button to change it.
+4. The introduction has a button for Spotify and one for Apple Music. Click it and macOS asks whether Tonearm may control that
+   player: click **Allow**. That is how it sees what is playing. If you said no, Tonearm's window has a button to change it.
 
 To remove Tonearm, quit it and drag it from Applications to the Trash.
 
 ## Using it
 
-Tonearm opens with a small window: play controls, the choice of room and every setting. Close it and the turntable stays on
-your desktop. The icon by the clock (Windows) or in the menu bar (Mac) plays, skips, hides or shows the room, opens
-Settings and quits. On Windows, opening Tonearm again shows the desktop with the room.
+Tonearm always opens as a window. The first time, a short introduction shows what it can do on made-up records, asks what it
+needs to ask and lets you pick a room. You can skip it, and see it again from Settings.
 
-It starts at login only if you switch that on.
+After that the window has the turntable, what is playing, the controls, the rooms and the settings. Close it and Tonearm stays
+by the clock (Windows) or in the menu bar (Mac), where you can also play, skip, open the window and quit.
+
+Both of these are off until you switch them on:
+
+- **The turntable on your desktop**, behind the icons, in place of the wallpaper.
+- **Starting when you log in.** The window opens then, too.
 
 ![Tonearm's window](docs/window.png)
 
-**Something wrong?** Click Open Log Folder in the window and send `log.txt`. It holds no track names.
+**Something wrong?** Click Open log folder in Settings and send `log.txt`. It holds no track names.
 
 ## What it does
 
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
-- **Three rooms:** night, morning and a listening bar. Or keep your own wallpaper behind the turntable, or put the room in
-  a window.
+- **Three rooms:** night, morning and a listening bar. On the desktop you can also keep
+  your own wallpaper behind the turntable.
 - **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
@@ -118,7 +123,8 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
 | `scene/room.py`, `scene/bake.py` | The 3D scene (Blender Cycles) and the step that packs it into `assets/` |
 | `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
 | `src/deck.rs` | When to wake, tested with a fake player |
-| `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the one table every settings panel is built from |
+| `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
+| `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |
 | `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and five commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
 | `src/win.rs`, `src/mac.rs` | The two native apps |
@@ -133,5 +139,5 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
     packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
-CI runs the real app on Windows and macOS, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
+CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
 and fails above 0.1% app CPU, 1% added compositor CPU or 60 MB.

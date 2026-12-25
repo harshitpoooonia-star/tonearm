@@ -113,6 +113,8 @@ const SWING: Duration = Duration::from_millis(60);
 
 pub struct Deck {
     pub set: Values,
+    /// Shown in place of `set`, for the introduction. Never saved.
+    pub show: Option<Values>,
     pub track: Track,
     seen: Duration,
     glow: Option<Glow>,
@@ -137,6 +139,7 @@ impl Deck {
     pub fn new(set: Values) -> Self {
         Deck {
             set,
+            show: None,
             track: Track::default(),
             seen: Duration::ZERO,
             glow: None,
@@ -156,9 +159,23 @@ impl Deck {
         }
     }
 
+    fn shown(&self) -> &Values {
+        self.show.as_ref().unwrap_or(&self.set)
+    }
+
+    /// Only the objects, over the user's own wallpaper. That needs a desktop.
+    fn cutout(&self) -> bool {
+        self.shown()[OWN] == 1 && self.shown()[DESKTOP] == 1
+    }
+
+    /// Puts a cover on the pile without playing it.
+    pub fn stack(&mut self, art_id: u64, art: &Art) {
+        self.pile.push((art_id, art.small(PILED)));
+    }
+
     pub fn look(&self) -> Look {
-        let v = &self.set;
-        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: v[OWN] == 1 }
+        let v = self.shown();
+        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout() }
     }
 
     pub fn play(&mut self, track: Track, now: Duration, stage: &mut impl Stage) {
@@ -207,7 +224,7 @@ impl Deck {
             self.set_spin(false, stage);
             return stage.wake(None);
         }
-        let pile = if self.set[PILE_ON] == 1 { &self.pile[..] } else { &[] };
+        let pile = if self.shown()[PILE_ON] == 1 { &self.pile[..] } else { &[] };
         let want = (self.look(), self.track.art_id, self.sharp.is_some(), pile.iter().map(|p| p.0).collect());
         if self.drawn.as_ref() != Some(&want) {
             let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
@@ -244,19 +261,20 @@ impl Deck {
         Track { position: self.at(now), ..self.track.clone() }
     }
 
-    fn at(&self, now: Duration) -> Duration {
+    /// Where the needle is by now.
+    pub fn at(&self, now: Duration) -> Duration {
         self.track.position + if self.track.playing { now.saturating_sub(self.seen) } else { Duration::ZERO }
     }
 
     /// Where to look up the words, once per song and only if they are wanted and the player had none.
     pub fn lookup(&mut self) -> Option<String> {
-        let ask = self.set[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
+        let ask = self.shown()[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
         ask.then(|| self.asked.insert(lyrics::url(&self.track)).clone())
     }
 
     /// There are words that depend on the exact position.
     pub fn singing(&self) -> bool {
-        self.set[LYRICS] > 0 && self.track.playing && !self.lines.is_empty()
+        self.shown()[LYRICS] > 0 && self.track.playing && !self.lines.is_empty()
     }
 
     /// The answer to a `lookup`. Late answers for an earlier song are ignored.
@@ -269,13 +287,13 @@ impl Deck {
 
     /// Puts the current words on the wall and says how long they stay.
     fn sing(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
-        let (mode, t) = (self.set[LYRICS], self.at(now));
+        let (mode, t) = (self.shown()[LYRICS], self.at(now));
         let (line, next, until) = if mode > 0 { lyrics::at(&self.lines, t) } else { ("", "", None) };
         let next = if mode == 2 { next } else { "" };
         let shown = !(line.is_empty() && next.is_empty());
         let want = (line.to_string(), next.to_string(), if shown { self.ink } else { [0; 3] });
         if want != self.sung {
-            let p = shown.then(|| letter(&stage.letters(line, next, lyrics::size(line)), self.ink, self.set[OWN] == 1));
+            let p = shown.then(|| letter(&stage.letters(line, next, lyrics::size(line)), self.ink, self.cutout()));
             stage.lyric(p.as_ref());
             self.sung = want;
         }
@@ -297,7 +315,7 @@ impl Deck {
         let next = if goal > self.pose { self.pose + 1 } else { self.pose - (goal < self.pose) as usize };
         let swinging = next != goal;
         if next != self.pose || !self.arm_drawn {
-            stage.arm(&render_arm(next, &self.mix, self.set[SCENE] as usize, self.set[OWN] == 1), swinging);
+            stage.arm(&render_arm(next, &self.mix, self.shown()[SCENE] as usize, self.cutout()), swinging);
             self.pose = next;
             self.arm_drawn = true;
         }

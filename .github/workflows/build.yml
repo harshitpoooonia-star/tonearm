@@ -23,6 +23,7 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress | Out-Null }
           & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
+      - run: packaging\tour.ps1
       - run: packaging\survive.ps1
       - run: packaging\budget.ps1
       - uses: actions/upload-artifact@v4
@@ -43,6 +44,8 @@ jobs:
       - run: codesign --verify --deep --strict --verbose=2 dist/Tonearm.app; lipo -archs dist/Tonearm.app/Contents/MacOS/tonearm; otool -L dist/Tonearm.app/Contents/MacOS/tonearm | head -20
       - run: packaging/gate.sh
         timeout-minutes: 3
+      - run: packaging/tour.sh
+        timeout-minutes: 8
       - run: packaging/budget.sh
         timeout-minutes: 8
       - run: packaging/music.sh

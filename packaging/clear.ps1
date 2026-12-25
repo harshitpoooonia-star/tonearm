@@ -5,5 +5,5 @@ New-Item $k -Force | Out-Null; Set-ItemProperty $k DisablePrivacyExperience 1 -T
 Get-Process | Where-Object { $_.ProcessName -match '^(WWAHost|CloudExperienceHostBroker|UserOOBEBroker|WebExperienceHostApp|SystemProperties.*|wsl)$' -or $_.MainWindowTitle -in 'System Properties', 'Performance Options' } |
   ForEach-Object { "closing $($_.ProcessName)" | Out-Host; Stop-Process $_ -Force -ErrorAction SilentlyContinue }
 Start-Sleep 2
-# not once Tonearm runs: Escape closes its window too
+# not once Tonearm runs: Escape would leave its settings
 if (-not (Get-Process Tonearm -ErrorAction SilentlyContinue)) { [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1 }

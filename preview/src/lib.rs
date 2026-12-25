@@ -54,7 +54,7 @@ impl Stage for Page {
 }
 
 thread_local!(static DECK: RefCell<Deck> =
-    RefCell::new(Deck::new(load(|_| None))));
+    RefCell::new(Deck::new(load(|k| (k == "Desktop").then_some(1))))); // the page is all desktop
 
 fn with(f: impl FnOnce(&mut Deck)) {
     DECK.with_borrow_mut(f)
