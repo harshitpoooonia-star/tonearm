@@ -204,7 +204,7 @@ pub fn page(v: &View) -> Vec<Item> {
             if n > 0 {
                 add(Kind::Button, [720, 568, 90, 34], BACK, "Back", false);
             }
-            add(Kind::Primary, [820, 568, 100, 34], ONWARD, if n + 1 < PAGES { "Next" } else { "Start" }, false);
+            add(Kind::Primary, [820, 568, 100, 34], ONWARD, if n + 1 < PAGES { "Continue" } else { "Start" }, false);
         }
         Page::Main => {
             add(Kind::Room, [0, 0, 616, 385], 0, "", false);

@@ -14,7 +14,7 @@ for n in 1 2 3 4 5 6 7; do
   [ $n = 3 ] && press 'button "Pause"'
   [ $n = 6 ] && press 'button "Morning"'
   screencapture -x dist/tour-$n.png
-  [ $n = 7 ] || press 'button "Next"'
+  [ $n = 7 ] || press 'button "Continue"'
 done
 [ "$(saved Scene)" = 1 ] || fail "the tour did not save the room"
 [ "$(saved Desktop)" = 0 ] || fail "the desktop must stay as it is until asked for"

@@ -59,10 +59,10 @@ Start-Process $exe; Start-Sleep 8; Alive 'the first launch' $true $true
 $room = [W.V]::FindWindowEx((Window), $none, 'TonearmRoom', $any)
 foreach ($n in 1..7) {
   if ($n -eq 2) { Click (Button 'Play Another Record') }
-  if ($n -eq 3) { Click $room 0.46 0.51 } # the record
+  if ($n -eq 3) { Click $room 0.42 0.72; if ((Button 'Play') -eq $none) { throw 'a click on the record did not pause it' } }
   if ($n -eq 6) { Click (Button 'Morning') }
   Start-Sleep 2; Shot "tour-$n"
-  if ($n -lt 7) { Click (Button 'Next') }
+  if ($n -lt 7) { Click (Button 'Continue') }
 }
 if ((Saved Scene) -ne '1') { throw 'the tour did not save the room' }
 if ((Saved Desktop) -ne '0' -or (Room)) { throw 'the desktop must stay as it is until asked for' }
