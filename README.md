@@ -1,10 +1,10 @@
 # Tonearm
 
-A turntable on your desktop, lit by the album you are playing.
+A turntable for the music you are playing, lit by its album cover. In a window or, if you like, on your desktop.
 
-**[Download for Windows](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.exe)** (15 MB, Windows 10 or 11, 64-bit)
-&nbsp;·&nbsp;
-**[Download for Mac](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-mac.zip)** (27 MB, macOS 13 or later, Apple silicon or Intel)
+| [![Download for Windows](docs/get-windows.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-Setup.exe) | [![Download for Mac](docs/get-mac.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.dmg) |
+|:---:|:---:|
+| Windows 10 (1809) or 11 · 13 MB | macOS 13 or later, Apple silicon or Intel · 28 MB |
 
 ![A record playing on a walnut desk, the wall glowing in the colours of its cover, played records piled at the side](docs/night.jpg)
 
@@ -14,26 +14,51 @@ A turntable on your desktop, lit by the album you are playing.
 
 ## Install
 
-Tonearm is not signed with a paid certificate, so both systems warn you the first time you open it.
+Tonearm has no paid signing certificate yet, so both systems warn you once. Only go on if you downloaded it from this page.
 
 **Windows**
 
-1. Run `Tonearm.exe`. There is nothing to install.
-2. If SmartScreen appears, click More info, then Run anyway.
+1. Open `Tonearm-Setup.exe`. If a blue box says "Windows protected your PC", click **More info**, then **Run anyway**.
+2. Click through the installer. It needs no administrator. Tonearm is then in the Start menu.
+
+There is also a [version without installer](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.exe). To remove Tonearm, use Settings > Apps > Installed apps.
 
 **Mac**
 
-1. Unzip `Tonearm-mac.zip`, move Tonearm to Applications and open it. macOS blocks it once.
-2. Open System Settings > Privacy & Security, scroll down and click **Open Anyway**. On macOS 13 or 14, right-click the
-   app and choose Open instead.
-3. When it asks to control Spotify or Music, click **Allow**. That is how it sees what is playing.
+1. Open `Tonearm.dmg` and drag Tonearm onto Applications.
+2. Open Tonearm from Applications. macOS blocks it the first time:
 
-Then play something. Tonearm lives in the tray on Windows and in the menu bar on the Mac: Settings and Quit are there.
+   ![macOS saying it could not verify Tonearm](docs/gate.png)
+
+   Click **Done**, not Move to Trash.
+3. Open System Settings > Privacy & Security, scroll down to Security and click **Open Anyway**, then confirm.
+4. Tonearm asks for one permission, when you click **Allow** next to Spotify or Apple Music: macOS then asks whether it may
+   control that app. That is how it sees what is playing. If you say no, Tonearm still opens and Settings has the button.
+
+To remove Tonearm, quit it and drag it from Applications to the Trash.
+
+## Using it
+
+The first time, a tour of seven short screens shows what Tonearm does, lets you pick a room and asks two questions. Both
+start as no: show the turntable on your desktop, and start at login.
+
+![The tour: a record's cover lighting the room](docs/tour.png)
+
+After that Tonearm opens its window: what is playing, play controls, the rooms and the settings. Close it and Tonearm stays
+by the clock (Windows) or in the menu bar (Mac), with play controls. Open it again there, or by starting Tonearm again.
+
+![Tonearm's window](docs/window.png)
+
+**On your desktop:** switch on "Show the turntable on my desktop" and it sits behind your icons, on the displays you choose.
+Switch it off and your own wallpaper is back.
+
+**Something wrong?** Click Open Log Folder in Settings and send `log.txt`. It holds no track names.
 
 ## What it does
 
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
-- **Three rooms:** night, morning and a listening bar. Or keep your own wallpaper behind the turntable.
+- **Three rooms:** night, morning and a listening bar. On the desktop you can keep your own
+  wallpaper behind the turntable.
 - **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
@@ -51,6 +76,8 @@ No account needed and no telemetry. It goes online only for:
 - **Covers on the Mac:** Spotify's own link or, when the Music app has no picture, a search of Apple's catalogue by artist and title.
 - **Lyrics, off by default:** artist, title and length go to [lrclib.net](https://lrclib.net), unless the Mac's Music app has
   timed lyrics saved in the track. Spotify and Apple don't let other apps read their synced lyrics.
+- **New versions:** at start it reads one small file here on GitHub, and only tells you if there is a newer one. You can switch
+  that off.
 - **Spotify on other devices, off by default:** see below.
 
 <details>
@@ -67,11 +94,14 @@ ends it after six months.
 
 ## What has been tested
 
+Every change runs on real desktops: the installer, the tour button by button, settings, closing and opening again, a crash,
+an Explorer restart and uninstalling.
+
 | Tested on build machines | Not tested yet |
 |---|---|
-| macOS 15, Apple silicon: Apple Music playing, cover, light, jumping and pausing by click | Spotify, on any system |
-| Windows Server 2025 (the Windows 11 desktop): a test player, cover, light, pile, settings and clicks | Lyrics inside the apps |
-| Windows Server 2022: starts, draws and opens Settings, no music | Windows 10 PCs, Intel Macs, large displays |
+| macOS 15, Apple silicon and Intel: also Apple Music playing, jumping and pausing by click | Spotify, on any system |
+| Windows 11 (Arm) and Windows Server 2025: also a test player, cover, light and clicks | Lyrics inside the apps |
+| Windows Server 2022: no music there | Windows 10 PCs, large displays, sleep and unplugging a display |
 
 ## Why it is light
 
@@ -86,8 +116,13 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
 
 | | App CPU | Compositor CPU | Memory |
 |---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | up to 0.03% | up to 0.16% | 7 to 8 MB |
-| macOS 15, Apple silicon | 0.03 to 0.05% | 0.26 to 0.39% | 31 to 37 MB |
+| Windows 11, Windows Server 2025, record still | 0.00% | 0.00% | 10 to 28 MB |
+| macOS 15, Apple silicon, record turning | 0.06% | 0.33% | 38 MB |
+| macOS 15, Intel, record turning | 0.03% | 0.16% | 41 MB |
+
+The Windows build machines have no graphics card. There every moving pixel is work for the processor: a turning record cost
+1.5 to 2% and even an 8 pixel dot about 1%. So on such PCs, mostly virtual machines, Tonearm keeps the record still. With a
+graphics card it turns, which these machines can't measure.
 
 ## For developers
 
@@ -96,18 +131,21 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
 | `scene/room.py`, `scene/bake.py` | The 3D scene (Blender Cycles) and the step that packs it into `assets/` |
 | `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
 | `src/deck.rs` | When to wake, tested with a fake player |
-| `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the one table every settings panel is built from |
+| `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the one table every setting is built from |
 | `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and five commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
-| `src/win.rs`, `src/mac.rs` | The two native apps |
+| `src/pages.rs` | The window and the tour, described once for both systems |
+| `src/win.rs`, `src/win_window.rs`, `src/mac.rs`, `src/mac_window.rs` | The two native apps and their windows |
+| `src/log.rs` | The log file |
+| `packaging/` | Installers, and the checks CI runs on real desktops |
 | `preview/` | The same core compiled for the browser |
 
 ### Build
 
     cargo test --release
     cargo build --release                                  # Windows
-    packaging/mac.sh                                       # macOS, makes dist/Tonearm.zip
+    packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
-CI runs the real app on Windows and macOS, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
+CI runs the real app on Windows and macOS, walks through the tour, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
 and fails above 0.1% app CPU, 1% added compositor CPU or 60 MB.
