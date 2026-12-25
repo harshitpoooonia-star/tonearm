@@ -10,6 +10,9 @@ Add-Type -Name V -Namespace W -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr h);
 '@
 $none = [IntPtr]::Zero
+$any = [NullString]::Value # a plain $null becomes an empty title, which matches nothing
+# a fresh Windows 11 covers everything with its first sign-in questions
+Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker, WebExperienceHostApp -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
 function Shot($name) {
   $b = [Windows.Forms.SystemInformation]::VirtualScreen
   $i = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -18,13 +21,14 @@ function Shot($name) {
 }
 # the room hangs in Progman or in one of the WorkerW windows, whichever this Windows uses
 function Room {
-  $hosts = @([W.V]::FindWindow('Progman', $null)); $w = $none
-  while (($w = [W.V]::FindWindowEx($none, $w, 'WorkerW', $null)) -ne $none) { $hosts += $w }
+  $hosts = @([W.V]::FindWindow('Progman', $any)); $w = $none
+  while (($w = [W.V]::FindWindowEx($none, $w, 'WorkerW', $any)) -ne $none) { $hosts += $w }
   if ([W.V]::FindWindow('TonearmRoom', 'Tonearm') -ne $none) { return $true }
-  foreach ($h in $hosts) { if ([W.V]::FindWindowEx($h, $none, 'TonearmRoom', $null) -ne $none) { return $true } }
+  foreach ($h in $hosts) { if ([W.V]::FindWindowEx($h, $none, 'TonearmRoom', $any) -ne $none) { return $true } }
   $false
 }
 function Tell($message, $w, $l) { [W.V]::PostMessage([W.V]::FindWindow('Tonearm', 'Tonearm'), $message, [IntPtr]$w, [IntPtr]$l) | Out-Null; Start-Sleep 4 }
+function Top { Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" } }
 function Alive($after, $window, $away = $false) {
   $n = @(Get-Process Tonearm -ErrorAction SilentlyContinue).Count
   $room = Room; $open = [W.V]::FindWindow('TonearmSettings', 'Tonearm') -ne $none
@@ -33,6 +37,7 @@ function Alive($after, $window, $away = $false) {
   if ($n -ne 1 -or $room -eq $away -or ($window -and -not $open)) { Get-Content $log; throw "did not survive $after" }
 }
 (New-Object -ComObject Shell.Application).MinimizeAll()
+Top
 Start-Process dist\Tonearm-Setup.exe -ArgumentList '/VERYSILENT' -Wait
 $exe = "$env:LOCALAPPDATA\Programs\Tonearm\Tonearm.exe"
 if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tonearm.lnk")) { throw 'not in the Start menu' }
