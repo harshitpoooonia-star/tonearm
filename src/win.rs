@@ -557,13 +557,15 @@ impl Media {
         }
     }
 
-    fn time(&self) -> Option<(Duration, Duration)> {
+    /// Position and length. Some players never say where they are; those have no position, and the deck counts by itself.
+    fn time(&self) -> Option<(Option<Duration>, Duration)> {
         let s = self.session.as_ref()?;
         let t = s.GetTimelineProperties().ok()?;
         // The position is from when the player last reported it, which can be long ago.
         let reported = t.LastUpdatedTime().ok()?.universal_time;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64 / 100 + 116_444_736_000_000_000;
-        Some(timeline(t.Position().ok()?.duration, t.EndTime().ok()?.duration, reported, now, self.playing()))
+        let (position, length) = timeline(t.Position().ok()?.duration, t.EndTime().ok()?.duration, reported, now, self.playing());
+        Some(((reported > 0).then_some(position), length))
     }
 
     fn playing(&self) -> bool {
@@ -584,9 +586,11 @@ impl Media {
             a.rgb.hash(&mut h);
             h.finish()
         });
+        let same = (&title, &artist) == (&old.title, &old.artist);
         let (position, length) = self.time().unwrap_or_default();
+        let position = position.unwrap_or(if same { old.position } else { Duration::ZERO });
         // Players often announce the title first and the picture a moment later: keep the old sleeve until then.
-        let (art, art_id) = if art.is_none() && (&title, &artist) == (&old.title, &old.artist) { (old.art.clone(), old.art_id) } else { (art, art_id) };
+        let (art, art_id) = if art.is_none() && same { (old.art.clone(), old.art_id) } else { (art, art_id) };
         Some(Track { title, artist, album, words: String::new(), art_id, art, playing: self.playing(), position, length })
     }
 }
@@ -1429,7 +1433,7 @@ impl App {
 
     /// Asks the player where it is, since people jump around in tracks.
     fn sync(&mut self) {
-        if let Some((p, n)) = self.media.as_ref().filter(|_| self.tour.is_none()).and_then(Media::time) {
+        if let Some((Some(p), n)) = self.media.as_ref().filter(|_| self.tour.is_none()).and_then(Media::time) {
             self.deck.seek(p, n, clock());
         }
         self.deck.tick(clock(), &mut self.screen);
@@ -1488,7 +1492,7 @@ impl App {
     }
 
     fn media_changed(&mut self) {
-        let t = self.media.as_ref().and_then(|m| m.track(&self.deck.track)).unwrap_or_default();
+        let t = self.media.as_ref().and_then(|m| m.track(&self.deck.now_playing(clock()))).unwrap_or_default();
         tray(NIM_MODIFY, &t.name());
         if self.tour.is_some() {
             return; // the deck is taken, it hears about the player afterwards
