@@ -18,11 +18,10 @@ measure() {
     cpu = (b - a) / 30 / n * 100; sys = ((d - c) / 30 - (f - e) / 20) / n * 100
     printf "%s: app CPU %.3f%%  window server +%.3f%%  memory %.1f MB\n", w, cpu, sys, m
     exit (cpu > l || sys > 1 || m > 60 || m == "") }' | tee -a dist/budget.txt
-  [ "${PIPESTATUS[0]}" = 0 ] || over=1
+  [ "${PIPESTATUS[0]}" = 0 ] || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }
 }
 pid=$(pgrep -x tonearm)
 shot main; measure window 0.2
-sample $pid 20 -file dist/sample.txt > /dev/null; vmmap --summary $pid > dist/vmmap.txt
 press "Show the turntable on my desktop"; sleep 2; measure "window and desktop" 0.2
 shut; screencapture -x dist/playing.png; measure desktop 0.1
 wait $player; sleep 6

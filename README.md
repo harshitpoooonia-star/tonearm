@@ -50,7 +50,7 @@ Both of these are off until you switch them on:
 - **The turntable on your desktop**, behind the icons, in place of the wallpaper.
 - **Starting when you log in.** The window opens then, too.
 
-![Tonearm's window](docs/window.png)
+![Tonearm's window](docs/window.jpg)
 
 **Something wrong?** Click Open log folder in Settings and send `log.txt`. It holds no track names.
 
@@ -96,9 +96,10 @@ ends it after six months.
 
 | Tested on build machines | Not tested yet |
 |---|---|
-| macOS 15, Apple silicon: Apple Music playing, cover, light, jumping and pausing by click | Spotify, on any system |
-| Windows Server 2025 (the Windows 11 desktop): a test player, cover, light, pile, settings and clicks | Lyrics inside the apps |
-| Windows Server 2022: starts, draws and opens Settings, no music | Windows 10 PCs, Intel Macs, large displays |
+| macOS 15: the introduction, macOS's permission question, Apple Music playing, cover, light, jumping and pausing by click | Spotify, on any system |
+| Windows 11 and Windows Server 2025: the introduction, a test player, cover, light, window, desktop and clicks | Apple Music on Windows |
+| Windows Server 2022: the introduction, window and desktop, no music | Lyrics of real songs inside the apps |
+| macOS 26: the introduction, permission question, window and desktop | Windows 10 PCs, large displays |
 
 ## Why it is light
 
@@ -109,12 +110,13 @@ the arm is parked or the desktop is covered it does not wake at all. `cargo run 
 `-- lyrics`) measures the shared core on Linux: about 1 s of CPU per track, 0.45% of one core, with or without lyrics.
 Peak memory there is about 71 MB, over the 60 MB goal.
 
-Measured by CI on build machines with a 1024 x 768 display and a test track playing:
+Measured by CI on build machines with a small display and a test track playing:
 
-| | App CPU | Compositor CPU | Memory |
-|---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | up to 0.03% | up to 0.16% | 7 to 8 MB |
-| macOS 15, Apple silicon | 0.03 to 0.05% | 0.26 to 0.39% | 31 to 37 MB |
+| | App CPU, on the desktop | App CPU, window open | Compositor CPU | Memory |
+|---|---|---|---|---|
+| Windows Server 2025 (the Windows 11 desktop) | 0.04% | 0.05 to 0.07% | up to 0.16% | 12 to 19 MB |
+| macOS 15, Apple silicon | 0.06% | 0.12 to 0.13% | up to 0.28% | 37 MB |
+| macOS 15, Intel | 0.03% | 0.08 to 0.09% | up to 0.18% | 42 to 48 MB |
 
 ## For developers
 
@@ -140,4 +142,5 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
     cargo run --release --example still tests/covers/sun.png out.png
 
 CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
-and fails above 0.1% app CPU, 1% added compositor CPU or 60 MB.
+and fails above 0.1% app CPU (0.2% on the Mac with the window open), 1% added compositor CPU or 60 MB. The Windows 11 machine
+is an ARM one that translates the program and has no graphics card, so its CPU limits are twice that.
