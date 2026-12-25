@@ -6,7 +6,7 @@ set -eu
 # what a person allows with one click: Tonearm may control Music
 db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
 sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags) values ('kTCCServiceAppleEvents', 'app.tonearm.desktop', 0, 2, 3, 1, 0, 'com.apple.Music', 0)"
-t=$(mktemp -d)
+t=$(mktemp -d); trap "screencapture -x dist/music-end.png" EXIT
 say -o "$t/a.aiff" "$(yes 'round and round it goes' | head -60)"
 afconvert -f m4af -d aac "$t/a.aiff" "$t/a.m4a"
 music() { osascript -e 'with timeout of 40 seconds' -e "tell application \"Music\"" -e "$1" -e 'end tell' -e 'end timeout'; }
@@ -25,7 +25,7 @@ swiftc -o "$t/click" "$t/click.swift"
 "$t/click" 512 548 0; sleep 6 # "Start Listening" on its welcome screen, on a 1024 x 768 display
 "$t/click" 325 620 0; sleep 6 # "Not Now" to its notifications
 screencapture -x dist/music-start.png
-music "get version" & sleep 5; "$t/click" 571 333 0; wait # "Allow", for this script to control Music
+music "get player state" & sleep 5; "$t/click" 571 333 0; wait # "Allow", for this script to control Music
 music "set t to (add POSIX file \"$t/a.m4a\")
 set name of t to \"Real Pressing\"
 set artist of t to \"Somebody\"
