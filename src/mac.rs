@@ -732,7 +732,7 @@ impl Controller {
     /// `all` also corrects controls that were clicked without anything coming of it. Once a second that is too much work.
     fn bring_in_line(&self, all: bool) {
         let mtm = self.mtm();
-        let (items, h) = {
+        let (mut items, h) = {
             let Ok(a) = self.ivars().app.try_borrow() else { return };
             let Some(a) = a.as_ref() else { return };
             let Some(w) = &a.window else { return self.tell_time(false) };
@@ -764,6 +764,14 @@ impl Controller {
                 view.addSubview(v);
             }
             shown.replace(made);
+        }
+        if same && !all {
+            // drawing the slider costs more than all the rest: move it in steps of four points
+            for (s, i) in shown.borrow().iter().zip(&mut items).filter(|(_, i)| i.kind == Kind::Slider) {
+                if i.live == s.0.live && i.value.abs_diff(s.0.value) < NOTCHES / 60 {
+                    i.value = s.0.value;
+                }
+            }
         }
         // not borrowed while AppKit works, it may call back
         let stale = shown.borrow().iter().zip(&items).filter(|(s, i)| all || !same || s.0 != **i).map(|(s, i)| (s.1.clone(), i)).collect::<Vec<_>>();

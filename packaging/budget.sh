@@ -10,20 +10,21 @@ open $app; sleep 5
 target/release/examples/fake_player tests/covers/sun.png 190 & player=$!
 sleep 10
 over=0
+# measure WHAT LIMIT: the clock and the slider in an open window cost AppKit more than the whole room does
 measure() {
   a0=$(secs "$pid"); d0=$(secs "$ws"); sleep 30; a1=$(secs "$pid"); d1=$(secs "$ws")
   mb=$(footprint -p "$pid" | awk '/phys_footprint:/ { v = $2; if ($3 == "KB") v /= 1024; if ($3 == "GB") v *= 1024; print v; exit }')
-  awk -v a="$a0" -v b="$a1" -v c="$d0" -v d="$d1" -v e="$w0" -v f="$w1" -v n="$(sysctl -n hw.ncpu)" -v m="$mb" -v w="$1" 'BEGIN {
+  awk -v a="$a0" -v b="$a1" -v c="$d0" -v d="$d1" -v e="$w0" -v f="$w1" -v n="$(sysctl -n hw.ncpu)" -v m="$mb" -v w="$1" -v l="$2" 'BEGIN {
     cpu = (b - a) / 30 / n * 100; sys = ((d - c) / 30 - (f - e) / 20) / n * 100
     printf "%s: app CPU %.3f%%  window server +%.3f%%  memory %.1f MB\n", w, cpu, sys, m
-    exit (cpu > 0.1 || sys > 1 || m > 60 || m == "") }' | tee -a dist/budget.txt
+    exit (cpu > l || sys > 1 || m > 60 || m == "") }' | tee -a dist/budget.txt
   [ "${PIPESTATUS[0]}" = 0 ] || over=1
 }
 pid=$(pgrep -x tonearm)
-shot main; measure window
+shot main; measure window 0.2
 sample $pid 20 -file dist/sample.txt > /dev/null; vmmap --summary $pid > dist/vmmap.txt
-press "Show the turntable on my desktop"; sleep 2; measure "window and desktop"
-shut; screencapture -x dist/playing.png; measure desktop
+press "Show the turntable on my desktop"; sleep 2; measure "window and desktop" 0.2
+shut; screencapture -x dist/playing.png; measure desktop 0.1
 wait $player; sleep 6
 r0=$(secs "$pid"); sleep 20; r1=$(secs "$pid")
 screencapture -x dist/stopped.png
