@@ -17,6 +17,7 @@ jobs:
       - run: cargo test --release
       - run: cargo build --release --bin tonearm --example fake_player
       - run: mkdir dist; copy target\release\tonearm.exe dist\Tonearm.exe
+      - run: if (Select-String -Quiet -Path dist\Tonearm.exe -Pattern 'VCRUNTIME|api-ms-win-crt') { throw 'needs a runtime that a clean Windows may not have' }
       - run: packaging\budget.ps1
       - uses: actions/upload-artifact@v4
         if: always()
