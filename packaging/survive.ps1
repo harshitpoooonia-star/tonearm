@@ -8,7 +8,11 @@ Add-Type -Name V -Namespace W -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint f);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
-[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+[StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 '@
 $none = [IntPtr]::Zero
 $any = [NullString]::Value # a plain $null becomes an empty title, which matches nothing
@@ -19,19 +23,28 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
   $i.Save("$PWD\dist\$name.png")
 }
-# the room hangs in Progman or in one of the WorkerW windows, whichever this Windows uses
+function Window { [W.V]::FindWindow('TonearmWindow', 'Tonearm') }
+# a real click, this far (0..1) into a window or button
+function Click($h, $x = 0.5, $y = 0.5) {
+  if ($h -eq $none) { throw 'nothing to click' }
+  $r = New-Object W.V+R; [W.V]::GetWindowRect($h, [ref]$r) | Out-Null
+  [W.V]::SetCursorPos([int]($r.l + ($r.r - $r.l) * $x), [int]($r.t + ($r.b - $r.t) * $y)) | Out-Null; Start-Sleep -Milliseconds 200
+  [W.V]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.V]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
+}
+function Button($text) { [W.V]::FindWindowEx((Window), $none, 'Button', $text) }
+function Saved($key) { (Get-ItemProperty HKCU:\Software\Tonearm -ErrorAction SilentlyContinue).$key }
+# the desktop's room hangs in Progman or in one of the WorkerW windows, whichever this Windows uses
 function Room {
   $hosts = @([W.V]::FindWindow('Progman', $any)); $w = $none
   while (($w = [W.V]::FindWindowEx($none, $w, 'WorkerW', $any)) -ne $none) { $hosts += $w }
-  if ([W.V]::FindWindow('TonearmRoom', 'Tonearm') -ne $none) { return $true }
   foreach ($h in $hosts) { if ([W.V]::FindWindowEx($h, $none, 'TonearmRoom', $any) -ne $none) { return $true } }
   $false
 }
 function Tell($message, $w, $l) { [W.V]::PostMessage([W.V]::FindWindow('Tonearm', 'Tonearm'), $message, [IntPtr]$w, [IntPtr]$l) | Out-Null; Start-Sleep 4 }
 function Alive($after, $window, $away = $false) {
   $n = @(Get-Process Tonearm -ErrorAction SilentlyContinue).Count
-  $room = Room; $open = [W.V]::FindWindow('TonearmSettings', 'Tonearm') -ne $none
-  "after ${after}: $n running, room $room, window $open" | Tee-Object dist\survive.txt -Append
+  $room = Room; $open = (Window) -ne $none
+  "after ${after}: $n running, on the desktop $room, window $open" | Tee-Object dist\survive.txt -Append
   Shot "after-$($after -replace ' ', '-')"
   if ($n -ne 1 -or $room -eq $away -or ($window -and -not $open)) { Get-Content $log; throw "did not survive $after" }
 }
@@ -41,30 +54,46 @@ $exe = "$env:LOCALAPPDATA\Programs\Tonearm\Tonearm.exe"
 if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tonearm.lnk")) { throw 'not in the Start menu' }
 $player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '200', 'live' -PassThru -NoNewWindow
 Start-Sleep 6
-Start-Process $exe; Start-Sleep 8; Alive 'a live stream' $true
-[W.V]::PostMessage([W.V]::FindWindow('TonearmSettings', 'Tonearm'), 0x10, $none, $none) | Out-Null; Start-Sleep 2; Alive 'closing the window' $false
+# the first time: a window with a tour, and nothing on the desktop
+Start-Process $exe; Start-Sleep 8; Alive 'the first launch' $true $true
+$room = [W.V]::FindWindowEx((Window), $none, 'TonearmRoom', $any)
+foreach ($n in 1..7) {
+  if ($n -eq 2) { Click (Button 'Play Another Record') }
+  if ($n -eq 3) { Click $room 0.46 0.51 } # the record
+  if ($n -eq 6) { Click (Button 'Morning') }
+  Start-Sleep 2; Shot "tour-$n"
+  if ($n -lt 7) { Click (Button 'Next') }
+}
+if ((Saved Scene) -ne '1') { throw 'the tour did not save the room' }
+if ((Saved Desktop) -ne '0' -or (Room)) { throw 'the desktop must stay as it is until asked for' }
+if (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name Tonearm -ErrorAction SilentlyContinue) { throw 'start at login must be off until asked for' }
+Click (Button 'Start'); Alive 'the tour' $true $true
+if ((Saved Welcomed) -ne '1') { throw 'the tour would come back' }
+Click (Button 'Night'); Click (Button 'Settings'); Alive 'opening settings' $true $true
+Click (Button 'Show the turntable on my desktop'); Alive 'putting it on the desktop' $true
+Click (Button 'Done')
+[W.V]::PostMessage((Window), 0x10, $none, $none) | Out-Null; Start-Sleep 3; Alive 'closing the window' $false
+if ((Window) -ne $none) { throw 'the window did not close' }
 # a maximised window in the way, as when a file manager is open
 $form = "Add-Type -A System.Windows.Forms; (New-Object Windows.Forms.Form -Property @{ Text = 'In the way'; WindowState = 'Maximized' }).ShowDialog()"
 $other = Start-Process powershell -WindowStyle Hidden -ArgumentList '-Command', $form -PassThru
 foreach ($i in 1..30) { Start-Sleep 1; $w = [W.V]::FindWindow($any, 'In the way'); if ($w -ne $none -and [W.V]::IsZoomed($w)) { break } }
 if (-not [W.V]::IsZoomed($w)) { throw 'the window meant to be in the way never opened' }
 Start-Sleep 2
-Start-Process $exe; Start-Sleep 5; Alive 'opening it twice' $false
-if (-not [W.V]::IsIconic($w)) { throw 'opening it twice left a window in front of the room' }
+Start-Process $exe; Start-Sleep 5; Alive 'opening it twice' $true
+if ([W.V]::GetForegroundWindow() -ne (Window)) { throw 'opening it twice did not bring the window to the front' }
 Stop-Process $other -ErrorAction SilentlyContinue
-Tell 0x111 6 0; Alive 'hiding the room' $false $true
-Tell 0x111 6 0; Alive 'showing the room' $false
-Tell 0x8006 6 1; Alive 'window mode' $false
-Tell 0x8006 6 0; Alive 'desktop mode' $false
+Tell 0x111 1060 0; Alive 'taking it off the desktop' $true $true
+Tell 0x111 1060 0; Alive 'putting it back' $true
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Login { [bool](Get-ItemProperty $run -Name Tonearm -ErrorAction SilentlyContinue) }
-if (Login) { throw 'start at login must be off until asked for' }
 Tell 0x111 7 0; if (-not (Login)) { throw 'start at login was not added' }
 Tell 0x111 7 0; if (Login) { throw 'start at login was not removed' }
 Tell 0x111 7 0 # on again, so uninstalling has something to remove
-Tell 0x8006 0 1; if ((Get-ItemProperty HKCU:\Software\Tonearm).Scene -ne '1') { throw 'the room was not saved' }
+Tell 0x111 1001 0; if ((Saved Scene) -ne '1') { throw 'the room was not saved' }
 Stop-Process -Name Tonearm -Force; Start-Sleep 1; Start-Process $exe; Start-Sleep 6; Alive 'a crash' $true
-Tell 0x111 15 0; if ((Get-ItemProperty HKCU:\Software\Tonearm).Scene -ne '0' -or (Login)) { throw 'reset did not reset' }
+Tell 0x111 15 0; if ((Saved Scene) -ne '0' -or (Saved Desktop) -ne '0' -or (Login)) { throw 'reset did not reset' }
+Tell 0x111 1060 0
 Tell 0x111 7 0
 $i = New-Object Drawing.Bitmap 64, 64; $i.Save("$PWD\dist\wall.bmp", [Drawing.Imaging.ImageFormat]::Bmp)
 [W.V]::SystemParametersInfo(20, 0, "$PWD\dist\wall.bmp", 3) | Out-Null; Start-Sleep 8; Alive 'a new wallpaper' $true

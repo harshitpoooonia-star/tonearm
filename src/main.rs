@@ -2,8 +2,12 @@
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod mac_window;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod win_window;
 
 fn main() {
     #[cfg(windows)]

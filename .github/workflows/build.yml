@@ -43,6 +43,8 @@ jobs:
       - run: codesign --verify --deep --strict --verbose=2 dist/Tonearm.app; lipo -archs dist/Tonearm.app/Contents/MacOS/tonearm; otool -L dist/Tonearm.app/Contents/MacOS/tonearm | head -20
       - run: packaging/gate.sh
         timeout-minutes: 3
+      - run: packaging/tour.sh
+        timeout-minutes: 5
       - run: packaging/budget.sh
         timeout-minutes: 8
       - run: packaging/music.sh

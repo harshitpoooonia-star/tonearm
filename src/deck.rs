@@ -101,10 +101,11 @@ pub fn touch(x: f64, y: f64) -> Option<Touch> {
     }
 }
 
-/// Fills the screen with the room, cropping what doesn't fit: scale, left, top.
+/// Fills the screen with the room, cropping what doesn't fit: scale, left, top. A wide screen loses more of the table
+/// than of the wall, where the lyrics are.
 pub fn fit(w: f64, h: f64) -> (f64, f64, f64) {
     let s = (w / W as f64).max(h / H as f64);
-    (s, (w - W as f64 * s) / 2.0, (h - H as f64 * s) / 2.0)
+    (s, (w - W as f64 * s) / 2.0, (h - H as f64 * s) * 0.29)
 }
 
 /// Pixels across a cover on the pile.
@@ -154,6 +155,11 @@ impl Deck {
             covered: false,
             spinning: false,
         }
+    }
+
+    /// Puts a record straight on the pile.
+    pub fn lay(&mut self, t: &Track) {
+        self.pile.extend(t.art.as_ref().map(|a| (t.art_id, a.small(PILED))));
     }
 
     pub fn look(&self) -> Look {
@@ -242,6 +248,12 @@ impl Deck {
     /// The current track with its clock brought up to date.
     pub fn now_playing(&self, now: Duration) -> Track {
         Track { position: self.at(now), ..self.track.clone() }
+    }
+
+    /// The words about the current track, without its picture.
+    pub fn said(&self) -> Track {
+        let t = &self.track;
+        Track { title: t.title.clone(), artist: t.artist.clone(), playing: t.playing, position: t.position, length: t.length, ..Default::default() }
     }
 
     fn at(&self, now: Duration) -> Duration {

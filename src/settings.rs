@@ -1,4 +1,6 @@
 //! Every setting, once. The settings windows, the web preview and the saved values are all built from this table.
+use crate::pages::{NEEDED, REFUSED};
+
 pub struct Row {
     /// Name it is saved under.
     pub key: &'static str,
@@ -18,7 +20,7 @@ pub const LAMP_ON: usize = 3;
 pub const PILE_ON: usize = 4;
 pub const OWN: usize = 5;
 /// The last two are about the app, not the room, so the web preview leaves them out.
-pub const WINDOWED: usize = 6;
+pub const DESKTOP: usize = 6;
 pub const UPDATES: usize = 7;
 
 pub type Values = [u8; ROWS.len()];
@@ -26,20 +28,20 @@ pub type Values = [u8; ROWS.len()];
 pub const ROWS: [Row; 8] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
-    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "With the next line"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net." },
+    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net." },
     Row { key: "Lamp", label: "Lamp", options: ON_OFF, default: 1, note: "" },
     Row { key: "Pile", label: "Pile up played records", options: ON_OFF, default: 1, note: "" },
     Row { key: "OwnWallpaper", label: "Keep my own wallpaper", options: ON_OFF, default: 0, note: "" },
-    Row { key: "Place", label: "Show the room", options: &["On the desktop", "In a window"], default: 0, note: "" },
+    Row { key: "Desktop", label: "Show the turntable on my desktop", options: ON_OFF, default: 0, note: "" },
     Row { key: "Updates", label: "Look for new versions when Tonearm starts", options: ON_OFF, default: 1, note: "" },
 ];
 
-pub const WELCOME: &str = "Welcome. Tonearm puts a turntable behind your desktop icons and lights it with the cover of whatever you play. Pick a room below, or leave everything as it is.";
-
-/// The one thing worth telling the user right now, and the button that helps.
-pub fn notice(refused: bool, broke: bool, update: Option<&str>, silent: bool) -> Option<(String, &'static str)> {
-    if refused {
+/// The one thing worth telling the user right now, and the button that helps. `trust` is for players on macOS.
+pub fn notice(trust: u8, broke: bool, update: Option<&str>, silent: bool) -> Option<(String, &'static str)> {
+    if trust == REFUSED {
         Some(("macOS isn't letting Tonearm see or control your music player. Switch it on under Tonearm in Privacy & Security > Automation.".into(), "Open Privacy Settings"))
+    } else if trust == NEEDED {
+        Some(("Your music player is open, but Tonearm needs your OK before it can show the cover and control it.".into(), "Allow Access"))
     } else if let Some(v) = update {
         Some((format!("Tonearm {v} is available. You have {}.", env!("CARGO_PKG_VERSION")), "See Download Page"))
     } else if broke {

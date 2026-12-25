@@ -6,7 +6,9 @@ osascript -e 'tell application "System Events" to set visible of every process w
 ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 # from the disk image into Applications, as a person would
-hdiutil attach -quiet dist/Tonearm.dmg; cp -R /Volumes/Tonearm/Tonearm.app /Applications/; hdiutil detach -quiet /Volumes/Tonearm
+rm -rf /Applications/Tonearm.app; hdiutil attach -quiet dist/Tonearm.dmg; cp -R /Volumes/Tonearm/Tonearm.app /Applications/; hdiutil detach -quiet /Volumes/Tonearm
+# set up as if the tour was done and the turntable put on the desktop
+defaults write app.tonearm.desktop Welcomed -bool true; defaults write app.tonearm.desktop Desktop -int 1
 open /Applications/Tonearm.app; sleep 5
 app=$(pgrep -x tonearm)
 osascript -e 'tell application "System Events" to tell process "tonearm" to return name of windows & name of UI elements of window "Tonearm"' > dist/window.txt 2>&1 || true
