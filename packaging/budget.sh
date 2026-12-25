@@ -14,6 +14,13 @@ mb=$(footprint -p "$app" | awk '/phys_footprint:/ { v = $2; if ($3 == "KB") v /=
 wait; sleep 6
 r0=$(secs "$app"); sleep 20; r1=$(secs "$app")
 screencapture -x dist/stopped.png || true
+osascript -e 'tell application "System Events" to tell process "tonearm"
+  click menu bar item 1 of menu bar 2
+  click (first menu item of menu 1 of menu bar item 1 of menu bar 2 whose name starts with "Settings")
+  delay 2
+  return name of windows
+end tell' > dist/settings.txt 2>&1 || true
+screencapture -x dist/settings.png || true; cat dist/settings.txt
 kill "$app"
 awk -v a="$a0" -v b="$a1" -v c="$d0" -v d="$d1" -v e="$w0" -v f="$w1" -v n="$(sysctl -n hw.ncpu)" -v m="$mb" -v r="$r0" -v s="$r1" 'BEGIN {
   cpu = (b - a) / 30 / n * 100; sys = ((d - c) / 30 - (f - e) / 20) / n * 100

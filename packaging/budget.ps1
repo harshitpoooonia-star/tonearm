@@ -9,10 +9,18 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
   $i.Save("$PWD\dist\$name.png")
 }
+# The cover's colours, where the sleeve stands. Without them the app shows an empty room.
+function Lit($name) {
+  $i = New-Object Drawing.Bitmap "$PWD\dist\$name.png"
+  $s = [Math]::Max($i.Width / 2880, $i.Height / 1800)
+  $p = $i.GetPixel([int](600 * $s + ($i.Width - 2880 * $s) / 2), [int](480 * $s + ($i.Height - 1800 * $s) / 2)); $i.Dispose()
+  "$name sleeve $($p.R) $($p.G) $($p.B)" | Out-Host
+  ($p.R - $p.G) -gt 60
+}
 function Cpu($p) { $p.Refresh(); $p.TotalProcessorTime.TotalSeconds }
 $dwm = Get-Process dwm | Select-Object -First 1
 $d0 = Cpu $dwm; Start-Sleep 20; $idle = (Cpu $dwm) - $d0
-$player = Start-Process target\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '120' -PassThru -WindowStyle Hidden
+$player = Start-Process target\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '150' -PassThru -NoNewWindow -RedirectStandardOutput dist\player.txt -RedirectStandardError dist\player-errors.txt
 $app = Start-Process target\release\tonearm.exe -PassThru
 Start-Sleep 10
 if ($app.HasExited) { throw "app exited with $($app.ExitCode)" }
@@ -22,13 +30,24 @@ $cores = [Environment]::ProcessorCount
 $cpu = ((Cpu $app) - $a) / 30 / $cores * 100
 $sys = (((Cpu $dwm) - $d) / 30 - $idle / 20) / $cores * 100
 $mb = $app.PrivateMemorySize64 / 1MB
+Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
+function Click($x, $y) {
+  $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $s = [Math]::Max($b.Width / 2880, $b.Height / 1800)
+  [W.U]::SetCursorPos([int]($x * $s + ($b.Width - 2880 * $s) / 2), [int]($y * $s + ($b.Height - 1800 * $s) / 2)) | Out-Null
+  [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
+}
+Click 1400 1500; Click 1412 1062; Click 1300 1000 # bare desk to give the desktop the focus, late on the needle's path, the record
+$heard = Get-Content dist\player.txt
 Stop-Process $player; Start-Sleep 6
 $a = Cpu $app; Start-Sleep 20; $rest = (Cpu $app) - $a
 Shot 'stopped'
-Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
 [W.U]::PostMessage([W.U]::FindWindow('Tonearm', 'Tonearm'), 0x111, [IntPtr]5, [IntPtr]0) | Out-Null
 Start-Sleep 3; Shot 'settings'
 if ([W.U]::FindWindow('TonearmSettings', 'Tonearm Settings') -eq [IntPtr]::Zero) { throw 'the settings window did not open' }
 Stop-Process $app
+$heard; Get-Content dist\player-errors.txt
 "app CPU {0:n3}%  compositor +{1:n3}%  private memory {2:n1} MB  CPU while stopped {3:n3}s" -f $cpu, $sys, $mb, $rest | Tee-Object dist\budget.txt
 if ($cpu -gt 0.1 -or $sys -gt 1 -or $mb -gt 60 -or $rest -gt 0.02) { throw 'over budget' }
+if (-not (Lit 'playing')) { throw 'the cover never appeared' }
+if (-not ($heard -match '^seek 1[5-9]\d')) { throw 'a click on the needle path did not reach the player' }
+if (-not ($heard -match '^button')) { throw 'a click on the record did not reach the player' }

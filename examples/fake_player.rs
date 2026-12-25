@@ -1,8 +1,11 @@
 //! Pretends to be a music app for the tests on real machines: fake_player COVER SECONDS
+//! On Windows it prints what it is told to do, and what Windows says is playing.
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
     use windows::Media::{MediaPlaybackStatus, MediaPlaybackType, Playback::MediaPlayer};
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
+    use windows::Foundation::{TimeSpan, TypedEventHandler};
+    use windows::Media::{Control::GlobalSystemMediaTransportControlsSessionManager, SystemMediaTransportControlsTimelineProperties};
     use windows::core::h;
     let a: Vec<String> = std::env::args().collect();
     let stream = InMemoryRandomAccessStream::new()?;
@@ -15,6 +18,14 @@ fn main() -> windows::core::Result<()> {
     c.SetIsEnabled(true)?;
     c.SetIsPlayEnabled(true)?;
     c.SetIsPauseEnabled(true)?;
+    c.ButtonPressed(&TypedEventHandler::new(|_, e: windows::core::Ref<windows::Media::SystemMediaTransportControlsButtonPressedEventArgs>| {
+        println!("button {}", e.ok()?.Button()?.0);
+        Ok(())
+    }))?;
+    c.PlaybackPositionChangeRequested(&TypedEventHandler::new(|_, e: windows::core::Ref<windows::Media::PlaybackPositionChangeRequestedEventArgs>| {
+        println!("seek {}", e.ok()?.RequestedPlaybackPosition()?.duration / 10_000_000);
+        Ok(())
+    }))?;
     let d = c.DisplayUpdater()?;
     d.SetType(MediaPlaybackType::Music)?;
     d.MusicProperties()?.SetTitle(h!("Test Pressing"))?;
@@ -22,6 +33,17 @@ fn main() -> windows::core::Result<()> {
     d.SetThumbnail(&RandomAccessStreamReference::CreateFromStream(&stream)?)?;
     d.Update()?;
     c.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
+    let t = SystemMediaTransportControlsTimelineProperties::new()?;
+    let end = TimeSpan { duration: 200 * 10_000_000 };
+    t.SetEndTime(end)?;
+    t.SetMaxSeekTime(end)?;
+    c.UpdateTimelineProperties(&t)?;
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let all = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
+    for s in all.GetSessions()? {
+        let p = s.TryGetMediaPropertiesAsync()?.join();
+        println!("session {:?} title {:?} current {}", s.SourceAppUserModelId()?, p.and_then(|p| p.Title()), all.GetCurrentSession().is_ok());
+    }
     std::thread::sleep(std::time::Duration::from_secs(a[2].parse().unwrap()));
     Ok(())
 }

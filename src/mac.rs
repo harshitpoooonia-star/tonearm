@@ -598,9 +598,14 @@ impl Controller {
             words = a.deck.lookup();
         }
         if let Some(url) = words {
-            let (me, link) = (self.retain(), url.clone());
-            self.fetch(&link, move |d| me.with(|a| a.deck.answer(&url, &String::from_utf8_lossy(&d.to_vec()), clock(), &mut a.screen)));
+            self.look_up(url);
         }
+    }
+
+    // Not inside `with`: that one is generic, and calling itself from its own closure would never stop compiling.
+    fn look_up(&self, url: String) {
+        let (me, link) = (self.retain(), url.clone());
+        self.fetch(&link, move |d| me.with(|a| a.deck.answer(&url, &String::from_utf8_lossy(&d.to_vec()), clock(), &mut a.screen)));
     }
 
     fn run(&self, tag: isize) {
