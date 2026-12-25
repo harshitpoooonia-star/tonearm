@@ -26,7 +26,8 @@ swiftc -o "$t/click" "$t/click.swift"
 "$t/click" 325 620 0; sleep 6 # "Not Now" to its notifications
 screencapture -x dist/music-start.png
 music "get player state" & sleep 5; "$t/click" 571 333 0; wait # "Allow", for this script to control Music
-music "set t to (add POSIX file \"$t/a.m4a\")
+music "add POSIX file \"$t/a.m4a\""; sleep 6
+music "set t to last track of library playlist 1
 set name of t to \"Real Pressing\"
 set artist of t to \"Somebody\"
 set data of artwork 1 of t to (read (POSIX file \"$PWD/tests/covers/sun.png\") as picture)

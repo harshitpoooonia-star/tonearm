@@ -37,7 +37,7 @@ function Click($x, $y) {
   [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
 }
 # the build machine's own notice about its paging file likes to sit on the record
-Get-Process | Where-Object MainWindowTitle -eq 'System Properties' | Stop-Process -Force; Start-Sleep 1
+Click 1812 1128 # its OK button, bare turntable otherwise
 Click 1400 1500; foreach ($i in 1..5) { Click 1412 1062; Click 1300 1000 } # bare desk to give the desktop the focus, late on the needle's path, the record
 $heard = Get-Content dist\player.txt
 Stop-Process $player; Start-Sleep 6
