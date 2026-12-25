@@ -29,7 +29,9 @@ jobs:
       - run: cargo test --release
       - run: cargo build --release --example fake_player
       - run: packaging/mac.sh
+      - run: codesign --verify --deep --strict --verbose=2 dist/Tonearm.app; lipo -archs dist/Tonearm.app/Contents/MacOS/tonearm; otool -L dist/Tonearm.app/Contents/MacOS/tonearm | head -20
       - run: packaging/budget.sh
+      - run: packaging/music.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: Tonearm-mac, path: "dist/*.*" }

@@ -15,8 +15,8 @@ wait; sleep 6
 r0=$(secs "$app"); sleep 20; r1=$(secs "$app")
 screencapture -x dist/stopped.png || true
 osascript -e 'tell application "System Events" to tell process "tonearm"
-  click menu bar item 1 of menu bar 2
-  click (first menu item of menu 1 of menu bar item 1 of menu bar 2 whose name starts with "Settings")
+  click menu bar item 1 of menu bar 1
+  click (first menu item of menu 1 of menu bar item 1 of menu bar 1 whose name starts with "Settings")
   delay 2
   return name of windows
 end tell' > dist/settings.txt 2>&1 || true
