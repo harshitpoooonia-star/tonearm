@@ -48,7 +48,7 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
 
 | | App CPU | Compositor CPU | Memory |
 |---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | under 0.01% | up to 0.16% | 7 to 8 MB |
+| Windows Server 2025 (the Windows 11 desktop) | up to 0.03% | up to 0.16% | 7 to 8 MB |
 | macOS 15, Apple silicon | 0.03 to 0.05% | 0.26 to 0.39% | 31 to 37 MB |
 
 Not covered: a real Windows 10 PC, an Intel Mac, large displays, and Spotify itself.
