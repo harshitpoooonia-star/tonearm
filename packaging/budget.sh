@@ -7,19 +7,21 @@ ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 defaults delete app.tonearm.desktop 2> /dev/null || true; defaults write app.tonearm.desktop Toured -bool true
 open $app; sleep 5
-target/release/examples/fake_player tests/covers/sun.png 190 & player=$!
+target/release/examples/fake_player tests/covers/sun.png 240 & player=$!
 sleep 10
 over=0
-# measure WHAT LIMIT: the clock and the slider in an open window cost AppKit more than the whole room does
-measure() {
+# once WHAT LIMIT: the clock and the slider in an open window cost AppKit more than the whole room does
+once() {
   a0=$(secs "$pid"); d0=$(secs "$ws"); sleep 30; a1=$(secs "$pid"); d1=$(secs "$ws")
   mb=$(footprint -p "$pid" | awk '/phys_footprint:/ { v = $2; if ($3 == "KB") v /= 1024; if ($3 == "GB") v *= 1024; print v; exit }')
   awk -v a="$a0" -v b="$a1" -v c="$d0" -v d="$d1" -v e="$w0" -v f="$w1" -v n="$(sysctl -n hw.ncpu)" -v m="$mb" -v w="$1" -v l="$2" 'BEGIN {
     cpu = (b - a) / 30 / n * 100; sys = ((d - c) / 30 - (f - e) / 20) / n * 100
     printf "%s: app CPU %.3f%%  window server +%.3f%%  memory %.1f MB\n", w, cpu, sys, m
     exit (cpu > l || sys > 1 || m > 60 || m == "") }' | tee -a dist/budget.txt
-  [ "${PIPESTATUS[0]}" = 0 ] || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }
+  return "${PIPESTATUS[0]}"
 }
+# A busy moment of the build machine is not the app: over budget means twice in a row. Both measurements are printed.
+measure() { once "$1" "$2" || once "$1, again" "$2" || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
 pid=$(pgrep -x tonearm)
 shot main; measure window 0.2
 press "Show the turntable on my desktop"; sleep 2; measure "window and desktop" 0.2

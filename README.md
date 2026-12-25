@@ -114,8 +114,9 @@ Measured by CI on build machines with a small display and a test track playing:
 
 | | App CPU, on the desktop | App CPU, window open | Compositor CPU | Memory |
 |---|---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | 0.04% | 0.05 to 0.07% | up to 0.16% | 12 to 19 MB |
-| macOS 15, Apple silicon | 0.06% | 0.12 to 0.13% | up to 0.28% | 37 MB |
+| Windows Server 2025 (the Windows 11 desktop) | 0.04% | 0.04 to 0.07% | up to 0.46% | 12 to 22 MB |
+| macOS 26, Apple silicon | 0.04% | 0.14 to 0.21% | up to 0.83% | 46 to 47 MB |
+| macOS 15, Apple silicon | 0.06% | 0.12 to 0.18% | up to 0.37% | 37 to 40 MB |
 | macOS 15, Intel | 0.03% | 0.08 to 0.09% | up to 0.18% | 42 to 48 MB |
 
 ## For developers
@@ -142,5 +143,6 @@ Measured by CI on build machines with a small display and a test track playing:
     cargo run --release --example still tests/covers/sun.png out.png
 
 CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
-and fails above 0.1% app CPU (0.2% on the Mac with the window open), 1% added compositor CPU or 60 MB. The Windows 11 machine
+and fails when two measurements in a row are above 0.1% app CPU (0.2% on the Mac with the window open), 1% added compositor
+CPU or 60 MB. The Windows 11 machine
 is an ARM one that translates the program and has no graphics card, so its CPU limits are twice that.
