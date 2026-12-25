@@ -12,6 +12,7 @@ use objc2_quartz_core::*;
 use crate::mac_window::Window;
 use tonearm::pages::{self, ABSENT, ALLOWED, ASKING, NEEDED, Page, REFUSED, UNKNOWN, View};
 use tonearm::{apple, deck::*, light::Art, log::log, room::*, scene::*, settings::*, spotify::*};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::NonNull;
@@ -61,6 +62,53 @@ pub fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
     let info = CGBitmapInfo(CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0);
     unsafe { CGImage::new(p.w, p.h, 8, 32, p.w * 4, Some(&space), info, Some(&provider), std::ptr::null(), true, CGColorRenderingIntent::RenderingIntentDefault) }
 }
+
+/// Drawing a room takes some big buffers for a moment. macOS 26 keeps such memory after it is freed, 56 MB of it, so
+/// these come straight from the system and go straight back.
+struct Memory;
+
+const BIG: usize = 8 << 20;
+
+unsafe extern "C" {
+    fn mmap(at: *mut u8, size: usize, access: i32, flags: i32, file: i32, from: i64) -> *mut u8;
+    fn munmap(at: *mut u8, size: usize) -> i32;
+}
+
+unsafe impl GlobalAlloc for Memory {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if l.size() < BIG {
+            return unsafe { System.alloc(l) };
+        }
+        // readable and writable, private and anonymous; comes zeroed and aligned to a page
+        let p = unsafe { mmap(std::ptr::null_mut(), l.size(), 3, 0x1002, -1, 0) };
+        if p as isize == -1 { std::ptr::null_mut() } else { p }
+    }
+
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        unsafe { if l.size() < BIG { System.alloc_zeroed(l) } else { self.alloc(l) } }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { if l.size() < BIG { System.dealloc(p, l) } else { _ = munmap(p, l.size()) } }
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        unsafe {
+            if l.size() < BIG && size < BIG {
+                return System.realloc(p, l, size);
+            }
+            let new = self.alloc(Layout::from_size_align_unchecked(size, l.align()));
+            if !new.is_null() {
+                std::ptr::copy_nonoverlapping(p, new, l.size().min(size));
+                self.dealloc(p, l);
+            }
+            new
+        }
+    }
+}
+
+#[global_allocator]
+static MEMORY: Memory = Memory;
 
 #[link(name = "IOSurface", kind = "framework")]
 unsafe extern "C" {}
