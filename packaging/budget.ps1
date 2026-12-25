@@ -21,7 +21,7 @@ function Cpu($p) { $p.Refresh(); $p.TotalProcessorTime.TotalSeconds }
 $dwm = Get-Process dwm | Select-Object -First 1
 $d0 = Cpu $dwm; Start-Sleep 20; $idle = (Cpu $dwm) - $d0
 $player = Start-Process target\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '150' -PassThru -NoNewWindow -RedirectStandardOutput dist\player.txt -RedirectStandardError dist\player-errors.txt
-$app = Start-Process target\release\tonearm.exe -PassThru -RedirectStandardError dist\app.txt
+$app = Start-Process target\release\tonearm.exe -PassThru
 Start-Sleep 10
 if ($app.HasExited) { throw "app exited with $($app.ExitCode)" }
 Shot 'playing'
@@ -37,7 +37,7 @@ function Click($x, $y) {
   [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
 }
 # the build machine's own notice about its paging file likes to sit on the record
-[W.U]::PostMessage([W.U]::FindWindow('#32770', 'System Properties'), 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep 1
+Get-Process | Where-Object MainWindowTitle -eq 'System Properties' | Stop-Process -Force; Start-Sleep 1
 Click 1400 1500; foreach ($i in 1..5) { Click 1412 1062; Click 1300 1000 } # bare desk to give the desktop the focus, late on the needle's path, the record
 $heard = Get-Content dist\player.txt
 Stop-Process $player; Start-Sleep 6
@@ -47,7 +47,7 @@ Shot 'stopped'
 Start-Sleep 3; Shot 'settings'
 if ([W.U]::FindWindow('TonearmSettings', 'Tonearm Settings') -eq [IntPtr]::Zero) { throw 'the settings window did not open' }
 Stop-Process $app
-Get-Content dist\app.txt | Select-Object -Last 90 | ForEach-Object { "APP $_" }; $heard; Get-Content dist\player-errors.txt
+$heard; Get-Content dist\player-errors.txt
 "app CPU {0:n3}%  compositor +{1:n3}%  private memory {2:n1} MB  CPU while stopped {3:n3}s" -f $cpu, $sys, $mb, $rest | Tee-Object dist\budget.txt
 if ($cpu -gt 0.1 -or $sys -gt 1 -or $mb -gt 60 -or $rest -gt 0.02) { throw 'over budget' }
 # Some server versions of Windows have no media controls at all; then nothing below can be tried.

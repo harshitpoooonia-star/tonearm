@@ -678,10 +678,7 @@ fn control(s: Option<GlobalSystemMediaTransportControlsSession>, c: Command) {
                 Command::Seek(t) => s.TryChangePlaybackPositionAsync((t.as_nanos() / 100) as i64)?.join(),
             }
         };
-        eprintln!("{:?} asking {c:?} session {}", clock(), s.is_some());
-        let r = s.as_ref().map(|s| try_here(s));
-        eprintln!("{:?} answer {r:?}", clock());
-        let done = r.is_some_and(|r| r.unwrap_or(false));
+        let done = s.as_ref().is_some_and(|s| try_here(s).unwrap_or(false));
         // Another player that refuses must not make Spotify jump instead.
         let spotify = s.as_ref().is_none_or(|s| s.SourceAppUserModelId().is_ok_and(|i| i.to_string_lossy().contains("Spotify")));
         if !done && spotify && SPOTIFY.connected() {
@@ -915,7 +912,6 @@ impl App {
         self.words();
         // Watch the mouse only while the desktop itself has focus.
         let on_desktop = unsafe { is_shell(GetForegroundWindow()) };
-        eprintln!("{:?} desktop {on_desktop} {} covered {covered}", clock(), class_of(unsafe { GetForegroundWindow() }));
         match (on_desktop, self.clicks) {
             (true, None) => self.clicks = listen(),
             (false, Some(thread)) => {
@@ -1076,7 +1072,6 @@ unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code >= 0 && w.0 as u32 == WM_LBUTTONDOWN {
             let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
-            eprintln!("{:?} hook {} {}", clock(), p.x, p.y);
             post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
         }
         CallNextHookEx(None, code, w, l)
@@ -1163,7 +1158,6 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         MSG_CLICK => {
             let p = POINT { x: w.0 as u32 as i32, y: l.0 as i32 };
-            eprintln!("{:?} click on {}", clock(), class_of(unsafe { WindowFromPoint(p) }));
             if is_shell(unsafe { WindowFromPoint(p) }) {
                 with(m, |a| a.click(p));
             }

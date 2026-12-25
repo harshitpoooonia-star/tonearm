@@ -25,11 +25,12 @@ swiftc -o "$t/click" "$t/click.swift"
 "$t/click" 512 548 0; sleep 6 # "Start Listening" on its welcome screen, on a 1024 x 768 display
 "$t/click" 325 620 0; sleep 6 # "Not Now" to its notifications
 screencapture -x dist/music-start.png
+music "get version" & sleep 5; "$t/click" 571 333 0; wait # "Allow", for this script to control Music
 music "set t to (add POSIX file \"$t/a.m4a\")
 set name of t to \"Real Pressing\"
 set artist of t to \"Somebody\"
 set data of artwork 1 of t to (read (POSIX file \"$PWD/tests/covers/sun.png\") as picture)
-play t" || { screencapture -x dist/music-stuck.png; osascript -e 'tell application "System Events" to get name of every process whose background only is false'; log show --last 1m --predicate 'process == "tccd"' --style compact | grep -i music | tail -15 | cut -c1-300; exit 1; }
+play t"
 osascript -e 'tell application "System Events" to set visible of process "Music" to false' || true
 sleep 3; open dist/Tonearm.app; sleep 10
 screencapture -x dist/music.png
