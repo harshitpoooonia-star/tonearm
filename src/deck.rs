@@ -14,12 +14,12 @@ pub fn clock() -> Duration {
 }
 
 /// Position and length from what Windows reports, all in its 100 ns ticks. `reported` is when the position was true.
-/// Live streams claim to be 29,000 years long; those count as having no known length.
+/// Live streams claim to be 29,000 years long; those count as having no known length. Some players never say when.
 pub fn timeline(position: i64, end: i64, reported: i64, now: i64, playing: bool) -> (Duration, Duration) {
     const DAY: i64 = 864_000_000_000;
     let ticks = |t: i64| Duration::from_nanos(t as u64 * 100);
     let end = if (0..=7 * DAY).contains(&end) { end } else { 0 };
-    let age = if playing { now.saturating_sub(reported).clamp(0, end) } else { 0 };
+    let age = if playing && reported > 0 { now.saturating_sub(reported).clamp(0, end) } else { 0 };
     (ticks(position.clamp(0, 7 * DAY) + age), ticks(end))
 }
 
@@ -424,6 +424,7 @@ mod tests {
         assert_eq!(timeline(i64::MIN, i64::MIN, i64::MAX, i64::MIN, true), (s(0), s(0)));
         assert_eq!(timeline(50_000_000, 600_000_000, 100, 20_000_100, true), (s(7), s(60)));
         assert_eq!(timeline(50_000_000, 600_000_000, 100, 20_000_100, false), (s(5), s(60)));
+        assert_eq!(timeline(50_000_000, 600_000_000, 0, i64::MAX, true), (s(5), s(60)));
     }
 
     #[test]

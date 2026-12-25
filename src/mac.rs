@@ -630,7 +630,7 @@ define_class!(
 
         #[unsafe(method(time:))]
         fn time(&self, _: &NSTimer) {
-            self.refresh();
+            self.bring_in_line(false);
         }
 
         #[unsafe(method(screens:))]
@@ -726,6 +726,11 @@ impl Controller {
 
     /// Brings the window in line with everything else.
     fn refresh(&self) {
+        self.bring_in_line(true);
+    }
+
+    /// `all` also corrects controls that were clicked without anything coming of it. Once a second that is too much work.
+    fn bring_in_line(&self, all: bool) {
         let mtm = self.mtm();
         let (items, h) = {
             let Ok(a) = self.ivars().app.try_borrow() else { return };
@@ -761,8 +766,9 @@ impl Controller {
             shown.replace(made);
         }
         // not borrowed while AppKit works, it may call back
-        let views: Vec<_> = shown.borrow().iter().map(|s| s.1.clone()).collect();
-        views.iter().zip(&items).for_each(|(v, i)| fill(v, i));
+        let stale = shown.borrow().iter().zip(&items).filter(|(s, i)| all || !same || s.0 != **i).map(|(s, i)| (s.1.clone(), i)).collect::<Vec<_>>();
+        stale.iter().for_each(|(v, i)| fill(v, i));
+        drop(stale);
         shown.borrow_mut().iter_mut().zip(items).for_each(|(s, i)| s.0 = i);
     }
 
@@ -825,6 +831,7 @@ impl Controller {
                 let b = NSButton::initWithFrame(NSButton::alloc(mtm), rect(0.0, 0.0, i.at[2] as f64, i.at[3] as f64));
                 b.setButtonType(NSButtonType::Toggle);
                 b.setBordered(false);
+                b.setContentTintColor(Some(&color(INK)));
                 let title = NSString::from_str(&format!("   {}", i.text));
                 b.setTitle(&title);
                 b.setAlternateTitle(&title);
@@ -894,7 +901,7 @@ impl Controller {
     fn turn_to(&self, p: Page) {
         self.with(|a| {
             a.page = p;
-            a.screen.displays.iter().filter(|d| d.stage).for_each(|d| d.view.setHidden(p == Page::Settings));
+            plainly(|| a.screen.displays.iter().filter(|d| d.stage).for_each(|d| d.view.setHidden(p == Page::Settings)));
             a.look_again();
         });
         if let Some(w) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.window.clone()) {

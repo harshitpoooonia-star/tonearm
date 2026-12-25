@@ -12,6 +12,8 @@ Add-Type -Name U -Namespace W -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out R r);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref P p);
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+[DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -63,7 +65,16 @@ function Spot($x, $y) {
   $s = $r.R_ * 0.68 / 2880
   [int]($p.X + $x * $s); [int]($p.Y + $y * $s)
 }
-function ClickRoom($x, $y) { $p = Spot $x $y; Mouse $p[0] $p[1] }
+# a click on Tonearm's window, once the build machine's own notices are out of its way
+function Click($x, $y) {
+  $p = New-Object W.U+P; $p.X = $x; $p.Y = $y
+  foreach ($i in 1..5) {
+    if ([W.U]::GetAncestor([W.U]::WindowFromPoint($p), 2) -eq (App)) { return Mouse $x $y }
+    & "$PSScriptRoot\clear.ps1"
+  }
+  Need $false 'nothing covers the window'
+}
+function ClickRoom($x, $y) { $p = Spot $x $y; Click $p[0] $p[1] }
 function Color($x, $y) {
   $p = Spot $x $y; $i = New-Object Drawing.Bitmap 1, 1
   [Drawing.Graphics]::FromImage($i).CopyFromScreen($p[0], $p[1], 0, 0, $i.Size); $c = $i.GetPixel(0, 0); $i.Dispose(); $c
@@ -75,6 +86,6 @@ function Control($id) {
   $c
 }
 function Has($id) { [W.U]::GetDlgItem((App), 3000 + $id) -ne $none }
-function Press($id) { $r = New-Object W.U+R; [W.U]::GetWindowRect((Control $id), [ref]$r) | Out-Null; Mouse (($r.L + $r.R_) / 2) (($r.T + $r.B) / 2) }
+function Press($id) { $r = New-Object W.U+R; [W.U]::GetWindowRect((Control $id), [ref]$r) | Out-Null; Click (($r.L + $r.R_) / 2) (($r.T + $r.B) / 2) }
 function Checked($id) { [W.U]::SendMessage((Control $id), 0xF0, $none, $none) -eq [IntPtr]1 }
 function Need($ok, $what) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" | Tee-Object dist\checks.txt -Append | Out-Host; if (-not $ok) { Shot 'failed'; Get-Content "$env:LOCALAPPDATA\Tonearm\log.txt" -ErrorAction SilentlyContinue | Out-Host; throw $what } }

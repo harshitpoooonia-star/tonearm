@@ -7,7 +7,7 @@ ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 defaults delete app.tonearm.desktop 2> /dev/null || true; defaults write app.tonearm.desktop Toured -bool true
 open $app; sleep 5
-target/release/examples/fake_player tests/covers/sun.png 150 & player=$!
+target/release/examples/fake_player tests/covers/sun.png 190 & player=$!
 sleep 10
 over=0
 measure() {
@@ -21,6 +21,7 @@ measure() {
 }
 pid=$(pgrep -x tonearm)
 shot main; measure window
+sample $pid 20 -file dist/sample.txt > /dev/null; vmmap --summary $pid > dist/vmmap.txt
 press "Show the turntable on my desktop"; sleep 2; measure "window and desktop"
 shut; screencapture -x dist/playing.png; measure desktop
 wait $player; sleep 6
