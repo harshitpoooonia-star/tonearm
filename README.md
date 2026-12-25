@@ -2,9 +2,9 @@
 
 A turntable on your desktop, lit by the album you are playing.
 
-**[Download for Windows](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.exe)** (15 MB, Windows 10 or 11, 64-bit)
-&nbsp;·&nbsp;
-**[Download for Mac](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-mac.zip)** (27 MB, macOS 13 or later, Apple silicon or Intel)
+| [![Download for Windows](docs/get-windows.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-Setup.exe) | [![Download for Mac](docs/get-mac.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.dmg) |
+|:---:|:---:|
+| Windows 10 (1809) or 11 · 13 MB | macOS 13 or later, Apple silicon or Intel · about 27 MB |
 
 ![A record playing on a walnut desk, the wall glowing in the colours of its cover, played records piled at the side](docs/night.jpg)
 
@@ -14,26 +14,46 @@ A turntable on your desktop, lit by the album you are playing.
 
 ## Install
 
-Tonearm is not signed with a paid certificate, so both systems warn you the first time you open it.
+Tonearm has no paid signing certificate yet, so both systems warn you once. Only go on if you downloaded it from this page.
 
 **Windows**
 
-1. Run `Tonearm.exe`. There is nothing to install.
-2. If SmartScreen appears, click More info, then Run anyway.
+1. Open `Tonearm-Setup.exe`. If a blue box says "Windows protected your PC", click **More info**, then **Run anyway**.
+2. Click through the installer. It needs no administrator. Tonearm is then in the Start menu.
+
+There is also a [version without installer](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.exe). To remove Tonearm, use Settings > Apps > Installed apps.
 
 **Mac**
 
-1. Unzip `Tonearm-mac.zip`, move Tonearm to Applications and open it. macOS blocks it once.
-2. Open System Settings > Privacy & Security, scroll down and click **Open Anyway**. On macOS 13 or 14, right-click the
-   app and choose Open instead.
-3. When it asks to control Spotify or Music, click **Allow**. That is how it sees what is playing.
+1. Open `Tonearm.dmg` and drag Tonearm onto Applications.
+2. Open Tonearm from Applications. macOS blocks it the first time:
 
-Then play something. Tonearm lives in the tray on Windows and in the menu bar on the Mac: Settings and Quit are there.
+   ![macOS saying it could not verify Tonearm](docs/gate.png)
+
+   Click **Done**, not Move to Trash.
+3. Open System Settings > Privacy & Security, scroll down to Security and click **Open Anyway**, then confirm.
+4. Start a song in Spotify or Apple Music. macOS asks whether Tonearm may control it: click **Allow**. That is how it sees
+   what is playing. If you said no, Tonearm's window has a button to change it.
+
+To remove Tonearm, quit it and drag it from Applications to the Trash.
+
+## Using it
+
+Tonearm opens with a small window: play controls, the choice of room and every setting. Close it and the turntable stays on
+your desktop. The icon by the clock (Windows) or in the menu bar (Mac) plays, skips, hides or shows the room, opens
+Settings and quits. On Windows, opening Tonearm again shows the desktop with the room.
+
+It starts at login only if you switch that on.
+
+![Tonearm's window](docs/window.png)
+
+**Something wrong?** Click Open Log Folder in the window and send `log.txt`. It holds no track names.
 
 ## What it does
 
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
-- **Three rooms:** night, morning and a listening bar. Or keep your own wallpaper behind the turntable.
+- **Three rooms:** night, morning and a listening bar. Or keep your own wallpaper behind the turntable, or put the room in
+  a window.
 - **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
@@ -51,6 +71,8 @@ No account needed and no telemetry. It goes online only for:
 - **Covers on the Mac:** Spotify's own link or, when the Music app has no picture, a search of Apple's catalogue by artist and title.
 - **Lyrics, off by default:** artist, title and length go to [lrclib.net](https://lrclib.net), unless the Mac's Music app has
   timed lyrics saved in the track. Spotify and Apple don't let other apps read their synced lyrics.
+- **New versions:** at start it reads one small file here on GitHub, and only tells you if there is a newer one. You can switch
+  that off.
 - **Spotify on other devices, off by default:** see below.
 
 <details>
@@ -58,7 +80,7 @@ No account needed and no telemetry. It goes online only for:
 
 1. Create an app in [Spotify's dashboard](https://developer.spotify.com/dashboard) with the redirect address
    `http://127.0.0.1:8000/callback`.
-2. Paste its Client ID in Tonearm's Settings and press Connect.
+2. Paste its Client ID in Tonearm's window and press Connect.
 
 It is used only when the player on this computer can't do what you asked. On Windows it also fetches a sharper cover for
 the sleeve, 640 pixels instead of 233. The sign-in is kept in Windows Credential Manager or the Mac keychain, and Spotify
@@ -100,13 +122,15 @@ Measured by CI on build machines with a 1024 x 768 display and a test track play
 | `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and five commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
 | `src/win.rs`, `src/mac.rs` | The two native apps |
+| `src/log.rs` | The log file |
+| `packaging/` | Installers, and the checks CI runs on real desktops |
 | `preview/` | The same core compiled for the browser |
 
 ### Build
 
     cargo test --release
     cargo build --release                                  # Windows
-    packaging/mac.sh                                       # macOS, makes dist/Tonearm.zip
+    packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
 CI runs the real app on Windows and macOS, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
