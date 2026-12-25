@@ -29,7 +29,7 @@ music "set t to (add POSIX file \"$t/a.m4a\")
 set name of t to \"Real Pressing\"
 set artist of t to \"Somebody\"
 set data of artwork 1 of t to (read (POSIX file \"$PWD/tests/covers/sun.png\") as picture)
-play t"
+play t" || { screencapture -x dist/music-stuck.png; osascript -e 'tell application "System Events" to get name of every process whose background only is false'; log show --last 1m --predicate 'process == "tccd"' --style compact | grep -i music | tail -15 | cut -c1-300; exit 1; }
 osascript -e 'tell application "System Events" to set visible of process "Music" to false' || true
 sleep 3; open dist/Tonearm.app; sleep 10
 screencapture -x dist/music.png

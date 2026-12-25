@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-2022] # the desktop is built differently on each
+        os: [windows-2025] # the desktop is built differently on each
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

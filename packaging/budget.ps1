@@ -21,7 +21,7 @@ function Cpu($p) { $p.Refresh(); $p.TotalProcessorTime.TotalSeconds }
 $dwm = Get-Process dwm | Select-Object -First 1
 $d0 = Cpu $dwm; Start-Sleep 20; $idle = (Cpu $dwm) - $d0
 $player = Start-Process target\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '150' -PassThru -NoNewWindow -RedirectStandardOutput dist\player.txt -RedirectStandardError dist\player-errors.txt
-$app = Start-Process target\release\tonearm.exe -PassThru
+$app = Start-Process target\release\tonearm.exe -PassThru -RedirectStandardError dist\app.txt
 Start-Sleep 10
 if ($app.HasExited) { throw "app exited with $($app.ExitCode)" }
 Shot 'playing'
@@ -47,7 +47,7 @@ Shot 'stopped'
 Start-Sleep 3; Shot 'settings'
 if ([W.U]::FindWindow('TonearmSettings', 'Tonearm Settings') -eq [IntPtr]::Zero) { throw 'the settings window did not open' }
 Stop-Process $app
-$heard; Get-Content dist\player-errors.txt
+Get-Content dist\app.txt | Select-Object -Last 90 | ForEach-Object { "APP $_" }; $heard; Get-Content dist\player-errors.txt
 "app CPU {0:n3}%  compositor +{1:n3}%  private memory {2:n1} MB  CPU while stopped {3:n3}s" -f $cpu, $sys, $mb, $rest | Tee-Object dist\budget.txt
 if ($cpu -gt 0.1 -or $sys -gt 1 -or $mb -gt 60 -or $rest -gt 0.02) { throw 'over budget' }
 # Some server versions of Windows have no media controls at all; then nothing below can be tried.
