@@ -1,6 +1,7 @@
 # Runs the real app on a real Windows desktop with a fake player. Fails when it is over budget.
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
+& "$PSScriptRoot\clear.ps1"
 (New-Object -ComObject Shell.Application).MinimizeAll()
 function Shot($name) {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -38,6 +39,7 @@ function Click($x, $y) {
 }
 # the build machine's own notice about its paging file likes to sit on the record
 Click 1812 1128 # its OK button, bare turntable otherwise
+& "$PSScriptRoot\clear.ps1"
 Click 1400 1500; foreach ($i in 1..5) { Click 1412 1062; Click 1300 1000 } # bare desk to give the desktop the focus, late on the needle's path, the record
 $heard = Get-Content dist\player.txt
 Stop-Process $player; Start-Sleep 6

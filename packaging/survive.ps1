@@ -7,12 +7,12 @@ Add-Type -Name V -Namespace W -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint f);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-[DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
 '@
 $none = [IntPtr]::Zero
 $any = [NullString]::Value # a plain $null becomes an empty title, which matches nothing
-# a fresh Windows 11 covers everything with its first sign-in questions
-Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker, WebExperienceHostApp -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+& "$PSScriptRoot\clear.ps1"
 function Shot($name) {
   $b = [Windows.Forms.SystemInformation]::VirtualScreen
   $i = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -28,7 +28,6 @@ function Room {
   $false
 }
 function Tell($message, $w, $l) { [W.V]::PostMessage([W.V]::FindWindow('Tonearm', 'Tonearm'), $message, [IntPtr]$w, [IntPtr]$l) | Out-Null; Start-Sleep 4 }
-function Top { Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" } }
 function Alive($after, $window, $away = $false) {
   $n = @(Get-Process Tonearm -ErrorAction SilentlyContinue).Count
   $room = Room; $open = [W.V]::FindWindow('TonearmSettings', 'Tonearm') -ne $none
@@ -37,7 +36,6 @@ function Alive($after, $window, $away = $false) {
   if ($n -ne 1 -or $room -eq $away -or ($window -and -not $open)) { Get-Content $log; throw "did not survive $after" }
 }
 (New-Object -ComObject Shell.Application).MinimizeAll()
-Top
 Start-Process dist\Tonearm-Setup.exe -ArgumentList '/VERYSILENT' -Wait
 $exe = "$env:LOCALAPPDATA\Programs\Tonearm\Tonearm.exe"
 if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tonearm.lnk")) { throw 'not in the Start menu' }
@@ -46,8 +44,13 @@ Start-Sleep 6
 Start-Process $exe; Start-Sleep 8; Alive 'a live stream' $true
 [W.V]::PostMessage([W.V]::FindWindow('TonearmSettings', 'Tonearm'), 0x10, $none, $none) | Out-Null; Start-Sleep 2; Alive 'closing the window' $false
 # a maximised window in the way, as when a file manager is open
-$other = Start-Process notepad -WindowStyle Maximized -PassThru; Start-Sleep 4
+$form = "Add-Type -A System.Windows.Forms; (New-Object Windows.Forms.Form -Property @{ Text = 'In the way'; WindowState = 'Maximized' }).ShowDialog()"
+$other = Start-Process powershell -WindowStyle Hidden -ArgumentList '-Command', $form -PassThru
+foreach ($i in 1..30) { Start-Sleep 1; $w = [W.V]::FindWindow($any, 'In the way'); if ($w -ne $none -and [W.V]::IsZoomed($w)) { break } }
+if (-not [W.V]::IsZoomed($w)) { throw 'the window meant to be in the way never opened' }
+Start-Sleep 2
 Start-Process $exe; Start-Sleep 5; Alive 'opening it twice' $false
+if (-not [W.V]::IsIconic($w)) { throw 'opening it twice left a window in front of the room' }
 Stop-Process $other -ErrorAction SilentlyContinue
 Tell 0x111 6 0; Alive 'hiding the room' $false $true
 Tell 0x111 6 0; Alive 'showing the room' $false
@@ -67,7 +70,7 @@ $i = New-Object Drawing.Bitmap 64, 64; $i.Save("$PWD\dist\wall.bmp", [Drawing.Im
 [W.V]::SystemParametersInfo(20, 0, "$PWD\dist\wall.bmp", 3) | Out-Null; Start-Sleep 8; Alive 'a new wallpaper' $true
 Stop-Process -Name explorer -Force; Start-Sleep 3
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
-Start-Sleep 25; Alive 'Explorer restarting' $true
+Start-Sleep 20; & "$PSScriptRoot\clear.ps1"; Alive 'Explorer restarting' $true
 Start-Process "$env:LOCALAPPDATA\Programs\Tonearm\unins000.exe" -ArgumentList '/VERYSILENT' -Wait; Start-Sleep 5
 Get-Content $log
 if (Login) { throw 'uninstalling left the login item' }
