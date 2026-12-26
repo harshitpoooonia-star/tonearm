@@ -1,10 +1,10 @@
 # Tonearm
 
-A turntable for the music you are playing, lit by its album cover. In a window or, if you like, on your desktop.
+A turntable for whatever you play, lit by the album's cover. In its own window and, if you like, on your desktop.
 
 | [![Download for Windows](docs/get-windows.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-Setup.exe) | [![Download for Mac](docs/get-mac.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.dmg) |
 |:---:|:---:|
-| Windows 10 (1809) or 11 · 13 MB | macOS 13 or later, Apple silicon or Intel · 28 MB |
+| Windows 10 (1809) or 11 · 13 MB | macOS 13 or later, Apple silicon or Intel · about 27 MB |
 
 ![A record playing on a walnut desk, the wall glowing in the colours of its cover, played records piled at the side](docs/night.jpg)
 
@@ -32,33 +32,33 @@ There is also a [version without installer](https://github.com/harshitpoooonia-s
 
    Click **Done**, not Move to Trash.
 3. Open System Settings > Privacy & Security, scroll down to Security and click **Open Anyway**, then confirm.
-4. Tonearm asks for one permission, when you click **Allow** next to Spotify or Apple Music: macOS then asks whether it may
-   control that app. That is how it sees what is playing. If you say no, Tonearm still opens and Settings has the button.
+4. The introduction has a button for Spotify and one for Apple Music. Click it and macOS asks whether Tonearm may control that
+   player: click **Allow**. That is how it sees what is playing. If you said no, Tonearm's window has a button to change it.
 
 To remove Tonearm, quit it and drag it from Applications to the Trash.
 
 ## Using it
 
-The first time, a tour of seven short screens shows what Tonearm does, lets you pick a room and asks two questions. Both
-start as no: show the turntable on your desktop, and start at login.
+Tonearm always opens as a window. The first time, a short introduction shows what it can do on made-up records, asks what it
+needs to ask and lets you pick a room. You can skip it, and see it again from Settings.
 
-![The tour: a record's cover lighting the room](docs/tour.png)
+After that the window has the turntable, what is playing, the controls, the rooms and the settings. Close it and Tonearm stays
+by the clock (Windows) or in the menu bar (Mac), where you can also play, skip, open the window and quit.
 
-After that Tonearm opens its window: what is playing, play controls, the rooms and the settings. Close it and Tonearm stays
-by the clock (Windows) or in the menu bar (Mac), with play controls. Open it again there, or by starting Tonearm again.
+Both of these are off until you switch them on:
 
-![Tonearm's window](docs/window.png)
+- **The turntable on your desktop**, behind the icons, in place of the wallpaper.
+- **Starting when you log in.** The window opens then, too.
 
-**On your desktop:** switch on "Show the turntable on my desktop" and it sits behind your icons, on the displays you choose.
-Switch it off and your own wallpaper is back.
+![Tonearm's window](docs/window.jpg)
 
-**Something wrong?** Click Open Log Folder in Settings and send `log.txt`. It holds no track names.
+**Something wrong?** Click Open log folder in Settings and send `log.txt`. It holds no track names.
 
 ## What it does
 
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
-- **Three rooms:** night, morning and a listening bar. On the desktop you can keep your own
-  wallpaper behind the turntable.
+- **Three rooms:** night, morning and a listening bar. On the desktop you can also keep
+  your own wallpaper behind the turntable.
 - **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
@@ -85,7 +85,7 @@ No account needed and no telemetry. It goes online only for:
 
 1. Create an app in [Spotify's dashboard](https://developer.spotify.com/dashboard) with the redirect address
    `http://127.0.0.1:8000/callback`.
-2. Paste its Client ID in Tonearm's Settings and press Connect.
+2. Paste its Client ID in Tonearm's window and press Connect.
 
 It is used only when the player on this computer can't do what you asked. On Windows it also fetches a sharper cover for
 the sleeve, 640 pixels instead of 233. The sign-in is kept in Windows Credential Manager or the Mac keychain, and Spotify
@@ -94,14 +94,12 @@ ends it after six months.
 
 ## What has been tested
 
-Every change runs on real desktops: the installer, the tour button by button, settings, closing and opening again, a crash,
-an Explorer restart and uninstalling.
-
 | Tested on build machines | Not tested yet |
 |---|---|
-| macOS 15, Apple silicon and Intel: also Apple Music playing, jumping and pausing by click | Spotify, on any system |
-| Windows 11 (Arm) and Windows Server 2025: also a test player, cover, light and clicks | Lyrics inside the apps |
-| Windows Server 2022: no music there | Windows 10 PCs, large displays, sleep and unplugging a display |
+| macOS 15: the introduction, macOS's permission question, Apple Music playing, cover, light, jumping and pausing by click | Spotify, on any system |
+| Windows 11 and Windows Server 2025: the introduction, a test player, cover, light, window, desktop and clicks | Apple Music on Windows |
+| Windows Server 2022: the introduction, window and desktop, no music | Lyrics of real songs inside the apps |
+| macOS 26: the introduction, permission question, window and desktop | Windows 10 PCs, large displays |
 
 ## Why it is light
 
@@ -112,17 +110,14 @@ the arm is parked or the desktop is covered it does not wake at all. `cargo run 
 `-- lyrics`) measures the shared core on Linux: about 1 s of CPU per track, 0.45% of one core, with or without lyrics.
 Peak memory there is about 71 MB, over the 60 MB goal.
 
-Measured by CI on build machines with a 1024 x 768 display and a test track playing:
+Measured by CI on build machines with a small display and a test track playing:
 
-| | App CPU | Compositor CPU | Memory |
-|---|---|---|---|
-| Windows 11, Windows Server 2025, record still | 0.00% | 0.00% | 10 to 28 MB |
-| macOS 15, Apple silicon, record turning | 0.06% | 0.33% | 38 MB |
-| macOS 15, Intel, record turning | 0.03% | 0.16% | 41 MB |
-
-The Windows build machines have no graphics card. There every moving pixel is work for the processor: a turning record cost
-1.5 to 2% and even an 8 pixel dot about 1%. So on such PCs, mostly virtual machines, Tonearm keeps the record still. With a
-graphics card it turns, which these machines can't measure.
+| | App CPU, on the desktop | App CPU, window open | Compositor CPU | Memory |
+|---|---|---|---|---|
+| Windows Server 2025 (the Windows 11 desktop) | 0.04% | 0.04 to 0.07% | up to 0.46% | 12 to 22 MB |
+| macOS 26, Apple silicon | 0.04 to 0.07% | 0.14 to 0.21% | up to 0.83% | 45 to 47 MB |
+| macOS 15, Apple silicon | 0.06% | 0.12 to 0.18% | up to 0.37% | 36 to 40 MB |
+| macOS 15, Intel | 0.03 to 0.05% | 0.08 to 0.16% | up to 0.35% | 34 to 37 MB |
 
 ## For developers
 
@@ -131,11 +126,11 @@ graphics card it turns, which these machines can't measure.
 | `scene/room.py`, `scene/bake.py` | The 3D scene (Blender Cycles) and the step that packs it into `assets/` |
 | `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
 | `src/deck.rs` | When to wake, tested with a fake player |
-| `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the one table every setting is built from |
+| `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
+| `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |
 | `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and five commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
-| `src/pages.rs` | The window and the tour, described once for both systems |
-| `src/win.rs`, `src/win_window.rs`, `src/mac.rs`, `src/mac_window.rs` | The two native apps and their windows |
+| `src/win.rs`, `src/mac.rs` | The two native apps |
 | `src/log.rs` | The log file |
 | `packaging/` | Installers, and the checks CI runs on real desktops |
 | `preview/` | The same core compiled for the browser |
@@ -147,5 +142,7 @@ graphics card it turns, which these machines can't measure.
     packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
-CI runs the real app on Windows and macOS, walks through the tour, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
-and fails above 0.1% app CPU, 1% added compositor CPU or 60 MB.
+CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
+and fails when two measurements in a row are above 0.1% app CPU (0.2% on the Mac with the window open), 1% added compositor
+CPU or 60 MB. The Windows 11 machine
+is an ARM one that translates the program and has no graphics card, so its CPU limits are twice that.

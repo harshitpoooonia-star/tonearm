@@ -1,0 +1,39 @@
+// What the checks on real Macs need and a shell can't do: a real mouse, and what windows there are.
+import AppKit
+let a = Array(CommandLine.arguments.dropFirst()), v = a.compactMap(Double.init)
+struct Window { let owner: String, id: Int, layer: Int, at: CGRect }
+func windows() -> [Window] {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]).map {
+        Window(owner: $0["kCGWindowOwnerName"] as? String ?? "", id: $0["kCGWindowNumber"] as! Int, layer: $0["kCGWindowLayer"] as! Int, at: CGRect(dictionaryRepresentation: $0["kCGWindowBounds"] as! CFDictionary)!)
+    }
+}
+func click(_ x: Double, _ y: Double) {
+    for k in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: k, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)!.post(tap: .cghidEventTap); usleep(100_000)
+    }
+}
+let ours = windows().filter { $0.owner.lowercased() == "tonearm" }
+let window = ours.first { $0.layer == 0 && $0.at.width > 900 }
+switch a.first {
+case "click": click(v[0], v[1])
+case "desktop": // a place of the 2880 x 1800 room on the desktop
+    let b = CGDisplayBounds(CGMainDisplayID()), s = max(b.width / 2880, b.height / 1800)
+    click(v[0] * s + (b.width - 2880 * s) / 2, v[1] * s + (b.height - 1800 * s) / 2)
+case "room": // the same in Tonearm's window, where the room is 680 x 425 points below the title bar
+    let w = window!.at, s = 680.0 / 2880
+    click(w.minX + v[0] * s, w.maxY - 560 + v[1] * s)
+case "window": print(window.map { "\($0.id)" } ?? "")
+case "on-desktop": print(ours.contains { $0.layer < 0 } ? "yes" : "no")
+case "allow": // the button on the right of macOS's question about permission
+    for _ in 0..<45 {
+        if let w = windows().first(where: { $0.owner == "UserNotificationCenter" }) {
+            print("macOS asks at \(w.at)")
+            if a.count > 1 { click(w.at.midX + w.at.width / 4, w.at.maxY - 30) }
+            exit(0)
+        }
+        sleep(1)
+    }
+    windows().forEach { print($0) }
+    exit(1)
+default: windows().forEach { print($0) }
+}

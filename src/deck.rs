@@ -13,6 +13,16 @@ pub fn clock() -> Duration {
     START.get_or_init(std::time::Instant::now).elapsed()
 }
 
+/// Position and length from what Windows reports, all in its 100 ns ticks. `reported` is when the position was true.
+/// Live streams claim to be 29,000 years long; those count as having no known length.
+pub fn timeline(position: i64, end: i64, reported: i64, now: i64, playing: bool) -> (Duration, Duration) {
+    const DAY: i64 = 864_000_000_000;
+    let ticks = |t: i64| Duration::from_nanos(t as u64 * 100);
+    let end = if (0..=7 * DAY).contains(&end) { end } else { 0 };
+    let age = if playing { now.saturating_sub(reported).clamp(0, end) } else { 0 };
+    (ticks(position.clamp(0, 7 * DAY) + age), ticks(end))
+}
+
 /// What the player says right now.
 #[derive(Clone, Default)]
 pub struct Track {
@@ -103,6 +113,8 @@ const SWING: Duration = Duration::from_millis(60);
 
 pub struct Deck {
     pub set: Values,
+    /// Shown in place of `set`, for the introduction. Never saved.
+    pub show: Option<Values>,
     pub track: Track,
     seen: Duration,
     glow: Option<Glow>,
@@ -127,6 +139,7 @@ impl Deck {
     pub fn new(set: Values) -> Self {
         Deck {
             set,
+            show: None,
             track: Track::default(),
             seen: Duration::ZERO,
             glow: None,
@@ -146,9 +159,23 @@ impl Deck {
         }
     }
 
+    fn shown(&self) -> &Values {
+        self.show.as_ref().unwrap_or(&self.set)
+    }
+
+    /// Only the objects, over the user's own wallpaper. That needs a desktop.
+    fn cutout(&self) -> bool {
+        self.shown()[OWN] == 1 && self.shown()[DESKTOP] == 1
+    }
+
+    /// Puts a cover on the pile without playing it.
+    pub fn stack(&mut self, art_id: u64, art: &Art) {
+        self.pile.push((art_id, art.small(PILED)));
+    }
+
     pub fn look(&self) -> Look {
-        let v = &self.set;
-        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: v[OWN] == 1 }
+        let v = self.shown();
+        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout() }
     }
 
     pub fn play(&mut self, track: Track, now: Duration, stage: &mut impl Stage) {
@@ -192,11 +219,12 @@ impl Deck {
     }
 
     pub fn refresh(&mut self, now: Duration, stage: &mut impl Stage) {
-        if self.covered {
+        // The first room is drawn even then, so the desktop is never left bare.
+        if self.covered && self.drawn.is_some() {
             self.set_spin(false, stage);
             return stage.wake(None);
         }
-        let pile = if self.set[PILE_ON] == 1 { &self.pile[..] } else { &[] };
+        let pile = if self.shown()[PILE_ON] == 1 { &self.pile[..] } else { &[] };
         let want = (self.look(), self.track.art_id, self.sharp.is_some(), pile.iter().map(|p| p.0).collect());
         if self.drawn.as_ref() != Some(&want) {
             let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
@@ -233,19 +261,20 @@ impl Deck {
         Track { position: self.at(now), ..self.track.clone() }
     }
 
-    fn at(&self, now: Duration) -> Duration {
+    /// Where the needle is by now.
+    pub fn at(&self, now: Duration) -> Duration {
         self.track.position + if self.track.playing { now.saturating_sub(self.seen) } else { Duration::ZERO }
     }
 
     /// Where to look up the words, once per song and only if they are wanted and the player had none.
     pub fn lookup(&mut self) -> Option<String> {
-        let ask = self.set[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
+        let ask = self.shown()[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
         ask.then(|| self.asked.insert(lyrics::url(&self.track)).clone())
     }
 
     /// There are words that depend on the exact position.
     pub fn singing(&self) -> bool {
-        self.set[LYRICS] > 0 && self.track.playing && !self.lines.is_empty()
+        self.shown()[LYRICS] > 0 && self.track.playing && !self.lines.is_empty()
     }
 
     /// The answer to a `lookup`. Late answers for an earlier song are ignored.
@@ -258,13 +287,13 @@ impl Deck {
 
     /// Puts the current words on the wall and says how long they stay.
     fn sing(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
-        let (mode, t) = (self.set[LYRICS], self.at(now));
+        let (mode, t) = (self.shown()[LYRICS], self.at(now));
         let (line, next, until) = if mode > 0 { lyrics::at(&self.lines, t) } else { ("", "", None) };
         let next = if mode == 2 { next } else { "" };
         let shown = !(line.is_empty() && next.is_empty());
         let want = (line.to_string(), next.to_string(), if shown { self.ink } else { [0; 3] });
         if want != self.sung {
-            let p = shown.then(|| letter(&stage.letters(line, next, lyrics::size(line)), self.ink, self.set[OWN] == 1));
+            let p = shown.then(|| letter(&stage.letters(line, next, lyrics::size(line)), self.ink, self.cutout()));
             stage.lyric(p.as_ref());
             self.sung = want;
         }
@@ -286,7 +315,7 @@ impl Deck {
         let next = if goal > self.pose { self.pose + 1 } else { self.pose - (goal < self.pose) as usize };
         let swinging = next != goal;
         if next != self.pose || !self.arm_drawn {
-            stage.arm(&render_arm(next, &self.mix, self.set[SCENE] as usize, self.set[OWN] == 1), swinging);
+            stage.arm(&render_arm(next, &self.mix, self.shown()[SCENE] as usize, self.cutout()), swinging);
             self.pose = next;
             self.arm_drawn = true;
         }
@@ -349,7 +378,7 @@ mod tests {
         }
     }
 
-    const SET: Values = [0, 2, 0, 1, 1, 0];
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {
@@ -375,6 +404,26 @@ mod tests {
         }
         *now = until;
         n
+    }
+
+    #[test]
+    fn starting_behind_a_full_screen_window_still_draws_one_room() {
+        let (mut d, mut s) = (Deck::new(SET), Fake::default());
+        d.cover(true, Duration::ZERO, &mut s);
+        d.play(song(1), Duration::ZERO, &mut s);
+        d.play(song(2), Duration::ZERO, &mut s);
+        assert_eq!((s.rooms, s.spin, s.wake), (1, false, None));
+        d.cover(false, Duration::ZERO, &mut s);
+        assert!(s.rooms == 2 && s.spin);
+    }
+
+    #[test]
+    fn a_live_stream_has_no_length() {
+        let s = Duration::from_secs;
+        assert_eq!(timeline(50_000_000, i64::MAX, 0, i64::MAX, true), (s(5), s(0)));
+        assert_eq!(timeline(i64::MIN, i64::MIN, i64::MAX, i64::MIN, true), (s(0), s(0)));
+        assert_eq!(timeline(50_000_000, 600_000_000, 100, 20_000_100, true), (s(7), s(60)));
+        assert_eq!(timeline(50_000_000, 600_000_000, 100, 20_000_100, false), (s(5), s(60)));
     }
 
     #[test]
@@ -420,7 +469,7 @@ mod tests {
 
     #[test]
     fn a_finer_sleeve_leaves_light_and_pile_alone() {
-        let (mut d, mut s, now) = (Deck::new([0, 2, 0, 1, 1, 0]), Fake::default(), Duration::ZERO);
+        let (mut d, mut s, now) = (Deck::new([0, 2, 0, 1, 1, 0, 0, 0]), Fake::default(), Duration::ZERO);
         d.play(song(1), now, &mut s);
         let light = d.mix;
         let blue = || Art { size: 8, rgb: [0, 0, 255].repeat(64) };

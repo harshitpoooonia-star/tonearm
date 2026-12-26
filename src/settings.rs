@@ -17,17 +17,49 @@ pub const LYRICS: usize = 2;
 pub const LAMP_ON: usize = 3;
 pub const PILE_ON: usize = 4;
 pub const OWN: usize = 5;
+/// The last two are about the app, not the room, so the web preview leaves them out.
+pub const DESKTOP: usize = 6;
+pub const UPDATES: usize = 7;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 6] = [
+pub const ROWS: [Row; 8] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
-    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "With the next line"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net." },
+    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net to find them." },
     Row { key: "Lamp", label: "Lamp", options: ON_OFF, default: 1, note: "" },
     Row { key: "Pile", label: "Pile up played records", options: ON_OFF, default: 1, note: "" },
-    Row { key: "OwnWallpaper", label: "Keep my own wallpaper", options: ON_OFF, default: 0, note: "" },
+    Row { key: "OwnWallpaper", label: "Keep my wallpaper behind it", options: ON_OFF, default: 0, note: "" },
+    // a new name, so whoever had the room on the desktop by default is asked first
+    Row { key: "Desktop", label: "Show the turntable on my desktop", options: ON_OFF, default: 0, note: "" },
+    Row { key: "Updates", label: "Look for new versions when Tonearm starts", options: ON_OFF, default: 1, note: "" },
 ];
+
+/// Saved once the introduction has been finished or skipped.
+pub const TOURED: &str = "Toured";
+
+/// The one thing worth telling the user right now, and the button that helps.
+pub fn notice(refused: bool, broke: bool, update: Option<&str>, silent: bool) -> Option<(String, &'static str)> {
+    if refused {
+        Some(("macOS isn't letting Tonearm see your player. Switch it on under Tonearm in Privacy & Security > Automation.".into(), "Privacy Settings"))
+    } else if let Some(v) = update {
+        Some((format!("Tonearm {v} is available. You have {}.", env!("CARGO_PKG_VERSION")), "Download page"))
+    } else if broke {
+        Some(("Tonearm didn't close properly last time. If it keeps happening, send the log file.".into(), "Open log folder"))
+    } else {
+        silent.then(|| (if cfg!(windows) { "No music yet. Start a song in Spotify, Apple Music, a browser or any other player." } else { "No music yet. Start a song in Spotify or Apple Music." }.into(), "Open Spotify"))
+    }
+}
+
+pub const PAGE: &str = "https://github.com/harshitpoooonia-star/tonearm";
+pub const LATEST: &str = "https://github.com/harshitpoooonia-star/tonearm/raw/downloads/version.txt";
+
+/// The version in the answer, if it is one and newer than this.
+pub fn newer(answer: &str) -> Option<String> {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u16>().ok()).collect::<Option<Vec<_>>>().filter(|p| p.len() == 3);
+    let v = answer.trim();
+    (parts(v)? > parts(env!("CARGO_PKG_VERSION"))?).then(|| v.into())
+}
 
 /// Saved values, with anything missing or out of range back at its default.
 pub fn load(saved: impl Fn(&str) -> Option<u8>) -> Values {
@@ -43,6 +75,14 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1]);
+    }
+
+    #[test]
+    fn only_a_newer_version_is_news() {
+        assert_eq!(super::newer("999.0.0\n").as_deref(), Some("999.0.0"));
+        for old in [env!("CARGO_PKG_VERSION"), "0.0.9", "", "<html>404</html>", "9.9", "99999999.0.0"] {
+            assert_eq!(super::newer(old), None, "{old}");
+        }
     }
 }
