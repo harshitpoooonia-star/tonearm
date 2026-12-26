@@ -92,6 +92,11 @@ fn decode(jpeg: &[u8]) -> Layer {
     Layer { w, h, rgb }
 }
 
+pub fn picture(jpeg: &[u8]) -> Picture {
+    let l = decode(jpeg);
+    Picture { w: l.w, h: l.h, bgra: l.rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect() }
+}
+
 /// One table per channel: 8-bit code to weighted, fixed-point linear light.
 fn tables(scene: usize, light: usize, weight: Rgb) -> [[u16; 256]; 3] {
     weight.map(|w| std::array::from_fn(|i| ((i as f32 / 255.0).powf(GAMMA) * PEAK[scene][light] * w * UNIT).min(65535.0) as u16))

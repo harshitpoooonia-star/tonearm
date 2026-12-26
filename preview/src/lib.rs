@@ -108,7 +108,7 @@ pub unsafe extern "C" fn words(json: *mut u8, n: usize, now: f64) {
 /// The settings table as JSON, ending in a zero.
 #[unsafe(no_mangle)]
 pub extern "C" fn rows() -> *const u8 {
-    let r = ROWS.map(|r| format!("{{\"key\":{:?},\"label\":{:?},\"options\":{:?},\"value\":{},\"note\":{:?}}}", r.key, r.label, r.options, r.default, r.note));
+    let r = ROWS.first_chunk::<6>().unwrap().each_ref().map(|r| format!("{{\"key\":{:?},\"label\":{:?},\"options\":{:?},\"value\":{},\"note\":{:?}}}", r.key, r.label, r.options, r.default, r.note));
     Box::leak(format!("[{}]\0", r.join(",")).into_boxed_str()).as_ptr()
 }
 

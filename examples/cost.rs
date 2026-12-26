@@ -31,7 +31,7 @@ fn main() {
     // a line every three seconds, the busiest a song usually gets
     let words: String = (0..70).map(|i| format!("[00:{}]la la la {i}\\n", i * 3)).collect();
     let words = if std::env::args().any(|a| a == "lyrics") { format!("{{\"syncedLyrics\":\"{words}\"}}") } else { String::new() };
-    let mut d = Deck::new([0, 2, if words.is_empty() { 0 } else { 2 }, 1, 1, 0]);
+    let mut d = Deck::new([0, 2, if words.is_empty() { 0 } else { 2 }, 1, 1, 0, 0, 0]);
     let (mut s, mut now, n) = (Count::default(), Duration::ZERO, 5);
     let t = cpu();
     for id in 1..=n {

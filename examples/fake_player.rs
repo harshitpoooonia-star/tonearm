@@ -1,4 +1,4 @@
-//! Pretends to be a music app for the tests on real machines: fake_player COVER SECONDS
+//! Pretends to be a music app for the tests on real machines: fake_player COVER SECONDS [live]
 //! On Windows it prints what it is told to do, and what Windows says is playing.
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
@@ -34,7 +34,8 @@ fn main() -> windows::core::Result<()> {
     d.Update()?;
     c.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
     let t = SystemMediaTransportControlsTimelineProperties::new()?;
-    let end = TimeSpan { duration: 200 * 10_000_000 };
+    // a live stream in a browser never ends
+    let end = TimeSpan { duration: if a.len() > 3 { i64::MAX } else { 200 * 10_000_000 } };
     t.SetEndTime(end)?;
     t.SetMaxSeekTime(end)?;
     c.UpdateTimelineProperties(&t)?;

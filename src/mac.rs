@@ -9,10 +9,14 @@ use objc2_core_foundation::{CFData, CFRetained, CGFloat, CGPoint, CGRect, CGSize
 use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_quartz_core::*;
-use tonearm::{apple, deck::*, light::Art, room::*, scene::*, settings::*, spotify::*};
+use crate::mac_window::Window;
+use tonearm::pages::{self, ABSENT, ALLOWED, ASKING, NEEDED, Page, REFUSED, UNKNOWN, View};
+use tonearm::{apple, deck::*, light::Art, log::log, room::*, scene::*, settings::*, spotify::*};
+use std::alloc::{GlobalAlloc, Layout, System as Heap};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::time::Duration;
 
 #[link(name = "ServiceManagement", kind = "framework")]
@@ -21,7 +25,11 @@ unsafe extern "C" {}
 // ---------------------------------------------------------------- drawing
 
 struct Display {
+    /// Its own on the desktop, else Tonearm's.
     window: Retained<NSWindow>,
+    view: Retained<NSView>,
+    /// Part of Tonearm's window, not of the desktop.
+    inside: bool,
     back: Retained<CALayer>,
     arm: Retained<CALayer>,
     label: Retained<CALayer>,
@@ -47,7 +55,7 @@ fn plainly(f: impl FnOnce()) {
     CATransaction::commit();
 }
 
-fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
+pub fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
     let data = CFData::from_bytes(&p.bgra);
     let provider = CGDataProvider::with_cf_data(Some(&data))?;
     let space = unsafe { CGColorSpace::with_name(Some(kCGColorSpaceSRGB)) }?;
@@ -55,14 +63,95 @@ fn image(p: &Picture) -> Option<CFRetained<CGImage>> {
     unsafe { CGImage::new(p.w, p.h, 8, 32, p.w * 4, Some(&space), info, Some(&provider), std::ptr::null(), true, CGColorRenderingIntent::RenderingIntentDefault) }
 }
 
-fn put(layer: &CALayer, image: &CGImage, fade: f64) {
+/// Drawing a room takes some big buffers for a moment. macOS 26 keeps such memory after it is freed, 56 MB of it, so
+/// these come straight from the system and go straight back.
+struct Memory;
+
+const BIG: usize = 8 << 20;
+
+unsafe extern "C" {
+    fn mmap(at: *mut u8, size: usize, access: i32, flags: i32, file: i32, from: i64) -> *mut u8;
+    fn munmap(at: *mut u8, size: usize) -> i32;
+}
+
+unsafe impl GlobalAlloc for Memory {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if l.size() < BIG {
+            return unsafe { Heap.alloc(l) };
+        }
+        // readable and writable, private and anonymous; comes zeroed and aligned to a page
+        let p = unsafe { mmap(std::ptr::null_mut(), l.size(), 3, 0x1002, -1, 0) };
+        if p as isize == -1 { std::ptr::null_mut() } else { p }
+    }
+
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        unsafe { if l.size() < BIG { Heap.alloc_zeroed(l) } else { self.alloc(l) } }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { if l.size() < BIG { Heap.dealloc(p, l) } else { _ = munmap(p, l.size()) } }
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        unsafe {
+            if l.size() < BIG && size < BIG {
+                return Heap.realloc(p, l, size);
+            }
+            let new = self.alloc(Layout::from_size_align_unchecked(size, l.align()));
+            if !new.is_null() {
+                std::ptr::copy_nonoverlapping(p, new, l.size().min(size));
+                self.dealloc(p, l);
+            }
+            new
+        }
+    }
+}
+
+#[global_allocator]
+static MEMORY: Memory = Memory;
+
+#[link(name = "IOSurface", kind = "framework")]
+unsafe extern "C" {}
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGColorSpaceCopyPropertyList(space: *const CGColorSpace) -> *mut AnyObject;
+}
+
+/// A picture in memory shared with the window server. Of a plain image Core Animation would draw itself a second copy,
+/// which costs more time than everything else a playing record does, and 20 MB for the room.
+fn surface(p: &Picture) -> Option<Retained<AnyObject>> {
+    let keys = [ns_string!("IOSurfaceWidth"), ns_string!("IOSurfaceHeight"), ns_string!("IOSurfaceBytesPerElement"), ns_string!("IOSurfacePixelFormat")];
+    let values = [p.w, p.h, 4, u32::from_be_bytes(*b"BGRA") as usize].map(NSNumber::new_usize);
+    let is = NSDictionary::from_retained_objects(&keys, &values);
+    let space = unsafe { CGColorSpace::with_name(Some(kCGColorSpaceSRGB)) }?;
+    unsafe {
+        let s: Option<Retained<AnyObject>> = msg_send![msg_send![objc2::class!(IOSurface), alloc], initWithProperties: &*is];
+        let s = s?;
+        if let Some(srgb) = Retained::from_raw(CGColorSpaceCopyPropertyList(&*space)) {
+            let _: () = msg_send![&s, setAttachment: &*srgb, forKey: ns_string!("IOSurfaceColorSpace")];
+        }
+        let locked: i32 = msg_send![&s, lockWithOptions: 0u32, seed: std::ptr::null_mut::<u32>()];
+        if locked != 0 {
+            return None;
+        }
+        let to: *mut std::ffi::c_void = msg_send![&s, baseAddress];
+        let row: isize = msg_send![&s, bytesPerRow];
+        for (y, line) in p.bgra.chunks_exact(p.w * 4).enumerate() {
+            std::ptr::copy_nonoverlapping(line.as_ptr(), to.cast::<u8>().add(y * row as usize), line.len());
+        }
+        let _: i32 = msg_send![&s, unlockWithOptions: 0u32, seed: std::ptr::null_mut::<u32>()];
+        Some(s)
+    }
+}
+
+fn put(layer: &CALayer, image: &AnyObject, fade: f64) {
     if fade > 0.0 && unsafe { layer.contents() }.is_some() {
         let t = CATransition::new();
         t.setType(unsafe { kCATransitionFade });
         t.setDuration(fade);
         layer.addAnimation_forKey(&t, Some(ns_string!("fade")));
     }
-    unsafe { layer.setContents(Some(image.as_ref())) };
+    unsafe { layer.setContents(Some(image)) };
 }
 
 fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
@@ -115,27 +204,42 @@ fn tilted(on: &[(f32, f32); 4], (w, h): (usize, usize), parent: &CALayer) -> Ret
 }
 
 impl Display {
-    fn new(screen: &NSScreen, mtm: MainThreadMarker) -> Self {
+    /// Behind the icons of a display.
+    fn on_desktop(screen: &NSScreen, mtm: MainThreadMarker) -> Self {
         let frame = screen.frame();
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame, NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false)
-        };
+        let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame, NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false) };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setLevel(CGWindowLevelForKey(CGWindowLevelKey::DesktopWindowLevelKey) as isize);
         window.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::IgnoresCycle);
         window.setIgnoresMouseEvents(true);
         window.setHasShadow(false);
+        window.setCanHide(false); // hiding the app is about its window, not the desktop
+        window.setRestorable(false);
         window.setOpaque(false);
         window.setBackgroundColor(Some(&NSColor::clearColor()));
+        let d = Self::new(window, rect(0.0, 0.0, frame.size.width, frame.size.height), false, mtm);
+        d.window.setContentView(Some(&d.view));
+        d.window.orderFrontRegardless();
+        d
+    }
 
+    /// In Tonearm's own window.
+    fn within(parent: &NSView, frame: CGRect, mtm: MainThreadMarker) -> Option<Self> {
+        let d = Self::new(parent.window()?, frame, true, mtm);
+        d.view.setAccessibilityLabel(Some(ns_string!("The room")));
+        parent.addSubview(&d.view);
+        Some(d)
+    }
+
+    fn new(window: Retained<NSWindow>, frame: CGRect, inside: bool, mtm: MainThreadMarker) -> Self {
         let (k, x, y) = fit(frame.size.width, frame.size.height);
         let root = CALayer::new();
         root.setFrame(rect(0.0, 0.0, frame.size.width, frame.size.height));
-        root.setMasksToBounds(true);
         // The room counts pixels from the top. Not set on the root, where AppKit manages it.
         let flip = CALayer::new();
         flip.setFrame(root.bounds());
         flip.setGeometryFlipped(true);
+        flip.setMasksToBounds(true); // nor this: AppKit would switch it off
         root.addSublayer(&flip);
         let room = CALayer::new();
         room.setAnchorPoint(CGPoint::new(0.0, 0.0));
@@ -160,12 +264,10 @@ impl Display {
         let [x0, y0, x1, y1] = SPINDLE.map(|v| v as f64);
         let spindle = layer(rect(x0, y0, x1 - x0, y1 - y0), &room);
 
-        let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, frame.size.width, frame.size.height));
+        let view = NSView::initWithFrame(NSView::alloc(mtm), frame);
         view.setLayer(Some(&root));
         view.setWantsLayer(true);
-        window.setContentView(Some(&view));
-        window.orderFrontRegardless();
-        Display { window, back, arm, label, spindle, lyric }
+        Display { window, view, inside, back, arm, label, spindle, lyric }
     }
 }
 
@@ -173,7 +275,7 @@ const TURN: &str = "transform.rotation.z";
 
 impl Stage for Screen {
     fn room(&mut self, r: &Room) {
-        let (Some(back), Some(label), Some(spindle)) = (image(&r.back), image(&r.label), image(&r.spindle)) else { return };
+        let (Some(back), Some(label), Some(spindle)) = (surface(&r.back), surface(&r.label), surface(&r.spindle)) else { return };
         plainly(|| {
             for d in &self.displays {
                 put(&d.back, &back, 0.8);
@@ -184,7 +286,7 @@ impl Stage for Screen {
     }
 
     fn arm(&mut self, p: &Picture, quick: bool) {
-        let Some(arm) = image(p) else { return };
+        let Some(arm) = surface(p) else { return };
         plainly(|| self.displays.iter().for_each(|d| put(&d.arm, &arm, if quick { 0.06 } else { 0.5 })));
     }
 
@@ -193,14 +295,14 @@ impl Stage for Screen {
     }
 
     fn lyric(&mut self, p: Option<&Picture>) {
-        let words = p.and_then(image);
+        let words = p.and_then(surface);
         plainly(|| {
             for d in &self.displays {
                 let t = CATransition::new();
                 t.setType(unsafe { kCATransitionFade });
                 t.setDuration(0.25);
                 d.lyric.addAnimation_forKey(&t, Some(ns_string!("fade")));
-                unsafe { d.lyric.setContents(words.as_deref().map(|w| w.as_ref())) };
+                unsafe { d.lyric.setContents(words.as_deref()) };
             }
         });
     }
@@ -254,6 +356,11 @@ enum Player {
     Music,
 }
 
+#[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {
+    fn AEDeterminePermissionToAutomateTarget(target: *const std::ffi::c_void, class: u32, id: u32, ask: u8) -> i32;
+}
+
 impl Player {
     fn id(self) -> &'static str {
         match self {
@@ -262,21 +369,41 @@ impl Player {
         }
     }
 
+    fn trust(self) -> &'static AtomicU8 {
+        static TRUST: [AtomicU8; 2] = [AtomicU8::new(UNKNOWN), AtomicU8::new(UNKNOWN)];
+        &TRUST[self as usize]
+    }
+
+    fn installed(self) -> bool {
+        NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&NSString::from_str(self.id())).is_some()
+    }
+
     /// Asking a closed app a question would open it.
     fn running(self) -> bool {
         !NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(self.id())).is_empty()
     }
 
     fn ask(self, what: &str) -> Option<Retained<NSAppleEventDescriptor>> {
-        if !self.running() {
+        // without permission this would stop the whole app behind macOS's question
+        if !self.running() || self.trust().load(Relaxed) != ALLOWED {
             return None;
         }
         let source = format!("with timeout of 3 seconds\ntell application id \"{}\"\n{what}\nend tell\nend timeout", self.id());
-        let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(&source))?;
-        let mut error = None;
-        let r = unsafe { script.executeAndReturnError(Some(&mut error)) };
-        error.is_none().then_some(r)
+        answer(&source)
     }
+}
+
+/// Nothing when the script fails, as when a player is open without a track. The library's own version of this call
+/// says there is always an answer, and ends the app when there isn't.
+fn answer(source: &str) -> Option<Retained<NSAppleEventDescriptor>> {
+    let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(source))?;
+    unsafe { msg_send![&script, executeAndReturnError: std::ptr::null_mut::<*mut NSDictionary>()] }
+}
+
+#[test]
+fn a_failing_script_is_no_answer() {
+    assert!(answer("error \"no track\"").is_none());
+    assert_eq!(answer("return 7").map(|d| d.int32Value()), Some(7));
 }
 
 enum Cover {
@@ -392,7 +519,9 @@ impl System for Native {
         let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else { return Default::default() };
         let q = NSMutableURLRequest::requestWithURL(&url);
         q.setHTTPMethod(&NSString::from_str(method));
-        q.setHTTPBody(Some(&NSData::with_bytes(form.as_bytes())));
+        if method != "GET" {
+            q.setHTTPBody(Some(&NSData::with_bytes(form.as_bytes())));
+        }
         q.setValue_forHTTPHeaderField(Some(ns_string!("application/x-www-form-urlencoded")), ns_string!("Content-Type"));
         if let Some(t) = bearer {
             q.setValue_forHTTPHeaderField(Some(&NSString::from_str(&format!("Bearer {t}"))), ns_string!("Authorization"));
@@ -445,10 +574,24 @@ impl System for Native {
 // ---------------------------------------------------------------- the app
 
 struct App {
+    /// The user's settings. The deck's can differ for a moment, when the tour shows something.
+    set: Values,
+    page: Page,
+    window: Option<Window>,
+    /// What the screen was built for: the desktop, and the place in the window.
+    placed: (bool, Option<CGRect>),
+    /// Someone is signing in to Spotify in their browser.
+    waiting: bool,
     deck: Deck,
     screen: Screen,
     off: Vec<String>,
+    /// The run before this one ended without a goodbye.
+    broke: bool,
+    update: Option<String>,
 }
+
+/// The newer version that was found.
+static UPDATE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 impl App {
     fn play(&mut self, t: Track) {
@@ -457,27 +600,91 @@ impl App {
 
     fn save(&self) {
         let d = NSUserDefaults::standardUserDefaults();
-        for (r, v) in ROWS.iter().zip(self.deck.set) {
+        for (r, v) in ROWS.iter().zip(self.set) {
             d.setInteger_forKey(v as isize, &NSString::from_str(r.key));
         }
         unsafe { d.setObject_forKey(Some(&NSString::from_str(&self.off.join("|"))), ns_string!("DisplaysOff")) };
     }
 
-    fn changed(&mut self) {
+    fn view(&self, mtm: MainThreadMarker) -> View {
+        let settings = self.page == Page::Settings;
+        let displays = NSScreen::screens(mtm).iter().filter(|_| settings).map(|s| s.localizedName().to_string()).map(|n| (n.clone(), !self.off.contains(&n))).collect();
+        let status = if self.waiting { "Waiting for you to sign in, in your browser.".into() } else { SPOTIFY.status() };
+        let players = [("Spotify", Player::Spotify), ("Apple Music", Player::Music)];
+        View {
+            page: self.page,
+            set: self.set,
+            track: self.deck.said(),
+            notice: notice(blocked().map_or(UNKNOWN, |p| p.trust().load(Relaxed)), self.broke, self.update.as_deref(), self.deck.track.title.is_empty()),
+            login: matches!(self.page, Page::Settings | Page::Tour(_)) && at_login(),
+            displays,
+            players: players.into_iter().map(|(n, p)| (n, if p.installed() { p.trust().load(Relaxed) } else { ABSENT })).collect(),
+            spotify: (settings && SPOTIFY.connected(), status),
+        }
+    }
+
+    /// Brings the window in line with everything, and the room along if its place changed.
+    fn paint(&mut self, mtm: MainThreadMarker) {
+        let room = if self.window.is_some() {
+            let items = pages::page(&self.view(mtm));
+            self.window.as_mut().and_then(|w| {
+                w.show(items);
+                w.room().map(|r| r.1)
+            })
+        } else {
+            None
+        };
+        let want = (self.set[DESKTOP] == 1 && !self.page.touring(), room);
+        if want != self.placed {
+            self.placed = want;
+            self.rebuild(mtm);
+        }
+    }
+
+    fn go(&mut self, page: Page, mtm: MainThreadMarker) {
+        let was = std::mem::replace(&mut self.page, page);
+        if page.touring() && !was.touring() {
+            self.deck = pages::start(&self.set);
+        } else if was.touring() && !page.touring() {
+            NSUserDefaults::standardUserDefaults().setBool_forKey(true, ns_string!("Welcomed"));
+            self.deck = Deck::new(self.set);
+        }
+        self.deck.set = pages::shown(&self.set, page);
+        self.paint(mtm);
+        if page.touring() && self.deck.track.title.is_empty() {
+            self.deck.play(pages::record(0), clock(), &mut self.screen);
+        } else {
+            self.deck.refresh(clock(), &mut self.screen);
+        }
+    }
+
+    fn changed(&mut self, mtm: MainThreadMarker) {
         self.save();
+        self.deck.set = pages::shown(&self.set, self.page);
+        self.paint(mtm);
         self.deck.refresh(clock(), &mut self.screen);
     }
 
     fn rebuild(&mut self, mtm: MainThreadMarker) {
-        for d in self.screen.displays.drain(..) {
-            d.window.close();
+        let old = std::mem::take(&mut self.screen.displays);
+        let (desk, _) = self.placed;
+        let inside = self.window.as_ref().and_then(Window::room).and_then(|(v, r)| Display::within(&v, r, mtm));
+        self.screen.displays.extend(inside);
+        for s in NSScreen::screens(mtm).iter().filter(|s| desk && !self.off.contains(&s.localizedName().to_string())) {
+            self.screen.displays.push(Display::on_desktop(&s, mtm));
         }
-        for s in NSScreen::screens(mtm) {
-            if !self.off.contains(&s.localizedName().to_string()) {
-                self.screen.displays.push(Display::new(&s, mtm));
+        if !self.screen.displays.is_empty() {
+            self.deck.redraw(clock(), &mut self.screen);
+        }
+        // only now, so the desktop is never bare
+        for d in old {
+            if d.inside {
+                d.view.removeFromSuperview();
+            } else {
+                d.window.close();
             }
         }
-        self.deck.redraw(clock(), &mut self.screen);
+        self.deck.cover(self.screen.displays.is_empty(), clock(), &mut self.screen);
     }
 
     fn look_again(&mut self) {
@@ -494,18 +701,11 @@ struct State {
     wanted: Cell<u64>,
     item: OnceCell<Retained<NSStatusItem>>,
     monitor: OnceCell<Retained<AnyObject>>,
-    settings: RefCell<Option<Retained<NSWindow>>>,
+    /// What a player last announced, for when it can't be asked.
+    said: RefCell<Option<Track>>,
     /// When the player was last asked where it is in the track.
     asked: Cell<Duration>,
 }
-
-/// Tags of the settings controls. The others are menu commands.
-const ROW: isize = 200;
-const CONNECT: isize = 10;
-const DISCONNECT: isize = 11;
-const OPEN_DASHBOARD: isize = 12;
-const CLIENT: isize = 20;
-const STATUS: isize = 21;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -520,6 +720,26 @@ define_class!(
         fn launched(&self, _: &NSNotification) {
             self.start();
         }
+
+        /// A click on the Dock icon, or opening the app again.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopened(&self, _: &NSApplication, _: bool) -> bool {
+            self.run(pages::OPEN);
+            true
+        }
+
+        /// Permission may have been given or taken in System Settings meanwhile.
+        #[unsafe(method(applicationDidBecomeActive:))]
+        fn active(&self, _: &NSNotification) {
+            for p in [Player::Spotify, Player::Music] {
+                self.may_ask(p, false);
+            }
+        }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn leaving(&self, _: &NSNotification) {
+            log(tonearm::log::QUIT);
+        }
     }
 
     unsafe impl NSMenuDelegate for Controller {
@@ -533,7 +753,7 @@ define_class!(
         #[unsafe(method(tick:))]
         fn tick(&self, _: &NSTimer) {
             self.sync();
-            self.with(|a| a.deck.tick(clock(), &mut a.screen));
+            self.quietly(|a| a.deck.tick(clock(), &mut a.screen));
         }
 
         #[unsafe(method(spotify:))]
@@ -548,7 +768,7 @@ define_class!(
 
         #[unsafe(method(occlusion:))]
         fn occlusion(&self, _: &NSNotification) {
-            self.with(App::look_again);
+            self.quietly(App::look_again);
         }
 
         #[unsafe(method(screens:))]
@@ -559,26 +779,49 @@ define_class!(
 
         #[unsafe(method(command:))]
         fn command(&self, item: &NSMenuItem) {
-            self.run(item.tag());
+            self.run(item.tag() as usize);
+        }
+
+        /// macOS has said whether we may talk to a player.
+        #[unsafe(method(allowed:))]
+        fn allowed(&self, _: Option<&AnyObject>) {
+            self.look();
+            self.with(|_| ()); // says how it went
+        }
+
+        #[unsafe(method(woke:))]
+        fn woke(&self, _: &NSNotification) {
+            self.look();
+        }
+
+        /// The answer about a newer version is in.
+        #[unsafe(method(news:))]
+        fn news(&self, _: Option<&AnyObject>) {
+            self.with(|a| a.update = UPDATE.lock().unwrap().take());
+        }
+
+        /// Closing the window leaves Tonearm in the menu bar and the Dock.
+        #[unsafe(method(closing:))]
+        fn closing(&self, n: &NSNotification) {
+            let w = n.object().and_then(|o| o.downcast::<NSWindow>().ok());
+            let mtm = self.mtm();
+            self.quietly(|a| {
+                if a.window.as_ref().is_some_and(|o| Some(&o.window) == w.as_ref()) {
+                    a.window = None;
+                    a.paint(mtm);
+                }
+            });
         }
 
         /// A sign-in has ended one way or the other: show how it went.
         #[unsafe(method(signedIn:))]
         fn signed_in(&self, _: Option<&AnyObject>) {
-            self.settings();
+            self.with(|a| a.waiting = false);
         }
 
-        #[unsafe(method(setting:))]
-        fn setting(&self, c: &NSControl) {
-            let (tag, list) = (c.tag(), c.downcast_ref::<NSPopUpButton>());
-            let v = list.map_or(c.integerValue(), |l| l.indexOfSelectedItem());
-            match ROWS.get((tag - ROW) as usize) {
-                Some(r) if (0..r.options.len() as isize).contains(&v) => self.with(|a| {
-                    a.deck.set[(tag - ROW) as usize] = v as u8;
-                    a.changed();
-                }),
-                _ => self.run(tag),
-            }
+        #[unsafe(method(pressed:))]
+        fn pressed(&self, c: &NSControl) {
+            self.run(c.tag() as usize);
         }
     }
 );
@@ -589,17 +832,155 @@ impl Controller {
         unsafe { msg_send![super(this), init] }
     }
 
+    /// Changes something and brings the window in line.
     fn with(&self, f: impl FnOnce(&mut App)) {
+        let mtm = self.mtm();
+        self.quietly(|a| {
+            f(a);
+            a.paint(mtm);
+        });
+    }
+
+    fn quietly(&self, f: impl FnOnce(&mut App)) {
         let mut words = None;
         if let Ok(mut a) = self.ivars().app.try_borrow_mut()
             && let Some(a) = a.as_mut()
         {
             f(a);
-            words = a.deck.lookup();
+            words = if a.page.touring() { None } else { a.deck.lookup() };
         }
         if let Some(url) = words {
             self.look_up(url);
         }
+    }
+
+    fn page(&self) -> Page {
+        self.ivars().app.try_borrow().ok().and_then(|a| Some(a.as_ref()?.page)).unwrap_or(Page::Main)
+    }
+
+    /// Opens the window on this page, or brings it to the front. A tour goes on where it was.
+    fn open(&self, page: Page) {
+        let mtm = self.mtm();
+        let now = self.page();
+        let page = if now.touring() && !page.touring() { now } else { page };
+        self.quietly(|a| {
+            if a.window.is_none() {
+                a.window = Some(Window::new(self.retain().into_super().into(), mtm));
+            }
+        });
+        self.go(page);
+        let w = self.ivars().app.try_borrow().ok().and_then(|a| Some(a.as_ref()?.window.as_ref()?.window.clone()));
+        if let Some(w) = w {
+            crate::mac_window::front(&w, mtm);
+        }
+    }
+
+    fn go(&self, page: Page) {
+        let mtm = self.mtm();
+        let ended = self.page().touring() && !page.touring();
+        self.quietly(|a| a.go(page, mtm));
+        if ended {
+            // back to the real music
+            self.look();
+            let silent = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.deck.track.title.is_empty()));
+            if let Some(t) = self.ivars().said.borrow().clone().filter(|_| silent) {
+                self.show(t, Cover::None);
+            }
+        }
+    }
+
+    /// The button next to the notice.
+    fn help(&self) {
+        let news = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.update.is_some()));
+        let broke = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.broke));
+        let blocked = blocked();
+        if let Some(p) = blocked.filter(|p| p.trust().load(Relaxed) == NEEDED) {
+            self.may_ask(p, true);
+        } else if blocked.is_some() {
+            Native.browse("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation");
+        } else if news {
+            Native.browse(PAGE);
+        } else if broke {
+            self.run(pages::LOGS);
+            self.with(|a| a.broke = false);
+        } else {
+            // Music is on every Mac
+            _ = std::process::Command::new("/bin/sh").args(["-c", "open -b com.spotify.client || open -b com.apple.Music"]).spawn();
+        }
+    }
+
+    /// Finds out whether we may talk to a player. Only with `prompt`, which follows a click on a button that says why,
+    /// does macOS ask the user. That can take as long as the user likes, so not on the main thread.
+    fn may_ask(&self, p: Player, prompt: bool) {
+        let was = p.trust().load(Relaxed);
+        if was == ASKING || (!prompt && (was == ALLOWED || !p.running())) {
+            return;
+        }
+        if prompt {
+            p.trust().store(ASKING, Relaxed);
+        }
+        self.on_the_side(sel!(allowed:), move || {
+            let target = NSAppleEventDescriptor::descriptorWithBundleIdentifier(&NSString::from_str(p.id()));
+            let desc: *const std::ffi::c_void = unsafe { msg_send![&target, aeDesc] };
+            const ANY: u32 = u32::from_be_bytes(*b"****");
+            const CLOSED: i32 = -600;
+            let ask = || unsafe { AEDeterminePermissionToAutomateTarget(desc, ANY, ANY, prompt as u8) };
+            let mut answer = ask();
+            if prompt && answer == CLOSED {
+                // macOS only asks about an app that is open
+                _ = std::process::Command::new("/usr/bin/open").args(["-g", "-b", p.id()]).status();
+                for _ in 0..40 {
+                    std::thread::sleep(Duration::from_millis(500));
+                    answer = ask();
+                    if answer != CLOSED {
+                        break;
+                    }
+                }
+            }
+            log(&format!("permission to ask {}: {answer}", p.id()));
+            p.trust().store(match answer { 0 => ALLOWED, -1743 => REFUSED, -1744 => NEEDED, _ => UNKNOWN }, Relaxed);
+        });
+    }
+
+    /// Finds out what is playing from the players that are open.
+    fn look(&self) {
+        for p in [Player::Spotify, Player::Music] {
+            if let Some((t, c)) = query(p) {
+                let playing = t.playing;
+                self.ivars().player.set(Some(p));
+                self.show(t, c);
+                if playing {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The menus every Mac app has. Without Edit, not even Command-V works in the window.
+    fn menus(&self) {
+        let mtm = self.mtm();
+        let bar = NSMenu::new(mtm);
+        let mine = [("Settings…", Some(sel!(command:)), ","), ("", None, ""), ("Hide Tonearm", Some(sel!(hide:)), "h"), ("Quit Tonearm", Some(sel!(terminate:)), "q")];
+        let edit = [("Cut", Some(sel!(cut:)), "x"), ("Copy", Some(sel!(copy:)), "c"), ("Paste", Some(sel!(paste:)), "v"), ("Select All", Some(sel!(selectAll:)), "a")];
+        let window = [("Minimize", Some(sel!(performMiniaturize:)), "m"), ("Close", Some(sel!(performClose:)), "w")];
+        for (name, rows) in [("Tonearm", &mine[..]), ("Edit", &edit), ("Window", &window)] {
+            let m = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(name));
+            for (text, does, key) in rows {
+                if does.is_none() {
+                    m.addItem(&NSMenuItem::separatorItem(mtm));
+                    continue;
+                }
+                let i = unsafe { m.addItemWithTitle_action_keyEquivalent(&NSString::from_str(text), *does, &NSString::from_str(key)) };
+                if *does == Some(sel!(command:)) {
+                    unsafe { i.setTarget(Some(self)) };
+                    i.setTag(pages::SETTINGS as isize);
+                }
+            }
+            let top = NSMenuItem::new(mtm);
+            top.setSubmenu(Some(&m));
+            bar.addItem(&top);
+        }
+        NSApplication::sharedApplication(mtm).setMainMenu(Some(&bar));
     }
 
     // Not inside `with`: that one is generic, and calling itself from its own closure would never stop compiling.
@@ -608,20 +989,43 @@ impl Controller {
         self.fetch(&link, move |d| me.with(|a| a.deck.answer(&url, &String::from_utf8_lossy(&d.to_vec()), clock(), &mut a.screen)));
     }
 
-    fn run(&self, tag: isize) {
+    fn run(&self, id: usize) {
         let mtm = self.mtm();
-        match tag {
-            1 => self.act(Touch::PlayPause),
-            2 => self.act(Touch::Next),
-            3 => self.control(Command::Previous),
-            4 => self.act(Touch::Lamp),
-            5 => self.settings(),
-            CONNECT => self.connect(),
-            DISCONNECT => self.on_the_side(|| SPOTIFY.disconnect()),
-            OPEN_DASHBOARD => Native.browse(DASHBOARD),
-            7 => set_at_login(!at_login()),
-            100..200 => {
-                let Some(s) = NSScreen::screens(mtm).iter().nth(tag as usize - 100) else { return };
+        match (id, self.page()) {
+            (pages::PLAY, _) => self.act(Touch::PlayPause),
+            (pages::NEXT, _) => self.act(Touch::Next),
+            (pages::PREVIOUS, _) => self.control(Command::Previous),
+            (pages::LAMP, _) => self.act(Touch::Lamp),
+            (pages::SETTINGS, _) => self.open(Page::Settings),
+            (pages::OPEN, _) => self.open(Page::Main),
+            (pages::TOUR, _) => self.open(Page::Tour(0)),
+            (pages::ONWARD, Page::Tour(n)) if n + 1 < pages::PAGES => self.go(Page::Tour(n + 1)),
+            (pages::BACK, Page::Tour(n)) if n > 0 => self.go(Page::Tour(n - 1)),
+            (pages::ONWARD | pages::SKIP, Page::Tour(_)) => self.go(Page::Main),
+            (pages::RECORD, Page::Tour(_)) => self.act(Touch::Next),
+            (pages::ALLOW, _) => self.allow(Player::Spotify),
+            (n, _) if n == pages::ALLOW + 1 => self.allow(Player::Music),
+            (pages::PRIVACY, _) => Native.browse("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"),
+            (pages::RESET, _) => {
+                set_at_login(false);
+                self.with(|a| {
+                    a.set = load(|_| None);
+                    a.off.clear();
+                    a.changed(mtm);
+                });
+            }
+            (pages::HELP, _) => self.help(),
+            (pages::QUIT, _) => NSApplication::sharedApplication(mtm).terminate(None),
+            (pages::LOGS, _) => Native.browse(&tonearm::log::path().with_file_name("").to_string_lossy()),
+            (pages::CONNECT, _) => self.connect(),
+            (pages::DISCONNECT, _) => self.on_the_side(sel!(signedIn:), || SPOTIFY.disconnect()),
+            (pages::DASHBOARD, _) => Native.browse(DASHBOARD),
+            (pages::LOGIN, _) => {
+                set_at_login(!at_login());
+                self.with(|_| ());
+            }
+            (pages::DISPLAY..pages::SET, _) => {
+                let Some(s) = NSScreen::screens(mtm).iter().nth(id - pages::DISPLAY) else { return };
                 let name = s.localizedName().to_string();
                 self.with(|a| {
                     match a.off.iter().position(|n| *n == name) {
@@ -632,8 +1036,17 @@ impl Controller {
                     a.rebuild(mtm);
                 });
             }
-            _ => {}
+            _ => self.with(|a| {
+                if pages::choose(&mut a.set, id) {
+                    a.changed(mtm);
+                }
+            }),
         }
+    }
+
+    fn allow(&self, p: Player) {
+        self.may_ask(p, true);
+        self.with(|_| ());
     }
 
     /// Players don't announce it when someone jumps around in a track, so while there are lyrics, ask now and then.
@@ -648,107 +1061,6 @@ impl Controller {
         }
     }
 
-    fn settings(&self) {
-        let mtm = self.mtm();
-        if let Some(w) = self.ivars().settings.take() {
-            w.close();
-        }
-        let Some((set, off)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.deck.set, a.off.clone()))) else { return };
-        let screens = NSScreen::screens(mtm);
-        let notes = ROWS.iter().filter(|r| !r.note.is_empty()).count();
-        let connected = SPOTIFY.connected();
-        let tall = 36.0 * (ROWS.len() + 1 + screens.len()) as f64 + 42.0 * notes as f64 + 30.0 + if connected { 100.0 } else { 176.0 };
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect(0.0, 0.0, 440.0, tall), NSWindowStyleMask::Titled | NSWindowStyleMask::Closable, NSBackingStoreType::Buffered, false)
-        };
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.setTitle(ns_string!("Tonearm Settings"));
-        let Some(view) = window.contentView() else { return };
-        let mut y = tall - 44.0;
-        let check = |text: &str, y: f64, tag: isize, on: bool| {
-            let b = unsafe { NSButton::checkboxWithTitle_target_action(&NSString::from_str(text), Some(self), Some(sel!(setting:)), mtm) };
-            b.setFrame(rect(20.0, y, 400.0, 24.0));
-            b.setTag(tag);
-            b.setIntegerValue(on as isize);
-            view.addSubview(&b);
-        };
-        for (i, r) in ROWS.iter().enumerate() {
-            let label = NSString::from_str(r.label);
-            if r.options == ON_OFF {
-                check(r.label, y, ROW + i as isize, set[i] == 1);
-            } else {
-                let l = NSTextField::labelWithString(&label, mtm);
-                l.setFrame(rect(20.0, y + 1.0, 170.0, 20.0));
-                view.addSubview(&l);
-                let p = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), rect(200.0, y - 2.0, 220.0, 26.0), false);
-                r.options.iter().for_each(|o| p.addItemWithTitle(&NSString::from_str(o)));
-                p.selectItemAtIndex(set[i] as isize);
-                p.setTag(ROW + i as isize);
-                unsafe {
-                    p.setTarget(Some(self));
-                    p.setAction(Some(sel!(setting:)));
-                }
-                p.setAccessibilityLabel(Some(&label));
-                view.addSubview(&p);
-            }
-            y -= 36.0;
-            if !r.note.is_empty() {
-                let n = NSTextField::wrappingLabelWithString(&NSString::from_str(r.note), mtm);
-                n.setFont(Some(&NSFont::systemFontOfSize(11.0)));
-                n.setTextColor(Some(&NSColor::secondaryLabelColor()));
-                n.setFrame(rect(20.0, y - 10.0, 400.0, 34.0));
-                view.addSubview(&n);
-                y -= 42.0;
-            }
-        }
-        for (i, s) in screens.iter().enumerate() {
-            let n = s.localizedName().to_string();
-            check(&format!("Show on {n}"), y, 100 + i as isize, !off.contains(&n));
-            y -= 36.0;
-        }
-        check("Open at login", y, 7, at_login());
-        let words = |text: &str, y: f64, tall: f64, small: bool| {
-            let l = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
-            if small {
-                l.setFont(Some(&NSFont::systemFontOfSize(11.0)));
-                l.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            }
-            l.setFrame(rect(20.0, y, 400.0, tall));
-            view.addSubview(&l);
-            l
-        };
-        let button = |text: &str, x: f64, y: f64, w: f64, tag: isize| {
-            let b = unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str(text), Some(self), Some(sel!(setting:)), mtm) };
-            b.setFrame(rect(x, y, w, 28.0));
-            b.setTag(tag);
-            view.addSubview(&b);
-        };
-        y -= 32.0;
-        words("Spotify on other devices", y, 20.0, false);
-        if connected {
-            y -= 32.0;
-            button("Disconnect", 16.0, y, 110.0, DISCONNECT);
-        } else {
-            y -= 62.0;
-            words(&format!("Optional, needs Premium. Controls Spotify on your phone or speakers. In the dashboard, create an app with the redirect address {REDIRECT} and paste its Client ID here."), y, 58.0, true);
-            y -= 34.0;
-            let id = NSTextField::textFieldWithString(ns_string!(""), mtm);
-            id.setPlaceholderString(Some(ns_string!("Client ID")));
-            id.setFrame(rect(20.0, y + 2.0, 200.0, 24.0));
-            id.setTag(CLIENT);
-            view.addSubview(&id);
-            button("Connect", 224.0, y, 90.0, CONNECT);
-            button("Dashboard", 316.0, y, 108.0, OPEN_DASHBOARD);
-        }
-        y -= 34.0;
-        words(&SPOTIFY.status(), y, 30.0, true).setTag(STATUS);
-        window.center();
-        #[allow(deprecated)] // the replacement needs macOS 14
-        NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
-        window.makeKeyAndOrderFront(None);
-        self.ivars().settings.replace(Some(window));
-    }
-
     fn start(&self) {
         let mtm = self.mtm();
         let d = NSUserDefaults::standardUserDefaults();
@@ -759,7 +1071,8 @@ impl Controller {
         let off = d.stringForKey(ns_string!("DisplaysOff")).map(|s| s.to_string()).unwrap_or_default();
         let off = off.split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
         let screen = Screen { displays: vec![], target: self.retain(), timer: None };
-        *self.ivars().app.borrow_mut() = Some(App { deck: Deck::new(set), screen, off });
+        let welcomed = d.boolForKey(ns_string!("Welcomed"));
+        *self.ivars().app.borrow_mut() = Some(App { set, page: Page::Main, window: None, placed: (false, None), waiting: false, deck: Deck::new(set), screen, off, broke: BROKE.load(Relaxed) == 1, update: None });
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(b) = item.button(mtm) {
@@ -777,6 +1090,8 @@ impl Controller {
             players.addObserver_selector_name_object(self, sel!(music:), Some(ns_string!("com.apple.Music.playerInfo")), None);
             let c = NSNotificationCenter::defaultCenter();
             c.addObserver_selector_name_object(self, sel!(occlusion:), Some(NSWindowDidChangeOcclusionStateNotification), None);
+            c.addObserver_selector_name_object(self, sel!(closing:), Some(NSWindowWillCloseNotification), None);
+            NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(self, sel!(woke:), Some(NSWorkspaceDidWakeNotification), None);
             c.addObserver_selector_name_object(self, sel!(screens:), Some(NSApplicationDidChangeScreenParametersNotification), None);
         }
         // Sees clicks other apps receive, so nothing of ours ever sits on top of the desktop icons.
@@ -785,18 +1100,32 @@ impl Controller {
         if let Some(m) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown, &block) {
             _ = self.ivars().monitor.set(m);
         }
-
-        self.with(|a| a.rebuild(mtm));
-        for p in [Player::Spotify, Player::Music] {
-            if let Some((t, c)) = query(p) {
-                let playing = t.playing;
-                self.ivars().player.set(Some(p));
-                self.show(t, c);
-                if playing {
-                    break;
-                }
-            }
+        // and clicks in Tonearm's own window
+        let me = self.retain();
+        let block = RcBlock::new(move |e: NonNull<NSEvent>| {
+            me.clicked(unsafe { e.as_ref() });
+            e.as_ptr()
+        });
+        if let Some(m) = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown, &block) } {
+            std::mem::forget(m); // for as long as the app runs
         }
+
+        self.menus();
+        if !welcomed {
+            self.open(Page::Tour(0));
+        } else if opened_at_login() {
+            self.with(|_| ()); // the desktop, if that is on
+        } else {
+            self.open(Page::Main);
+        }
+        for p in [Player::Spotify, Player::Music] {
+            self.may_ask(p, false);
+        }
+        self.with(|a| a.save());
+        if set[UPDATES] == 1 {
+            self.on_the_side(sel!(news:), || *UPDATE.lock().unwrap() = newer(&Native.http("GET", LATEST, None, "").1));
+        }
+        log("running");
     }
 
     fn heard(&self, p: Player, n: &NSNotification) {
@@ -810,11 +1139,16 @@ impl Controller {
             return;
         }
         self.ivars().player.set(Some(p));
+        self.ivars().said.replace(Some(said.clone()));
+        self.may_ask(p, false);
         let (t, c) = query(p).unwrap_or((said, Cover::None));
         self.show(t, c);
     }
 
     fn show(&self, mut t: Track, c: Cover) {
+        if self.page().touring() {
+            return; // the tour plays its own records
+        }
         let c = match c {
             Cover::None if self.ivars().player.get() == Some(Player::Music) && !t.title.is_empty() => Cover::Search(apple::search(&t)),
             c => c,
@@ -905,6 +1239,10 @@ impl Controller {
                     a.deck.tick(clock(), &mut a.screen);
                 });
             }
+        } else if p.is_some_and(|p| p.trust().load(Relaxed) == REFUSED) {
+            self.open(Page::Main); // it says what to do about it
+        } else if let Some(p) = p.filter(|p| p.trust().load(Relaxed) != ALLOWED) {
+            self.may_ask(p, true);
         } else if p != Some(Player::Music) {
             // the keychain and the network can both take a while
             std::thread::spawn(move || SPOTIFY.connected() && SPOTIFY.send(c));
@@ -912,32 +1250,32 @@ impl Controller {
     }
 
     fn connect(&self) {
-        let Some(view) = self.ivars().settings.borrow().as_ref().and_then(|w| w.contentView()) else { return };
-        let find = |tag| view.viewWithTag(tag);
-        let client = find(CLIENT).and_then(|v| v.downcast::<NSTextField>().ok()).map(|t| t.stringValue().to_string()).unwrap_or_default();
-        if let Some(b) = find(CONNECT).and_then(|v| v.downcast::<NSButton>().ok()) {
-            b.setEnabled(false);
-        }
-        if let Some(t) = find(STATUS).and_then(|v| v.downcast::<NSTextField>().ok()) {
-            t.setStringValue(ns_string!("Waiting for you to sign in, in your browser."));
-        }
-        self.on_the_side(move || _ = SPOTIFY.connect(&client, Duration::from_secs(300)));
+        let mut client = None;
+        self.with(|a| {
+            client = a.window.as_ref().filter(|_| !a.waiting).map(Window::field);
+            a.waiting |= client.is_some();
+        });
+        let Some(client) = client else { return };
+        self.on_the_side(sel!(signedIn:), move || _ = SPOTIFY.connect(&client, Duration::from_secs(300)));
     }
 
-    /// Does something slow with Spotify on the side, then shows how it went.
-    fn on_the_side(&self, f: impl FnOnce() + Send + 'static) {
+    /// Does something slow on the side, then calls this method on the main thread.
+    fn on_the_side(&self, then: objc2::runtime::Sel, f: impl FnOnce() + Send + 'static) {
         // The controller lives as long as the app, so its address stays good on the other thread.
         let me = self as *const Self as usize;
         std::thread::spawn(move || {
             f();
             let me = me as *const AnyObject;
             unsafe {
-                let _: () = msg_send![me, performSelectorOnMainThread: sel!(signedIn:), withObject: std::ptr::null::<AnyObject>(), waitUntilDone: false];
+                let _: () = msg_send![me, performSelectorOnMainThread: then, withObject: std::ptr::null::<AnyObject>(), waitUntilDone: false];
             }
         });
     }
 
     fn act(&self, t: Touch) {
+        if self.page().touring() && t != Touch::Lamp {
+            return self.with(|a| pages::pretend(&mut a.deck, t, clock(), &mut a.screen));
+        }
         match t {
             Touch::PlayPause => self.control(Command::PlayPause),
             Touch::Next => self.control(Command::Next),
@@ -945,32 +1283,25 @@ impl Controller {
                 let to = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.deck.moment(done));
                 self.control(to.map_or(Command::PlayPause, Command::Seek));
             }
-            Touch::Lamp => {
-                self.with(|a| {
-                    a.deck.set[LAMP_ON] ^= 1;
-                    a.changed();
-                });
-                let on = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.deck.set[LAMP_ON] == 1));
-                let shown = self.ivars().settings.borrow().as_ref().and_then(|w| w.contentView()?.viewWithTag(ROW + LAMP_ON as isize));
-                if let Some(b) = shown.and_then(|v| v.downcast::<NSButton>().ok()) {
-                    b.setIntegerValue(on as isize);
-                }
-            }
+            Touch::Lamp => self.run(pages::SET + LAMP_ON * 10),
         }
     }
 
     fn clicked(&self, _: &NSEvent) {
         let mtm = self.mtm();
         let p = NSEvent::mouseLocation();
-        if !on_desktop(NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(p, 0, mtm)) {
-            return;
-        }
+        let under = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(p, 0, mtm);
+        let desktop = on_desktop(under);
         let hit = self.ivars().app.try_borrow().ok().and_then(|a| {
             a.as_ref()?.screen.displays.iter().find_map(|d| {
-                let f = d.window.frame();
-                let (px, py) = (p.x - f.origin.x, f.origin.y + f.size.height - p.y);
-                let within = (0.0..f.size.width).contains(&px) && (0.0..f.size.height).contains(&py);
-                let (k, x, y) = fit(f.size.width, f.size.height);
+                if d.inside && d.window.windowNumber() != under || !d.inside && !desktop {
+                    return None;
+                }
+                let size = d.view.bounds().size;
+                let at = d.view.convertPoint_fromView(d.window.convertPointFromScreen(p), None);
+                let (px, py) = (at.x, size.height - at.y);
+                let within = (0.0..size.width).contains(&px) && (0.0..size.height).contains(&py);
+                let (k, x, y) = fit(size.width, size.height);
                 within.then(|| touch((px - x) / k, (py - y) / k)).flatten()
             })
         });
@@ -982,11 +1313,11 @@ impl Controller {
     fn fill(&self, menu: &NSMenu) {
         let mtm = self.mtm();
         menu.removeAllItems();
-        let Some((name, look)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.deck.track.name(), a.deck.look()))) else { return };
-        let item = |text: &str, tag: isize, on: bool| {
+        let Some((name, look, set)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.deck.track.name(), a.deck.look(), a.set))) else { return };
+        let item = |text: &str, tag: usize, on: bool| {
             let i = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(text), Some(sel!(command:)), ns_string!("")) };
             unsafe { i.setTarget(Some(self)) };
-            i.setTag(tag);
+            i.setTag(tag as isize);
             i.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
             i.setEnabled(tag != 0);
             i
@@ -994,12 +1325,14 @@ impl Controller {
         let line = || menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&item(if name.is_empty() { "Nothing playing" } else { &name }, 0, false));
         line();
-        menu.addItem(&item(if look.playing { "Pause" } else { "Play" }, 1, false));
-        menu.addItem(&item("Next", 2, false));
-        menu.addItem(&item("Previous", 3, false));
+        menu.addItem(&item(if look.playing { "Pause" } else { "Play" }, pages::PLAY, false));
+        menu.addItem(&item("Next", pages::NEXT, false));
+        menu.addItem(&item("Previous", pages::PREVIOUS, false));
         line();
-        menu.addItem(&item("Lamp", 4, look.lamp));
-        menu.addItem(&item("Settings…", 5, false));
+        menu.addItem(&item("Open Tonearm", pages::OPEN, false));
+        menu.addItem(&item(ROWS[DESKTOP].label, pages::SET + DESKTOP * 10, set[DESKTOP] == 1));
+        menu.addItem(&item("Lamp", pages::LAMP, look.lamp));
+        menu.addItem(&item("Settings…", pages::SETTINGS, false));
         line();
         let quit = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), ns_string!("Quit Tonearm"), Some(sel!(terminate:)), ns_string!("q")) };
         menu.addItem(&quit);
@@ -1017,6 +1350,34 @@ fn on_desktop(window: isize) -> bool {
         .is_some_and(|n| n.integerValue() < 0)
 }
 
+/// A player that is there but closed to us: refused, or waiting for the user's OK.
+fn blocked() -> Option<Player> {
+    let is = |s: u8| [Player::Spotify, Player::Music].into_iter().find(|p| p.trust().load(Relaxed) == s);
+    is(REFUSED).or(is(NEEDED))
+}
+
+static BROKE: AtomicU8 = AtomicU8::new(0);
+
+/// macOS says so in the event that starts the app.
+fn opened_at_login() -> bool {
+    let code = u32::from_be_bytes;
+    let e = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
+    let reason = |e: Retained<NSAppleEventDescriptor>| -> Option<Retained<NSAppleEventDescriptor>> { unsafe { msg_send![&e, paramDescriptorForKeyword: code(*b"prdt")] } };
+    e.and_then(reason).is_some_and(|d| d.enumCodeValue() == code(*b"lgit"))
+}
+
+/// Crashes inside Apple's frameworks end in an exception: write down which.
+fn watch() {
+    unsafe extern "C" {
+        fn NSSetUncaughtExceptionHandler(f: extern "C" fn(&NSException));
+    }
+    extern "C" fn crashed(e: &NSException) {
+        log(&format!("CRASH {}: {}", e.name(), e.reason().map(|r| r.to_string()).unwrap_or_default()));
+    }
+    tonearm::log::watch();
+    unsafe { NSSetUncaughtExceptionHandler(crashed) };
+}
+
 fn login_item() -> Retained<AnyObject> {
     unsafe { msg_send![class!(SMAppService), mainAppService] }
 }
@@ -1032,9 +1393,12 @@ fn set_at_login(on: bool) {
 }
 
 pub fn run() {
+    watch();
+    BROKE.store(tonearm::log::broke() as u8, Relaxed);
+    log(&format!("Tonearm {} starts, macOS {}", env!("CARGO_PKG_VERSION"), NSProcessInfo::processInfo().operatingSystemVersionString()));
     let mtm = MainThreadMarker::new().expect("started on the main thread");
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let c = Controller::new(mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*c)));
     app.run();

@@ -2,7 +2,9 @@
 pub mod apple;
 pub mod deck;
 pub mod light;
+pub mod log;
 pub mod lyrics;
+pub mod pages;
 pub mod room;
 pub mod scene;
 pub mod settings;
