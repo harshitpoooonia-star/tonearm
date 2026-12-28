@@ -44,7 +44,7 @@ impl Tour {
         v[PILE_ON] = (self.step >= 2) as u8;
         v[LYRICS] = if self.step == 3 { self.words.unwrap_or(2) } else { 0 };
         v[GLOW] = ROWS[GLOW].default;
-        v[OWN] = 0;
+        (v[OWN], v[DAYLIGHT], v[WALL]) = (0, 0, 0);
         deck.show = Some(v);
     }
 

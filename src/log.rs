@@ -39,15 +39,20 @@ pub fn watch() {
     std::panic::set_hook(Box::new(|p| log(&format!("CRASH at {}", p.location().map_or("an unknown place".into(), |l| l.to_string())))));
 }
 
-/// `2026-12-25 18:30:22Z`, by the usual days-to-date arithmetic.
-fn utc(t: u64) -> String {
-    let z = t / 86400 + 719_468;
+/// Year, month and day of a day counted from the start of 1970, by the usual arithmetic.
+pub fn civil(day: u64) -> (u64, u64, u64) {
+    let z = day + 719_468;
     let (era, doe) = (z / 146_097, z % 146_097);
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    let y = yoe + era * 400 + (m <= 2) as u64;
+    (yoe + era * 400 + (m <= 2) as u64, m, d)
+}
+
+/// `2026-12-25 18:30:22Z`
+fn utc(t: u64) -> String {
+    let (y, m, d) = civil(t / 86400);
     format!("{y}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", t / 3600 % 24, t / 60 % 60, t % 60)
 }
 

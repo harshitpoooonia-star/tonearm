@@ -2,6 +2,7 @@
 
 python bake.py room ASSETS NAME RENDERS      a room with the first deck, into ASSETS/NAME
 python bake.py player ASSETS ROOM NAME RENDERS   the room with another player, into ASSETS/ROOM/NAME
+python bake.py card STILL.png TO.jpg         the picture to pick a player by
 python bake.py write ASSETS scene.rs         the table the app is built with
 Next to the pictures each step leaves a baked.json, which is all that `write` reads.
 """
@@ -172,6 +173,11 @@ def spindle(geo):
     return int(a * W), int(b * H), int(c * W) + 1, int(d * H) + 1
 
 
+def card(still, to):
+    """The small picture to pick a player by, from a still of examples/still.rs."""
+    Image.open(still).convert("RGB").crop((770, 330, 2146, 1190) if "horn" not in to else (690, 60, 2290, 1060)).resize((256, 160), Image.LANCZOS).save(to, quality=90, optimize=True)
+
+
 ROOMS = ["night", "morning", "bar"]
 PLAYERS = ["classic", "horn", "glass", "upright"]
 
@@ -240,4 +246,5 @@ if __name__ == "__main__":
     what, assets, *rest = sys.argv[1:]
     if what == "room": bake(rest[1], f"{assets}/{rest[0]}")
     if what == "player": bake_player(f"{assets}/{rest[0]}", rest[2], f"{assets}/{rest[0]}/{rest[1]}")
+    if what == "card": card(assets, rest[0])
     if what == "write": write(assets, rest[0])

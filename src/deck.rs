@@ -4,6 +4,8 @@ use crate::lyrics::{self, Lines};
 use crate::room::*;
 use crate::scene::*;
 use crate::settings::*;
+use crate::side::Side;
+use crate::wear::{self, aged};
 use std::time::Duration;
 
 /// Time since the app started. The deck never reads a clock itself, so tests and the web preview bring their own.
@@ -34,6 +36,8 @@ pub struct Track {
     /// Identifies the picture, so the same cover is never mixed twice.
     pub art_id: u64,
     pub art: Option<Art>,
+    /// The user loves the record in the picture. What makes its marks its own.
+    pub loved: Option<u64>,
     pub playing: bool,
     pub position: Duration,
     pub length: Duration,
@@ -59,6 +63,12 @@ pub trait Stage {
     fn spin(&mut self, turn: Option<f32>);
     /// One timer. `None` means sleep until the player or the user does something.
     fn wake(&mut self, after: Option<Duration>);
+    /// Asks the player to play or to pause.
+    fn player(&mut self, _play: bool) {}
+    /// Seconds since the start of 1970 by the clock on the user's wall.
+    fn local(&self) -> u64 {
+        0
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -108,6 +118,13 @@ pub fn fit(w: f64, h: f64) -> (f64, f64, f64) {
     (s, (w - W as f64 * s) / 2.0, (h - H as f64 * s) / 2.0)
 }
 
+/// What a room was drawn from: the look, the cover, which picture of it, the pile.
+type Drawn = (Look, u64, (bool, Option<u64>), Vec<u64>);
+
+/// How long a player may take to do what it's asked.
+const SLOW: Duration = Duration::from_secs(5);
+/// The light outside changes this often, in seconds.
+const HALF_HOUR: u64 = 1800;
 /// Pixels across a cover on the pile.
 const PILED: usize = 160;
 
@@ -118,7 +135,7 @@ pub struct Deck {
     pub track: Track,
     seen: Duration,
     glow: Option<Glow>,
-    drawn: Option<(Look, u64, bool, Vec<u64>)>,
+    drawn: Option<Drawn>,
     /// A finer picture for the sleeve, when there is one.
     sharp: Option<Art>,
     mix: Mix,
@@ -133,7 +150,49 @@ pub struct Deck {
     arm_drawn: bool,
     covered: bool,
     spinning: Option<f32>,
+    /// The sleeve with its marks, and which one it is.
+    worn: Option<(Art, u64, bool)>,
+    /// Time set aside, while it runs and until the music goes on.
+    pub side: Option<Side>,
+    /// The user's own words for the wall.
+    pub words: String,
+    /// The question about lyrics is still out.
+    waiting: bool,
+    day: u8,
+    dim: u8,
 }
+
+/// One for each song, always the same one, so a record becomes known by its question.
+pub fn question(title: &str) -> &'static str {
+    QUESTIONS_ASKED[(crate::mine::key(title) % QUESTIONS_ASKED.len() as u64) as usize]
+}
+
+const QUESTIONS_ASKED: [&str; 24] = [
+    "Which sound is furthest away?",
+    "What enters last?",
+    "Where does the singer breathe?",
+    "What would you miss if it were gone?",
+    "Which instrument is keeping a secret?",
+    "Where in the room does this come from?",
+    "What is the quietest thing you can hear?",
+    "When did it first turn?",
+    "What colour is this song?",
+    "Who would you play this to?",
+    "Where were you when you first heard this?",
+    "What is the bass doing on its own?",
+    "Which line would you keep?",
+    "What time of day is it in this song?",
+    "Is it leaning forward or lying back?",
+    "What happens between the notes?",
+    "What comes back, and what has changed?",
+    "Can you follow one instrument to the end?",
+    "What is the weather in this song?",
+    "Which moment was a happy accident?",
+    "What does the ending leave open?",
+    "How big is the room they are playing in?",
+    "What would this be without the drums?",
+    "What is this song asking for?",
+];
 
 impl Deck {
     pub fn new(set: Values) -> Self {
@@ -156,6 +215,12 @@ impl Deck {
             arm_drawn: false,
             covered: false,
             spinning: None,
+            worn: None,
+            side: None,
+            words: String::new(),
+            waiting: false,
+            day: 0,
+            dim: 0,
         }
     }
 
@@ -180,20 +245,41 @@ impl Deck {
 
     pub fn look(&self) -> Look {
         let v = self.shown();
-        Look { player: v[PLAYER] as usize, scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout() }
+        Look { player: v[PLAYER] as usize, scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout(), day: self.day, dim: self.dim }
     }
 
     pub fn play(&mut self, track: Track, now: Duration, stage: &mut impl Stage) {
-        if (&track.title, &track.artist) != (&self.track.title, &self.track.artist) {
+        let next = (&track.title, &track.artist) != (&self.track.title, &self.track.artist);
+        if next {
             self.lines = lyrics::parse(&track.words);
-            self.asked = None;
+            (self.asked, self.waiting) = (None, false);
+        }
+        if let Some(s) = &mut self.side {
+            match s.over {
+                // The song ended before we could stop the player, or the player was slow to listen.
+                None if next && s.minutes(now) == 0 && track.playing => {
+                    s.over = Some(now);
+                    stage.player(false);
+                }
+                Some(t) if track.playing && !s.quiet && now < t + SLOW => {
+                    if next {
+                        stage.player(false);
+                    }
+                }
+                Some(_) if track.playing => self.side = None, // the user has gone on
+                Some(_) => s.quiet = true,
+                None => {}
+            }
         }
         if track.art_id != self.track.art_id {
             self.glow = track.art.as_ref().map(glow);
             // The old record goes on the pile, and one played again comes off it.
             if let Some(art) = self.track.art.take_if(|_| self.played) {
-                self.pile.push((self.track.art_id, art.small(PILED)));
+                // one with marks keeps them
+                let art = self.worn.as_ref().map_or(&art, |w| &w.0).small(PILED);
+                self.pile.push((self.track.art_id, art));
             }
+            self.worn = None;
             self.pile.retain(|p| p.0 != track.art_id);
             if self.pile.len() > PILE.len() {
                 self.pile.remove(0);
@@ -227,13 +313,16 @@ impl Deck {
         // The first room is drawn even then, so the desktop is never left bare.
         if self.covered && self.drawn.is_some() {
             self.set_spin(false, stage);
-            return stage.wake(None);
+            return self.tick(now, stage);
         }
+        self.look_at_the_clock(now, stage);
+        self.wear();
         let pile = if self.shown()[PILE_ON] == 1 { &self.pile[..] } else { &[] };
-        let want = (self.look(), self.track.art_id, self.sharp.is_some(), pile.iter().map(|p| p.0).collect());
+        let want = (self.look(), self.track.art_id, (self.sharp.is_some(), self.track.loved), pile.iter().map(|p| p.0).collect());
         if self.drawn.as_ref() != Some(&want) {
             let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
-            let room = render_room(self.track.art.as_ref(), self.sharp.as_ref(), self.glow.as_ref(), want.0, &covers);
+            let sleeve = self.worn.as_ref().map(|w| &w.0).or(self.sharp.as_ref());
+            let room = render_room(self.track.art.as_ref(), sleeve, self.glow.as_ref(), want.0, &covers);
             stage.room(&room);
             (self.mix, self.ink) = (room.mix, room.ink);
             if self.drawn.as_ref().is_some_and(|d| d.0.player != want.0.player) {
@@ -244,6 +333,64 @@ impl Deck {
             self.arm_drawn = false;
         }
         self.tick(now, stage);
+    }
+
+    /// Gives a loved record its marks, once.
+    fn wear(&mut self) {
+        let Some(seed) = self.track.loved else { return self.worn = None };
+        if self.worn.as_ref().is_none_or(|w| (w.1, w.2) != (seed, self.sharp.is_some())) {
+            self.worn = self.sharp.as_ref().or(self.track.art.as_ref()).map(|a| (aged(a, (wear::LOVED, seed)), seed, self.sharp.is_some()));
+        }
+    }
+
+    /// What the time means for the light, and how long that holds.
+    fn look_at_the_clock(&mut self, now: Duration, stage: &impl Stage) -> Option<Duration> {
+        let (dim, darker) = self.side.as_ref().map_or((0, None), |s| s.dim(now));
+        let today = stage.local() % 86400;
+        let light = self.shown()[DAYLIGHT] == 1;
+        (self.dim, self.day) = (dim, if light { (today / HALF_HOUR) as u8 + 1 } else { 0 });
+        darker.into_iter().chain(light.then(|| Duration::from_secs(HALF_HOUR - today % HALF_HOUR))).min()
+    }
+
+    /// A side of a record from now on, or the end of the evening.
+    pub fn set_aside(&mut self, side: Side, now: Duration, stage: &mut impl Stage) {
+        self.side = Some(side);
+        if !self.track.playing {
+            stage.player(true);
+        }
+        self.refresh(now, stage);
+    }
+
+    /// Music without an end again. The player is left alone.
+    pub fn carry_on(&mut self, now: Duration, stage: &mut impl Stage) {
+        self.side = None;
+        self.refresh(now, stage);
+    }
+
+    /// The side that is running, not one that is over.
+    pub fn running(&self) -> Option<&Side> {
+        self.side.as_ref().filter(|s| s.over.is_none())
+    }
+
+    /// Stops the music when the time is up, and says when to look again.
+    fn keep_time(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
+        let (playing, length) = (self.track.playing, self.track.length);
+        let left = (playing && !length.is_zero()).then(|| length.saturating_sub(self.at(now)));
+        let s = self.side.as_mut().filter(|s| s.over.is_none())?;
+        let stop = s.stop(left, now);
+        if stop > now + Duration::from_millis(20) {
+            return Some(stop - now);
+        }
+        (s.over, s.quiet) = (Some(now), !playing);
+        if playing {
+            stage.player(false);
+        }
+        None
+    }
+
+    /// During a side the arm tells how far that is, so there is no needle to put down.
+    pub fn meant(&self, t: Touch) -> Touch {
+        if matches!(t, Touch::Seek(_)) && self.running().is_some_and(|s| s.letter.is_some()) { Touch::PlayPause } else { t }
     }
 
     /// A finer picture for the sleeve. The light, the label and the pile stay with the player's own.
@@ -278,18 +425,20 @@ impl Deck {
     /// Where to look up the words, once per song and only if they are wanted and the player had none.
     pub fn lookup(&mut self) -> Option<String> {
         let ask = self.shown()[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
+        self.waiting |= ask;
         ask.then(|| self.asked.insert(lyrics::url(&self.track)).clone())
     }
 
-    /// There are words that depend on the exact position.
+    /// There are words, or an end, that depend on the exact position.
     pub fn singing(&self) -> bool {
-        self.shown()[LYRICS] > 0 && self.track.playing && !self.lines.is_empty()
+        self.track.playing && (self.shown()[LYRICS] > 0 && !self.lines.is_empty() || self.running().is_some())
     }
 
     /// The answer to a `lookup`. Late answers for an earlier song are ignored.
     pub fn answer(&mut self, url: &str, json: &str, now: Duration, stage: &mut impl Stage) {
         if self.asked.as_deref() == Some(url) {
             self.lines = lyrics::parse(&lyrics::synced(json));
+            self.waiting = false;
             self.tick(now, stage);
         }
     }
@@ -297,7 +446,17 @@ impl Deck {
     /// Puts the current words on the wall and says how long they stay.
     fn sing(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
         let (mode, t) = (self.shown()[LYRICS], self.at(now));
-        let (line, next, until) = if mode > 0 { lyrics::at(&self.lines, t) } else { ("", "", None) };
+        let (line, next, until) = match &self.side {
+            Some(s) if s.over.is_none() && !s.purpose.trim().is_empty() => (s.purpose.trim(), "", None),
+            Some(Side { over: Some(_), letter: Some(l), .. }) => (&*format!("Side {l} is over"), "", None),
+            _ if mode > 0 && !self.lines.is_empty() => lyrics::at(&self.lines, t),
+            _ if mode > 0 && self.waiting => ("", "", None), // or they would flash by before the lyrics
+            _ => match self.shown()[WALL] {
+                OWN_WORDS => (self.words.trim(), "", None),
+                QUESTIONS if self.track.playing => (question(&self.track.title), "", None),
+                _ => ("", "", None),
+            },
+        };
         let next = if mode == 2 { next } else { "" };
         let shown = !(line.is_empty() && next.is_empty());
         let want = (line.to_string(), next.to_string(), if shown { self.ink } else { [0; 3] });
@@ -309,17 +468,26 @@ impl Deck {
         until.filter(|_| self.track.playing).map(|u| u - t + Duration::from_millis(10))
     }
 
-    fn done(&self, now: Duration) -> f32 {
-        let t = self.at(now);
-        if self.track.length.is_zero() { 0.0 } else { (t.as_secs_f32() / self.track.length.as_secs_f32()).min(1.0) }
+    /// How far the needle is across the record, and how long the whole way takes: a song, or the side.
+    fn way(&self, now: Duration) -> (f32, Duration) {
+        if let Some(s) = self.running().filter(|s| s.letter.is_some()) {
+            return (s.done(now), s.length());
+        }
+        let (t, all) = (self.at(now), self.track.length);
+        (if all.is_zero() { 0.0 } else { (t.as_secs_f32() / all.as_secs_f32()).min(1.0) }, all)
     }
 
     /// Moves the arm at most one step and says when it next needs to move.
     pub fn tick(&mut self, now: Duration, stage: &mut impl Stage) {
+        let side = self.keep_time(now, stage);
         if self.covered {
-            return stage.wake(None);
+            return stage.wake(side);
         }
-        let done = self.done(now);
+        let clock = self.look_at_the_clock(now, stage);
+        if self.drawn.as_ref().is_some_and(|d| d.0 != self.look()) {
+            return self.refresh(now, stage);
+        }
+        let (done, all) = self.way(now);
         let p = self.player();
         let goal = if self.track.playing { p.pose_at(done) } else { 0 };
         let next = if goal > self.pose { self.pose + 1 } else { self.pose - (goal < self.pose) as usize };
@@ -333,14 +501,14 @@ impl Deck {
         let words = self.sing(now, stage);
         let arm = if swinging {
             Some(Duration::from_millis(p.beat))
-        } else if self.track.playing && done < 1.0 && !self.track.length.is_zero() {
+        } else if self.track.playing && done < 1.0 && !all.is_zero() {
             let step = 1.0 / (p.poses - 1 - p.lead_in) as f32;
             let next_at = (goal - p.lead_in + 1) as f32 * step;
-            Some(self.track.length.mul_f32((next_at - done).max(0.0)) + Duration::from_millis(50))
+            Some(all.mul_f32((next_at - done).max(0.0)) + Duration::from_millis(50))
         } else {
             None
         };
-        stage.wake(arm.into_iter().chain(words).min());
+        stage.wake([arm, words, side, clock].into_iter().flatten().min());
     }
 
     fn set_spin(&mut self, on: bool, stage: &mut impl Stage) {
@@ -363,6 +531,8 @@ mod tests {
         words: Vec<String>,
         spin: bool,
         wake: Option<Duration>,
+        asked: Vec<bool>,
+        local: u64,
     }
 
     impl Stage for Fake {
@@ -387,10 +557,16 @@ mod tests {
         fn wake(&mut self, after: Option<Duration>) {
             self.wake = after;
         }
+        fn player(&mut self, play: bool) {
+            self.asked.push(play);
+        }
+        fn local(&self) -> u64 {
+            self.local
+        }
     }
 
     const POSES: usize = 32;
-    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0];
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {
@@ -400,6 +576,7 @@ mod tests {
             words: String::new(),
             art_id: id,
             art: Some(Art { size: 32, rgb: [200, 40, 60].repeat(32 * 32) }),
+            loved: None,
             playing: true,
             position: Duration::ZERO,
             length: Duration::from_secs(210),
@@ -481,7 +658,7 @@ mod tests {
 
     #[test]
     fn a_finer_sleeve_leaves_light_and_pile_alone() {
-        let (mut d, mut s, now) = (Deck::new([0, 2, 0, 1, 1, 0, 0, 0, 0]), Fake::default(), Duration::ZERO);
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
         d.play(song(1), now, &mut s);
         let light = d.mix;
         let blue = || Art { size: 8, rgb: [0, 0, 255].repeat(64) };
@@ -540,6 +717,127 @@ mod tests {
     }
 
     #[test]
+    fn a_side_crosses_the_record_once_and_ends_with_a_song() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        let paused = |id| Track { playing: false, ..song(id) };
+        d.play(paused(1), now, &mut s);
+        d.set_aside(Side::new('A', "Finish the letter".into(), now), now, &mut s);
+        assert_eq!((&s.asked[..], s.words.last().unwrap().as_str()), (&[true][..], "Finish the letter|"));
+        let (mut wakes, mut end, mut pose) = (0, Duration::ZERO, 0);
+        for id in 1..=7 {
+            d.play(song(id), now, &mut s);
+            assert!(d.pose >= pose && (id < 4 || d.pose > MACHINES[0].lead_in + 8), "one way, however many songs: {}", d.pose);
+            pose = d.pose;
+            assert_eq!(d.meant(Touch::Seek(0.5)), Touch::PlayPause);
+            end = now + Duration::from_secs(210);
+            if id == 4 {
+                d.cover(true, now, &mut s); // it goes on behind a full-screen window
+            }
+            wakes += run(&mut d, &mut s, &mut now, end);
+        }
+        // 22 minutes are up in the seventh song, 60 seconds in
+        assert_eq!(s.asked, [true, false], "once, and not before");
+        let over = d.side.as_ref().unwrap().over.unwrap();
+        assert!(end - over < Duration::from_secs(1) && over < end, "just before the song ends: {over:?} of {end:?}");
+        assert!(wakes < POSES + 12, "{wakes} wakes");
+        d.play(song(7), over, &mut s);
+        assert!(d.side.is_some(), "a late word from the player doesn't count as going on");
+        d.play(paused(7), now, &mut s);
+        d.cover(false, now, &mut s);
+        assert_eq!(s.words.last().unwrap(), "Side A is over|");
+        run(&mut d, &mut s, &mut now, end + Duration::from_secs(60));
+        assert_eq!((d.pose, s.wake), (0, None), "the arm is back and the app sleeps");
+        d.play(song(8), now, &mut s);
+        assert!(d.side.is_none() && s.words.last().unwrap() == "-" && s.asked.len() == 2);
+    }
+
+    #[test]
+    fn a_song_that_slips_in_after_time_is_stopped() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(Track { length: Duration::from_secs(3600), ..song(1) }, now, &mut s);
+        d.set_aside(Side::new('B', String::new(), now), now, &mut s);
+        run(&mut d, &mut s, &mut now, Duration::from_secs(22 * 60 + 1));
+        assert_eq!(s.asked, [false], "too long a wait for the end of this one");
+        d.play(song(2), now, &mut s);
+        assert_eq!(s.asked, [false, false], "the player was slow");
+        d.carry_on(now, &mut s);
+        assert!(d.side.is_none());
+
+        d.set_aside(Side::new('A', String::new(), now), now, &mut s);
+        s.wake = None; // the user skips just after time
+        now += Duration::from_secs(22 * 60 + 5);
+        d.play(song(3), now, &mut s);
+        assert_eq!(s.asked.len(), 3);
+        d.play(Track { playing: false, ..song(3) }, now, &mut s);
+        d.play(song(3), now, &mut s);
+        assert!(d.side.is_none() && s.asked.len() == 3, "playing on after the pause is the user's wish");
+    }
+
+    #[test]
+    fn the_evening_darkens_and_the_next_song_brings_the_light_back() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(Track { length: Duration::from_secs(1900), ..song(1) }, now, &mut s);
+        d.set_aside(Side::evening(now), now, &mut s);
+        run(&mut d, &mut s, &mut now, Duration::from_secs(1905));
+        assert_eq!((s.asked.as_slice(), d.look().dim, s.rooms), (&[false][..], crate::side::DARK, 9));
+        d.play(Track { playing: false, ..song(1) }, now, &mut s);
+        assert_eq!(d.look().dim, crate::side::DARK, "stays dark");
+        d.play(song(2), now, &mut s);
+        assert_eq!(d.look().dim, 0);
+    }
+
+    #[test]
+    fn the_light_follows_the_clock_only_when_asked_and_seen() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake { local: 86400 * 20_000 + 8 * 3600 + 1700, ..Default::default() }, Duration::ZERO);
+        d.play(Track::default(), now, &mut s);
+        assert_eq!((d.look().day, s.wake), (0, None));
+        d.set[DAYLIGHT] = 1;
+        d.refresh(now, &mut s);
+        assert_eq!((d.look().day, s.wake), (17, Some(Duration::from_secs(100))));
+        s.local += 100;
+        let rooms = s.rooms;
+        run(&mut d, &mut s, &mut now, Duration::from_secs(150));
+        assert_eq!((d.look().day, s.rooms), (18, rooms + 1));
+        d.cover(true, now, &mut s);
+        assert_eq!(s.wake, None, "nobody looks");
+    }
+
+    #[test]
+    fn the_wall_has_lyrics_first_then_what_the_user_chose() {
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::from_secs(9));
+        d.words = "Be here now".into();
+        d.set[WALL] = OWN_WORDS;
+        d.play(Track { playing: false, ..song(1) }, now, &mut s);
+        assert_eq!(s.words, ["Be here now|"]);
+        d.set[LYRICS] = 1;
+        d.play(song(1), now, &mut s);
+        let url = d.lookup().unwrap();
+        d.tick(now, &mut s);
+        assert_eq!(s.words.last().unwrap(), "-", "waits for the lyrics");
+        d.answer(&url, r#"{"syncedLyrics":"[00:00.00]la"}"#, now, &mut s);
+        assert_eq!(s.words.last().unwrap(), "la|");
+        d.set[WALL] = QUESTIONS;
+        d.play(song(2), now, &mut s);
+        let url = d.lookup().unwrap();
+        d.answer(&url, "", now, &mut s);
+        let asked = s.words.last().unwrap().clone();
+        assert!(asked.ends_with("?|"), "{asked}");
+        assert_eq!(question("Song 2"), question("Song 2"));
+    }
+
+    #[test]
+    fn a_loved_record_keeps_its_marks_on_the_pile() {
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(Track { loved: Some(5), ..song(1) }, now, &mut s);
+        d.play(song(2), now, &mut s);
+        assert!(d.pile[0].1.rgb != song(1).art.unwrap().rgb && d.worn.is_none());
+        let rooms = s.rooms;
+        d.track.loved = Some(6);
+        d.refresh(now, &mut s);
+        assert!(d.worn.is_some() && s.rooms == rooms + 1);
+    }
+
+    #[test]
     fn repeated_events_for_the_same_state_are_free() {
         let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
         for _ in 0..50 {
@@ -552,7 +850,7 @@ mod tests {
     #[test]
     fn the_needle_is_drawn_where_the_clicks_are() {
         for (n, player) in MACHINES.iter().enumerate() {
-            let look = Look { player: n, scene: 0, lamp: true, glow: 0, playing: true, cutout: false };
+            let look = Look { player: n, scene: 0, lamp: true, glow: 0, playing: true, cutout: false, day: 0, dim: 0 };
             let arms: Vec<Picture> = (player.lead_in..player.poses).map(|p| render_arm(p, &[[1.0; 3]; 8], look)).collect();
             let ((w, h), at) = ((arms[0].w, arms[0].h), player.crop);
             // the label covers the first deck's arm, so there is nothing to see there
@@ -587,7 +885,7 @@ mod tests {
             assert!(d.pose <= 1 && s.spin, "player {n}");
             let t = now + Duration::from_secs(5);
             run(&mut d, &mut s, &mut now, t);
-            assert!(d.pose.abs_diff(MACHINES[n].pose_at(d.done(now))) <= 1, "player {n}: the next step may be a moment away");
+            assert!(d.pose.abs_diff(MACHINES[n].pose_at(d.way(now).0)) <= 1, "player {n}: the next step may be a moment away");
         }
         run(&mut d, &mut s, &mut now, Duration::from_secs(3600));
         assert_eq!(s.wake, None);

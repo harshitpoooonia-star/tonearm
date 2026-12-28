@@ -6,12 +6,18 @@ desk=target/desk
 ui() { osascript -e 'tell application "System Events" to tell process "tonearm" to tell window "Tonearm"' -e "$1" -e 'end tell'; }
 named() { echo "(first UI element whose (name is \"$1\" or description is \"$1\" or value is \"$1\"))"; }
 has() { [ "$(ui "exists $(named "$1")")" = true ]; }
-value() { ui "get value of $(named "$1")"; }
-# a real click in the middle of a control
-press() {
-  has "$1" || { echo "the window has no \"$1\""; screencapture -x dist/missing.png; ui 'get {role, name, description} of UI elements'; exit 1; }
+value() { ui "get value of $(control "$1")"; }
+# the same without words that only stand there: a control often has the name of its heading
+control() { echo "(first UI element whose role is not \"AXStaticText\" and (name is \"$1\" or description is \"$1\" or value is \"$1\"))"; }
+# an option of a choice, by both their names
+option() { echo "(first UI element of $(control "$1") whose (name is \"$2\" or description is \"$2\"))"; }
+press() { click "$(control "$1")"; }
+pick() { click "$(option "$1" "$2")"; }
+# a real click in the middle of it
+click() {
+  [ "$(ui "exists $1")" = true ] || { echo "the window has no \"$1\""; screencapture -x dist/missing.png || true; ui 'get {role, name, description} of UI elements'; exit 1; }
   # shellcheck disable=SC2046
-  set -- $(ui "set e to $(named "$1")
+  set -- $(ui "set e to $1
     set {x, y} to position of e
     set {w, h} to size of e
     return ((x + w div 2) as text) & \" \" & ((y + h div 2) as text)")

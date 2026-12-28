@@ -27,6 +27,9 @@ $any = [NullString]::Value # a plain $null becomes an empty title, which matches
 $key = 'HKCU:\Software\Tonearm'
 New-Item -ItemType Directory -Force dist | Out-Null
 
+# Windows on ARM translates the program at its very first start, which has taken from 5 to over 8 seconds there
+function Open-Tonearm { $script:app = Start-Process dist\Tonearm.exe -PassThru; foreach ($i in 1..30) { if ((App) -ne $none) { break }; Start-Sleep 1 }; Start-Sleep 5; & "$PSScriptRoot\clear.ps1" }
+function Quit-Tonearm { Tell 0x111 8 0; if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' } }
 function App { [W.U]::FindWindow('TonearmWindow', $any) }
 function Running { @(Get-Process Tonearm -ErrorAction SilentlyContinue).Count }
 # the turntable on the desktop hangs in Progman or in one of the WorkerW windows, whichever this Windows uses
@@ -44,7 +47,7 @@ function Login { [bool](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Curre
 
 function Shot($name, $window) {
   $b = [Windows.Forms.SystemInformation]::VirtualScreen
-  if ($window) { $r = New-Object W.U+R; [W.U]::GetWindowRect($window, [ref]$r) | Out-Null; $b = [Drawing.Rectangle]::FromLTRB($r.L + 7, $r.T, $r.R_ - 7, $r.B - 7) } # without the invisible border
+  if ($window) { $r = New-Object W.U+R; [W.U]::GetWindowRect($window, [ref]$r) | Out-Null; $b = [Drawing.Rectangle]::FromLTRB($r.L, $r.T, $r.R_, $r.B) }
   $i = New-Object Drawing.Bitmap $b.Width, $b.Height
   [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
   $i.Save("$PWD\dist\$name.png"); $i.Dispose()
@@ -58,11 +61,11 @@ function ClickDesk($x, $y) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $s = [Math]::Max($b.Width / 2880, $b.Height / 1800)
   Mouse ($x * $s + ($b.Width - 2880 * $s) / 2) ($y * $s + ($b.Height - 1800 * $s) / 2)
 }
-# where a place of the room is in Tonearm's window: the room there is 680 of its 1000 points wide
+# where a place of the room is in Tonearm's window, which it fills
 function Spot($x, $y) {
   $h = App; $r = New-Object W.U+R; [W.U]::GetClientRect($h, [ref]$r) | Out-Null
   $p = New-Object W.U+P; [W.U]::ClientToScreen($h, [ref]$p) | Out-Null
-  $s = $r.R_ * 0.68 / 2880
+  $s = $r.R_ / 2880
   [int]($p.X + $x * $s); [int]($p.Y + $y * $s)
 }
 # a click on Tonearm's window, once the build machine's own notices are out of its way

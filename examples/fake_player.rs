@@ -2,7 +2,7 @@
 //! On Windows it prints what it is told to do, and what Windows says is playing.
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
-    use windows::Media::{MediaPlaybackStatus, MediaPlaybackType, Playback::MediaPlayer};
+    use windows::Media::{MediaPlaybackStatus, SystemMediaTransportControlsButton, MediaPlaybackType, Playback::MediaPlayer};
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
     use windows::Foundation::{TimeSpan, TypedEventHandler};
     use windows::Media::{Control::GlobalSystemMediaTransportControlsSessionManager, SystemMediaTransportControlsTimelineProperties};
@@ -18,8 +18,13 @@ fn main() -> windows::core::Result<()> {
     c.SetIsEnabled(true)?;
     c.SetIsPlayEnabled(true)?;
     c.SetIsPauseEnabled(true)?;
-    c.ButtonPressed(&TypedEventHandler::new(|_, e: windows::core::Ref<windows::Media::SystemMediaTransportControlsButtonPressedEventArgs>| {
-        println!("button {}", e.ok()?.Button()?.0);
+    c.ButtonPressed(&TypedEventHandler::new(|c: windows::core::Ref<windows::Media::SystemMediaTransportControls>, e: windows::core::Ref<windows::Media::SystemMediaTransportControlsButtonPressedEventArgs>| {
+        let b = e.ok()?.Button()?;
+        println!("button {}", b.0);
+        // does as it is told, as a player would
+        if let SystemMediaTransportControlsButton::Play | SystemMediaTransportControlsButton::Pause = b {
+            c.ok()?.SetPlaybackStatus(if b == SystemMediaTransportControlsButton::Play { MediaPlaybackStatus::Playing } else { MediaPlaybackStatus::Paused })?;
+        }
         Ok(())
     }))?;
     c.PlaybackPositionChangeRequested(&TypedEventHandler::new(|_, e: windows::core::Ref<windows::Media::PlaybackPositionChangeRequestedEventArgs>| {

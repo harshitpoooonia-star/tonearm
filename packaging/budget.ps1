@@ -37,7 +37,7 @@ function Measure-Tonearm($what, $again = $true) {
 }
 Measure-Tonearm 'window'
 ClickRoom 1300 1000; ClickRoom 1412 1062; Press 1 # the record, late on the needle's path, the Play or Pause button
-Press 206; Start-Sleep 2; Measure-Tonearm 'window and desktop'
+Press 6; Start-Sleep 2; Measure-Tonearm 'window and desktop'
 CloseApp; & "$PSScriptRoot\clear.ps1"; Shot 'playing'
 Measure-Tonearm 'desktop'
 # the build machine's own notice about its paging file likes to sit on the record
