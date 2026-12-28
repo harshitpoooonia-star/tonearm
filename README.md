@@ -52,7 +52,7 @@ Both of these are off until you switch them on:
 
 ![Tonearm's window](docs/window.jpg)
 
-**Something wrong?** Click Open log folder in Settings and send `log.txt`. It holds no track names.
+**Something wrong?** Click Open Log Folder in Settings and send `log.txt`. It holds no track names.
 
 ## What it does
 
