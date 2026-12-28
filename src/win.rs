@@ -124,7 +124,7 @@ struct Skin {
     behind: Option<Backdrop>,
     glass: Vec<([i32; 4], i32, Style, IDCompositionVisual)>,
     /// Each control as it was drawn last.
-    drawn: Vec<(Item, State, IDCompositionVisual)>,
+    drawn: Vec<(Item, State, IDCompositionVisual, IDCompositionSurface)>,
     /// Pictures to take away once a newer one covers them, or once they have faded out.
     gone: Vec<(IDCompositionVisual, IDCompositionVisual)>,
 }
@@ -335,13 +335,20 @@ impl Screen {
     fn upload(&self, p: &Picture) -> Result<IDCompositionSurface> {
         unsafe {
             let s = self.comp.CreateSurface(p.w as u32, p.h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
+            self.draw(&s, p)?;
+            Ok(s)
+        }
+    }
+
+    /// A picture of the same size as the surface.
+    fn draw(&self, s: &IDCompositionSurface, p: &Picture) -> Result<()> {
+        unsafe {
             let mut o = POINT::default();
             let t: ID3D11Texture2D = s.BeginDraw(None, &mut o)?;
             let (x, y) = (o.x as u32, o.y as u32);
             let area = D3D11_BOX { left: x, top: y, front: 0, right: x + p.w as u32, bottom: y + p.h as u32, back: 1 };
             self.context.UpdateSubresource(&t, 0, Some(&area), p.bgra.as_ptr() as _, p.w as u32 * 4, 0);
-            s.EndDraw()?;
-            Ok(s)
+            s.EndDraw()
         }
     }
 
@@ -410,10 +417,10 @@ impl Screen {
     }
 
     /// A picture at a place of the window in pixels. It fades in unless the user wants no motion.
-    unsafe fn put(&self, on: &IDCompositionVisual, p: &Picture, x: i32, y: i32, seconds: f32) -> Result<IDCompositionVisual> {
+    unsafe fn put(&self, on: &IDCompositionVisual, s: &IDCompositionSurface, x: i32, y: i32, seconds: f32) -> Result<IDCompositionVisual> {
         unsafe {
             let v = self.comp.CreateVisual()?;
-            v.SetContent(&self.upload(p)?)?;
+            v.SetContent(s)?;
             v.SetOffsetX2(x as f32)?;
             v.SetOffsetY2(y as f32)?;
             if seconds > 0.0 && !self.still {
@@ -448,15 +455,15 @@ impl Screen {
             if let Some(behind) = &skin.behind {
                 for (_, at, r, style) in &panes {
                     if !skin.glass.iter().any(|g| (g.0, g.1, g.2) == (*at, *r, *style)) {
-                        let v = self.put(&skin.panes, &pane(behind, *at, *r, k, *style, wish), px((at[0] - MARGIN) as f64), px((at[1] - MARGIN) as f64), QUICK)?;
+                        let v = self.put(&skin.panes, &self.upload(&pane(behind, *at, *r, k, *style, wish))?, px((at[0] - MARGIN) as f64), px((at[1] - MARGIN) as f64), QUICK)?;
                         skin.glass.push((*at, *r, *style, v));
                     }
                 }
             }
             let same = |a: &Item, b: &Item| (a.id, a.kind, a.at) == (b.id, b.kind, b.at);
-            for (item, state, v) in std::mem::take(&mut skin.drawn) {
+            for (item, state, v, s) in std::mem::take(&mut skin.drawn) {
                 if items.iter().any(|i| same(i, &item)) {
-                    skin.drawn.push((item, state, v));
+                    skin.drawn.push((item, state, v, s));
                 } else {
                     away(&skin.faces, v, &mut skin.gone)?;
                 }
@@ -476,18 +483,19 @@ impl Screen {
                 match old {
                     Some(o) => {
                         let d = &mut skin.drawn[o];
-                        d.2.SetContent(&self.upload(&picture)?)?;
+                        self.draw(&d.3, &picture)?; // the clock does this every second, so no new surface
                         (d.0, d.1) = (item.clone(), state);
                     }
                     None => {
                         let pad = px(PAD as f64);
-                        let v = self.put(&skin.faces, &picture, px(item.at[0] as f64) - pad, px(item.at[1] as f64) - pad, QUICK)?;
+                        let s = self.upload(&picture)?;
+                        let v = self.put(&skin.faces, &s, px(item.at[0] as f64) - pad, px(item.at[1] as f64) - pad, QUICK)?;
                         if item.kind == Kind::Group {
                             // below the rows that lie on it
                             skin.faces.RemoveVisual(&v)?;
                             skin.faces.AddVisual(&v, true, None)?;
                         }
-                        skin.drawn.push((item.clone(), state, v));
+                        skin.drawn.push((item.clone(), state, v, s));
                     }
                 }
             }
@@ -506,7 +514,7 @@ impl Screen {
         for g in &mut skin.glass {
             let at = g.0;
             let p = pane(skin.behind.as_ref().unwrap(), at, g.1, k, g.2, wish);
-            let new = unsafe { self.put(&skin.panes, &p, px(at[0] - MARGIN), px(at[1] - MARGIN), if first { 0.0 } else { 0.8 })? };
+            let new = unsafe { self.put(&skin.panes, &self.upload(&p)?, px(at[0] - MARGIN), px(at[1] - MARGIN), if first { 0.0 } else { 0.8 })? };
             skin.gone.push((skin.panes.clone(), std::mem::replace(&mut g.3, new)));
         }
         Ok(())

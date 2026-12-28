@@ -34,6 +34,7 @@ $desk desktop 1300 1000; sleep 2; state=$(music 'get player state')
 echo "after the needle: $at of $len, after the record: $state"
 screencapture -x dist/music-paused.png
 # one side, half a minute long here: it starts the paused song and stops it again
+music 'set player position to 5' # the click on the needle's path left it two seconds before the end
 open $app; sleep 3; press "Take Your Time"; press "Play Side A"; sleep 3; begun=$(music 'get player state'); shot music-side
 sleep 34; over=$(music 'get player state'); shot music-side-over
 echo "a side starts: $begun, and ends: $over"

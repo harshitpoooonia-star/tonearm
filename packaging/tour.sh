@@ -47,7 +47,7 @@ need "the turntable on the desktop is off" is "$(value "$desktop")" 0
 press "Open Tonearm"; sleep 2; shot main-silent
 need "the introduction ends in the main window" has Previous
 need "after the introduction the desktop is still untouched" not on_desktop
-press Settings; shot settings; press Close
+press Settings; sleep 1; shot settings; press Close
 press Rooms; shot rooms; press Close
 press "Take Your Time"; shot listen; press Close
 press "Record Players"; n=0
