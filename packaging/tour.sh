@@ -8,6 +8,7 @@ desktop="Turntable on my desktop"
 button="Turntable on the Desktop"
 login="Start Tonearm when I log in"
 $desk display 1280 800
+clear_glass
 osascript -e 'tell application "System Events" to set visible of every process whose name is not "Finder" to false' || true
 # from the disk image into Applications, as a person would
 hdiutil attach -quiet dist/Tonearm.dmg; cp -R /Volumes/Tonearm/Tonearm.app /Applications/; hdiutil detach -quiet /Volumes/Tonearm

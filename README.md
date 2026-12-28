@@ -42,7 +42,10 @@ To remove Tonearm, quit it and drag it from Applications to the Trash.
 Tonearm always opens as a window. The first time, a short introduction shows what it can do on made-up records, asks what it
 needs to ask and lets you pick a room. You can skip it, and see it again from Settings.
 
-After that the window has the turntable, what is playing, the controls, the rooms and the settings. Close it and Tonearm stays
+After that the room fills the window, and what you need floats on it as glass: the player at the bottom, the rooms and the
+settings at the top right. On macOS 26 that is Apple's own Liquid Glass. Older Macs and Windows get glass that Tonearm draws
+from the room behind it. If your system is set to less transparency or more contrast, the glass turns solid and gets clear edges.
+Close it and Tonearm stays
 by the clock (Windows) or in the menu bar (Mac), where you can also play, skip, open the window and quit.
 
 Both of these are off until you switch them on:
@@ -141,6 +144,7 @@ Measured by CI on build machines with a small display and a test track playing:
 | `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
 | `src/deck.rs` | When to wake, tested with a fake player |
 | `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
+| `src/glass.rs`, `src/face.rs`, `src/letters.rs` | The glass, the controls and the lettering that Tonearm draws itself |
 | `src/mine.rs`, `src/panels.rs` | Sleeve notes, loved records, words for the wall and the diary; their pages |
 | `src/side.rs`, `src/wear.rs` | Time set aside for music; how a sleeve ages |
 | `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |

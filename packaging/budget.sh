@@ -6,29 +6,32 @@ osascript -e 'tell application "System Events" to set visible of every process w
 ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 defaults delete app.tonearm.desktop 2> /dev/null || true; defaults write app.tonearm.desktop Toured -bool true
-open $app; sleep 5
-target/release/examples/fake_player tests/covers/sun.png 330 & player=$!
-sleep 10
+play() { open $app; sleep 5; target/release/examples/fake_player tests/covers/sun.png "$1" & player=$!; sleep 10; pid=$(pgrep -x tonearm); }
 over=0
-# once WHAT LIMIT: the clock and the slider in an open window cost AppKit more than the whole room does
+# once WHAT LIMIT SERVER: the clock and the slider in an open window cost AppKit more than the whole room does
 once() {
   a0=$(secs "$pid"); d0=$(secs "$ws"); sleep 30; a1=$(secs "$pid"); d1=$(secs "$ws")
   mb=$(footprint -p "$pid" | awk '/phys_footprint:/ { v = $2; if ($3 == "KB") v /= 1024; if ($3 == "GB") v *= 1024; print v; exit }')
-  awk -v a="$a0" -v b="$a1" -v c="$d0" -v d="$d1" -v e="$w0" -v f="$w1" -v n="$(sysctl -n hw.ncpu)" -v m="$mb" -v w="$1" -v l="$2" 'BEGIN {
+  awk -v a="$a0" -v b="$a1" -v c="$d0" -v d="$d1" -v e="$w0" -v f="$w1" -v n="$(sysctl -n hw.ncpu)" -v m="$mb" -v w="$1" -v l="$2" -v o="$3" 'BEGIN {
     cpu = (b - a) / 30 / n * 100; sys = ((d - c) / 30 - (f - e) / 20) / n * 100
     printf "%s: app CPU %.3f%%  window server +%.3f%%  memory %.1f MB\n", w, cpu, sys, m
-    exit (cpu > l || sys > 1 || m > 60 || m == "") }' | tee -a dist/budget.txt
+    exit (cpu > l || sys > o || m > 60 || m == "") }' | tee -a dist/budget.txt
   return "${PIPESTATUS[0]}"
 }
 # A busy moment of the build machine is not the app: over budget means twice in a row. Both measurements are printed.
-measure() { once "$1" "$2" || once "$1, again" "$2" || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
-pid=$(pgrep -x tonearm)
-shot main; measure window 0.2
-press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2
-shut; screencapture -x dist/playing.png; measure desktop 0.1
+measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
+# These machines come with Reduce Motion on, and then the record stands still. Without a graphics card of their own, each of
+# the 30 pictures a second of a turning one costs their window server far more than a real Mac's, hence two limits.
+turning=4
+wish reduceMotion true; play 200; measure "window, record still" 0.2 1; kill $player; quit
+wish reduceMotion false; wish reduceTransparency true; play 100; measure "window without glass" 0.2 $turning; kill $player; quit
+wish reduceTransparency false; play 390
+shot main; measure window 0.2 $turning
+press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2 $turning
+shut; screencapture -x dist/playing.png; measure desktop 0.1 $turning
 # the player with the most to draw, with its lights that count
 open $app; sleep 2; press "Record Players"; press Club; press Close; $desk room 1532 1101; shut; sleep 3
-screencapture -x dist/playing-club.png; measure "desktop, Club" 0.1
+screencapture -x dist/playing-club.png; measure "desktop, Club" 0.1 $turning
 wait $player; sleep 6
 r0=$(secs "$pid"); sleep 20; r1=$(secs "$pid")
 screencapture -x dist/stopped.png

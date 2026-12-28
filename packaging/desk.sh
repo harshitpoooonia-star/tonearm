@@ -32,6 +32,9 @@ need() {
   if "$@"; then echo "ok   $what"; else echo "FAIL $what"; screencapture -x dist/failed.png; cat ~/Library/Logs/Tonearm/log.txt; exit 1; fi | tee -a dist/checks.txt
   return "${PIPESTATUS[0]}"
 }
+# sets a wish in Accessibility > Display; the build machines start with less transparency
+wish() { defaults write com.apple.universalaccess "$1" -bool "$2" || sudo defaults write com.apple.universalaccess "$1" -bool "$2" || echo "::warning::NOT CHECKED: this Mac doesn't let a script set $1"; }
+clear_glass() { wish reduceTransparency false; wish reduceMotion false; defaults read com.apple.universalaccess | grep -E 'reduce|Contrast' || true; }
 not() { ! "$@"; }
 is() { [ "$1" = "$2" ]; }
 on_desktop() { is "$($desk on-desktop)" yes; }
