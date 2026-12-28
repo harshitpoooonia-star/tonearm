@@ -23,7 +23,7 @@ set data of artwork 1 of t to (read (POSIX file \"$PWD/tests/covers/sun.png\") a
 play t"
 osascript -e 'tell application "System Events" to set visible of process "Music" to false' || true
 sleep 3; defaults write app.tonearm.desktop Toured -bool true; defaults write app.tonearm.desktop Desktop -int 1
-open $app; sleep 10
+open --env TONEARM_HURRY=44 $app; sleep 10
 screencapture -x dist/music.png; shot music-window
 need "the window shows the song" has "Real Pressing"
 shut
@@ -32,6 +32,12 @@ $desk desktop 1412 1062; sleep 2; at=$(music 'get player position'); len=$(music
 $desk desktop 1300 1000; sleep 2; state=$(music 'get player state')
 echo "after the needle: $at of $len, after the record: $state"
 screencapture -x dist/music-paused.png
+# one side, half a minute long here: it starts the paused song and stops it again
+open $app; sleep 3; press "Take Your Time"; press "Play Side A"; sleep 3; begun=$(music 'get player state'); shot music-side
+sleep 34; over=$(music 'get player state'); shot music-side-over
+echo "a side starts: $begun, and ends: $over"
+need "a side starts the paused player" is "$begun" playing
+need "and stops it at the end" is "$over" paused
 pkill -x tonearm
 awk -v a="$at" -v l="$len" 'BEGIN { exit !(a > l * 0.8) }' || { echo "the needle did not move the track"; exit 1; }
 [ "$state" = paused ] || { echo "the record did not pause it"; exit 1; }

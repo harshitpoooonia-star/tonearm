@@ -63,6 +63,14 @@ Both of these are off until you switch them on:
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
 - **Synced lyrics on the wall**, if you turn them on in Settings.
+- **Sleeve notes.** Turn the sleeve over and write on the back. The note is there again whenever that record plays.
+- **Loved records.** Their sleeves show the wear of being taken out often, and no two wear alike.
+- **One side.** Set aside 22 minutes, for reading or for nothing. The arm crosses the record once, the music stops with
+  the song, and you can turn the record over.
+- **Winding down.** Half an hour in which the room goes dark, and then the music stops.
+- **A room that follows your day**, from the first light to the last, if you like. By your computer's clock.
+- **Your own words on the wall**, or a quiet question for each song.
+- **A listening diary, off by default.** What you played on a day, and a line about it.
 - **Works with** any Windows player that shows up in the system media controls, and with Spotify and Apple Music on the Mac.
 
 | On macOS | On Windows |
@@ -71,7 +79,11 @@ Both of these are off until you switch them on:
 
 ## Privacy
 
-No account needed and no telemetry. It goes online only for:
+No account needed and no telemetry. Sleeve notes, your words and the diary stay in two files on your computer
+(`%LOCALAPPDATA%\Tonearm` or `~/Library/Application Support/Tonearm`). The diary is off until you switch it on, nothing you
+play is written down while it is off, and switching it off offers to delete what it has. The notes carry no names of records.
+
+Tonearm goes online only for:
 
 - **Covers on the Mac:** Spotify's own link or, when the Music app has no picture, a search of Apple's catalogue by artist and title.
 - **Lyrics, off by default:** artist, title and length go to [lrclib.net](https://lrclib.net), unless the Mac's Music app has
@@ -127,8 +139,10 @@ Measured by CI on build machines with a small display and a test track playing:
 | `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
 | `src/deck.rs` | When to wake, tested with a fake player |
 | `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
+| `src/mine.rs`, `src/panels.rs` | Sleeve notes, loved records, words for the wall and the diary; their pages |
+| `src/side.rs`, `src/wear.rs` | Time set aside for music; how a sleeve ages |
 | `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |
-| `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and five commands |
+| `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and a few commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
 | `src/win.rs`, `src/mac.rs` | The two native apps |
 | `src/log.rs` | The log file |

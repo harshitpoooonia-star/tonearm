@@ -14,6 +14,8 @@ pub const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
     PlayPause,
+    Play,
+    Pause,
     Next,
     Previous,
     Seek(Duration),
@@ -160,6 +162,8 @@ impl<S: System> Remote<S> {
         let r = match c {
             // Pausing what is already paused is refused with 403, which spares us asking what is playing.
             Command::PlayPause => self.call("PUT", "pause").and_then(|s| if s.0 == 403 { self.call("PUT", "play") } else { Ok(s) }),
+            Command::Play => self.call("PUT", "play"),
+            Command::Pause => self.call("PUT", "pause"),
             Command::Next => self.call("POST", "next"),
             Command::Previous => self.call("POST", "previous"),
             Command::Seek(t) => self.call("PUT", &format!("seek?position_ms={}", t.as_millis())),

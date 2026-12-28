@@ -1,7 +1,7 @@
 //! Windows: a DirectComposition tree behind the desktop icons. The system compositor turns the
 //! record; this process only wakes for a new track, a click, or the arm's next step.
 use crate::letters;
-use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, mine::*, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
@@ -22,6 +22,8 @@ use windows::Win32::Security::Credentials::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Time::SystemTimeToFileTime;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Web::Http::Filters::HttpBaseProtocolFilter;
 use windows::Web::Http::Headers::HttpCredentialsHeaderValue;
@@ -29,7 +31,7 @@ use windows::Web::Http::{HttpClient, HttpMethod, HttpRequestMessage, HttpStringC
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_ESCAPE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -49,7 +51,9 @@ const MSG_NEWS: u32 = WM_APP + 10;
 const MSG_SEEK: u32 = WM_APP + 11;
 const MSG_CLOSED: u32 = WM_APP + 12;
 const MSG_DRESSED: u32 = WM_APP + 13;
-const MSG_FACE: u32 = WM_APP + 14;
+const MSG_PLAYER: u32 = WM_APP + 14;
+const MSG_TYPED: u32 = WM_APP + 15;
+const MSG_FACE: u32 = WM_APP + 16;
 const TIMER_DECK: usize = 1;
 const TIMER_FADE: usize = 2;
 const TIMER_MEDIA: usize = 3;
@@ -626,6 +630,14 @@ impl Stage for Screen {
             }
         }
     }
+    fn player(&mut self, play: bool) {
+        post(MSG_PLAYER, play as usize, 0);
+    }
+    fn local(&self) -> u64 {
+        let mut t = FILETIME::default();
+        unsafe { _ = SystemTimeToFileTime(&GetLocalTime(), &mut t) };
+        (((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) / 10_000_000).saturating_sub(11_644_473_600)
+    }
 }
 
 fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
@@ -760,7 +772,7 @@ impl Media {
         let position = position.unwrap_or(if same { old.position } else { Duration::ZERO });
         // Players often announce the title first and the picture a moment later: keep the old sleeve until then.
         let (art, art_id) = if art.is_none() && same { (old.art.clone(), old.art_id) } else { (art, art_id) };
-        Some(Track { title, artist, album, words: String::new(), art_id, art, playing: self.playing(), position, length })
+        Some(Track { title, artist, album, words: String::new(), art_id, art, playing: self.playing(), position, length, loved: None })
     }
 }
 
@@ -904,6 +916,8 @@ fn control(s: Option<GlobalSystemMediaTransportControlsSession>, c: Command) {
         let try_here = |s: &GlobalSystemMediaTransportControlsSession| -> Result<bool> {
             match c {
                 Command::PlayPause => s.TryTogglePlayPauseAsync()?.join(),
+                Command::Play => s.TryPlayAsync()?.join(),
+                Command::Pause => s.TryPauseAsync()?.join(),
                 Command::Next => s.TrySkipNextAsync()?.join(),
                 Command::Previous => s.TrySkipPreviousAsync()?.join(),
                 Command::Seek(t) => s.TryChangePlaybackPositionAsync((t.as_nanos() / 100) as i64)?.join(),
@@ -1159,9 +1173,11 @@ fn option_of(c: HWND, i: &Item) -> usize {
 
 /// The words in a control, with plain line ends.
 fn text_of(c: HWND) -> String {
-    let mut b = [0u16; 2100];
-    let n = unsafe { GetWindowTextW(c, &mut b) } as usize;
-    String::from_utf16_lossy(&b[..n]).replace("\r\n", "\n")
+    unsafe {
+        let mut b = vec![0u16; GetWindowTextLengthW(c) as usize + 1];
+        let n = GetWindowTextW(c, &mut b) as usize;
+        String::from_utf16_lossy(&b[..n]).replace("\r\n", "\n")
+    }
 }
 
 fn fill(c: HWND, i: &Item) {
@@ -1175,6 +1191,7 @@ fn fill(c: HWND, i: &Item) {
             }
             Kind::Slider if !SHOWN.with_borrow(|s| s.dragging) => _ = send(c, TBM_SETPOS, 1, i.value as isize),
             Kind::Slider => {}
+            Kind::Edit if i.id == CLIENT => {}
             _ => {
                 if text_of(c) != i.text {
                     _ = SetWindowTextW(c, &HSTRING::from(i.text.replace('\n', "\r\n")));
@@ -1235,11 +1252,11 @@ fn make(h: HWND, n: usize, i: &Item) -> Result<()> {
             send(c, TBM_SETPAGESIZE, 0, 50);
         }
         Kind::Edit | Kind::Note => {
-            let (style, inset, most) = if i.kind == Kind::Edit { (ES_AUTOHSCROLL as u32, EDIT_IN, 128) } else { ((ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32, NOTE_IN, 1000) };
+            let (style, inset) = if i.kind == Kind::Edit { (ES_AUTOHSCROLL as u32, EDIT_IN) } else { ((ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32, NOTE_IN) };
             let at = [x + inset.0, y + inset.1, w - 2 * inset.0, tall - 2 * inset.1];
             let c = add(w!("EDIT"), &i.text.replace('\n', "\r\n"), style | tab | group, at, id)?;
             send(c, WM_SETFONT, font.0 as usize, 0);
-            send(c, 0xC5, most, 0); // EM_LIMITTEXT
+            send(c, EM_LIMITTEXT, if i.id == CLIENT { 128 } else { room_for(i.id) }, 0);
             unsafe {
                 name(c, PROPID_ACC_NAME, i.label());
                 _ = SetWindowSubclass(c, Some(on_edit), 1, 0);
@@ -1397,15 +1414,12 @@ unsafe extern "system" fn on_window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     if control_of(NOW).is_some() {
                         post(WM_COMMAND, NOW, 0); // Esc leaves the settings
                     }
+                } else if id > CONTROL && code == EN_CHANGE {
+                    // written down at once, since the box may be gone when the app gets to it
+                    typed(id - CONTROL, &text_of(HWND(l.0 as _)));
+                    post(MSG_TYPED, 0, 0);
                 } else if id > CONTROL && code == BN_CLICKED {
                     post(WM_COMMAND, id - CONTROL, 0);
-                } else if id > CONTROL && code == EN_CHANGE {
-                    let c = HWND(l.0 as _);
-                    // not when we put the words there ourselves
-                    if item_of(c).is_some_and(|i| i.text != text_of(c)) {
-                        typed(id - CONTROL, &text_of(c));
-                        post(MSG_WINDOWS, 0, 0);
-                    }
                 }
                 LRESULT(0)
             }
@@ -1505,6 +1519,7 @@ unsafe extern "system" fn on_window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 
 struct App {
     deck: Deck,
+    mine: Mine,
     screen: Screen,
     media: Option<Media>,
     off: Vec<String>,
@@ -1532,9 +1547,14 @@ impl App {
 
     /// Brings the window in line with everything else.
     fn show(&mut self) {
+        self.mine.absorb();
+        if self.tour.is_none() && self.mine.lend(&mut self.deck) {
+            self.deck.refresh(clock(), &mut self.screen);
+        }
         let h = app_window();
         let t = &self.deck.track;
-        let timer = !h.is_invalid() && self.tour.is_none() && t.playing && !t.length.is_zero() && unsafe { !IsIconic(h).as_bool() };
+        let moving = self.tour.is_none() && t.playing && !t.length.is_zero() || self.page == Page::Listen && self.deck.running().is_some();
+        let timer = !h.is_invalid() && moving && unsafe { !IsIconic(h).as_bool() };
         unsafe {
             if timer {
                 SetTimer(Some(main_window()), TIMER_CLOCK, 1000, None);
@@ -1556,11 +1576,17 @@ impl App {
             displays: &displays,
             spotify: &|| (SPOTIFY.connected(), if self.signing { WAITING.into() } else { SPOTIFY.status() }),
             trust: [UNKNOWN; 2],
+            mine: &self.mine,
+            side: self.deck.side.as_ref(),
+            now: clock(),
+            today: self.screen.local() / 86400,
         }));
         self.screen.dress();
     }
 
     fn turn_to(&mut self, p: Page) {
+        self.mine.absorb();
+        self.mine.turned(p);
         self.page = p;
         self.show();
         self.windows_moved();
@@ -1587,6 +1613,7 @@ impl App {
     }
 
     fn begin_tour(&mut self) {
+        self.mine.put_down(clock());
         self.deck = Deck::new(self.deck.set);
         self.tour = Some(Tour::begin(&mut self.deck, clock(), &mut self.screen));
         if self.deck.set[DESKTOP] == 1 {
@@ -1623,7 +1650,18 @@ impl App {
             self.arrange();
         }
         self.words();
+        if row == DIARY && self.tour.is_none() {
+            self.hear();
+            if self.page == Page::Diary || value == 0 && self.mine.kept() {
+                return self.command(DIARY_PAGE); // it asks what to do with what is there
+            }
+        }
         self.show();
+    }
+
+    /// Tells the diary, if there is one, what the player does.
+    fn hear(&mut self) {
+        self.mine.follow(self.deck.set[DIARY] == 1, &self.deck.track, clock(), self.screen.local());
     }
 
     /// The button next to the notice.
@@ -1714,7 +1752,7 @@ impl App {
     }
 
     fn media_changed(&mut self) {
-        let t = self.media.as_ref().and_then(|m| m.track(&self.deck.now_playing(clock()))).unwrap_or_default();
+        let mut t = self.media.as_ref().and_then(|m| m.track(&self.deck.now_playing(clock()))).unwrap_or_default();
         tray(NIM_MODIFY, &t.name());
         if self.tour.is_some() {
             return; // the deck is taken, it hears about the player afterwards
@@ -1723,7 +1761,9 @@ impl App {
             self.rebuild();
         }
         let (old, id, title) = (self.deck.track.art_id, t.art_id, t.title.clone());
+        t.loved = self.mine.loved(&t);
         self.deck.play(t, clock(), &mut self.screen);
+        self.hear();
         self.show();
         self.words();
         let spotify = || self.media.as_ref()?.session.as_ref()?.SourceAppUserModelId().ok().filter(|i| i.to_string_lossy().contains("Spotify"));
@@ -1755,7 +1795,7 @@ impl App {
         if let Some(t) = touch(((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k) {
             match &mut self.tour {
                 Some(tour) => tour.touch(t, &mut self.deck, clock(), &mut self.screen),
-                None => self.act(t),
+                None => self.act(self.deck.meant(t)),
             }
         }
     }
@@ -1774,7 +1814,7 @@ impl App {
             }
             LOGS => Native.browse(&tonearm::log::path().with_file_name("").to_string_lossy()),
             CONNECT => {
-                let client = typed_in(CLIENT);
+                let client = control_of(CLIENT).map(text_of).unwrap_or_default();
                 self.signing = true;
                 self.show();
                 std::thread::spawn(move || {
@@ -1830,6 +1870,13 @@ impl App {
                     self.show();
                 }
             }
+            _ if self.tour.is_none() => match self.mine.command(id, &mut self.deck, clock(), &mut self.screen) {
+                Some(p) => {
+                    self.turn_to(p);
+                    _ = self.open();
+                }
+                None => self.show(),
+            },
             _ => {}
         }
     }
@@ -1874,7 +1921,7 @@ fn balloon(title: &str, text: &str) {
 }
 
 fn menu() {
-    let Some((title, look, desk)) = APP.with(|a| a.try_borrow().ok()?.as_ref().map(|a| (if a.tour.is_some() { String::new() } else { a.deck.track.name() }, a.deck.look(), a.deck.set[DESKTOP] == 1))) else { return };
+    let Some((title, look, set, own)) = APP.with(|a| a.try_borrow().ok()?.as_ref().map(|a| (if a.tour.is_some() { String::new() } else { a.deck.track.name() }, a.deck.look(), a.deck.set, a.tour.is_none().then(|| a.deck.running().is_some())))) else { return };
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |m: HMENU, id: usize, text: &str, on: bool| {
@@ -1890,8 +1937,18 @@ fn menu() {
         add(m, PREVIOUS, "Previous", false);
         line();
         add(m, LAMP_SWITCH, "Lamp", look.lamp);
-        add(m, ON_DESKTOP, "Turntable on the desktop", desk);
+        if let Ok(rooms) = CreatePopupMenu() {
+            ROWS[SCENE].options.iter().enumerate().for_each(|(i, name)| add(rooms, choice(SCENE, i), name, set[SCENE] as usize == i));
+            _ = AppendMenuW(m, MF_POPUP, rooms.0 as usize, w!("Room"));
+        }
+        add(m, ON_DESKTOP, "Turntable on the desktop", set[DESKTOP] == 1);
         line();
+        if let Some(running) = own {
+            for (id, text) in own_menu(running) {
+                add(m, *id, text, false);
+            }
+            line();
+        }
         add(m, OPEN, "Open Tonearm", false);
         add(m, SETTINGS, "Settings...", false);
         line();
@@ -1952,7 +2009,11 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                         return a.rebuild();
                     }
                     a.windows_moved();
+                    let side = a.deck.running().is_some();
                     a.sync();
+                    if side && a.deck.running().is_none() {
+                        a.show();
+                    }
                 }
                 TIMER_FADE => unsafe {
                     _ = KillTimer(Some(h), TIMER_FADE);
@@ -1982,7 +2043,7 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         MSG_TIME => {
             // only lyrics and a moved needle need to know at once, the arm finds out at its next step
-            with(m, |a| if a.deck.set[LYRICS] > 0 || a.sought.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { a.sync() });
+            with(m, |a| if a.deck.set[LYRICS] > 0 || a.deck.running().is_some() || a.sought.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { a.sync() });
             LRESULT(0)
         }
         MSG_SPOTIFY => {
@@ -1997,12 +2058,22 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             with(m, |a| if a.tour.is_none() { a.act(Touch::Seek(w.0.min(NOTCHES) as f32 / NOTCHES as f32)) });
             LRESULT(0)
         }
+        MSG_TYPED => {
+            with(m, App::show);
+            LRESULT(0)
+        }
+        MSG_PLAYER => {
+            with(m, |a| control(a.media.as_ref().and_then(|m| m.session.clone()), if w.0 == 1 { Command::Play } else { Command::Pause }));
+            LRESULT(0)
+        }
         MSG_CLOSED => {
             with(m, |a| {
-                a.rebuild();
+                a.mine.absorb();
                 if a.tour.is_none() {
                     a.page = Page::Now;
+                    a.mine.turned(Page::Now);
                 }
+                a.rebuild();
                 if read(KEY, w!("Hinted")).is_none() {
                     write(KEY, w!("Hinted"), "1");
                     balloon("Tonearm is still running", "Click this icon to open it again. Right-click it to quit.");
@@ -2051,6 +2122,10 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_ENDSESSION => {
             if w.0 != 0 {
                 log("quit, Windows is closing the session");
+                with(m, |a| {
+                    a.mine.absorb();
+                    a.mine.put_down(clock());
+                });
             }
             LRESULT(0)
         }
@@ -2217,7 +2292,7 @@ fn start() -> Result<()> {
         let off: Vec<String> = read(KEY, w!("DisplaysOff")).unwrap_or_default().split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
         let screen = Screen::new(&off, false, HWND::default())?;
         let media = Media::new().inspect_err(|e| log(&format!("no media controls: {:#x}", e.code().0))).ok();
-        let mut app = App { deck: Deck::new(set), screen, media, off, clicks: None, sought: None, page: Page::Now, tour: None, signing: false, broke, update: None };
+        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, media, off, clicks: None, sought: None, page: Page::Now, tour: None, signing: false, broke, update: None };
         tray(NIM_ADD, "");
         app.open()?; // however Tonearm was started, at login too
         if read(KEY, &HSTRING::from(TOURED)).is_none() {
@@ -2253,12 +2328,22 @@ fn start() -> Result<()> {
                 let to = (x - r.left) as f64 / (r.right - r.left).max(1) as f64 * NOTCHES as f64;
                 send(msg.hwnd, TBM_SETPOS, 1, to.clamp(0.0, NOTCHES as f64) as isize);
             }
+            // or a box with several lines would close the window
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE.0 as usize && !s.is_invalid() && IsChild(s, msg.hwnd).as_bool() {
+                if control_of(NOW).is_some() {
+                    post(WM_COMMAND, NOW, 0);
+                }
+                continue;
+            }
             // gives the window its Tab, arrow, Enter and Esc keys
             if s.is_invalid() || !IsDialogMessageW(s, &msg).as_bool() {
                 DispatchMessageW(&msg);
             }
         }
-        APP.set(None); // takes the room off the desktop before we go
+        if let Some(mut a) = APP.take() {
+            a.mine.absorb();
+            a.mine.put_down(clock());
+        } // takes the room off the desktop before we go
         _ = CloseHandle(once);
         Ok(())
     }

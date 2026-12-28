@@ -1,9 +1,14 @@
 //! What the window shows: the introduction, what is playing, the settings. Both apps turn these lists into their
 //! system's own controls, so the words and the places are the same on both.
 use crate::deck::Track;
+use crate::mine::{self, DIARY_PAGE, LISTEN, Mine, SLEEVE};
+use crate::panels;
+use crate::side::Side;
 use crate::scene::LIGHTS;
 use crate::settings::*;
 use std::time::Duration;
+
+pub use crate::mine::typed;
 
 /// The inside of the window, in points: the whole room, 3/8 of its 2880 x 1800 pixels.
 pub const SIZE: (i32, i32) = (1080, 675);
@@ -23,6 +28,11 @@ pub enum Page {
     Now,
     Rooms,
     Settings,
+    /// Taking your time: a side, winding down, the light and the wall.
+    Listen,
+    /// The back of the sleeve that is on.
+    Sleeve,
+    Diary,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -196,19 +206,26 @@ pub struct Facts<'a> {
     pub spotify: &'a dyn Fn() -> (bool, String),
     /// Spotify, then Music.
     pub trust: [u8; 2],
+    pub mine: &'a Mine,
+    /// The time set aside, also once it is over.
+    pub side: Option<&'a Side>,
+    /// By the deck's clock.
+    pub now: Duration,
+    /// The day on the user's wall, since 1970.
+    pub today: u64,
 }
 
 pub struct List(Vec<Item>);
 
 impl List {
-    fn add(&mut self, id: usize, kind: Kind, at: [i32; 4], text: impl Into<String>, value: usize) -> &mut Item {
+    pub fn add(&mut self, id: usize, kind: Kind, at: [i32; 4], text: impl Into<String>, value: usize) -> &mut Item {
         self.0.push(Item { id, kind, at, text: text.into(), name: "", sym: None, value, live: true });
         self.0.last_mut().unwrap()
     }
-    fn say(&mut self, kind: Kind, at: [i32; 4], text: impl Into<String>) {
+    pub fn say(&mut self, kind: Kind, at: [i32; 4], text: impl Into<String>) {
         self.add(0, kind, at, text, 0);
     }
-    fn symbol(&mut self, id: usize, sym: Sym, at: [i32; 4], label: &str, on: bool) -> &mut Item {
+    pub fn symbol(&mut self, id: usize, sym: Sym, at: [i32; 4], label: &str, on: bool) -> &mut Item {
         let i = self.add(id, Kind::Symbol, at, label, on as usize);
         i.sym = Some(sym);
         i
@@ -224,7 +241,7 @@ impl List {
         }
     }
     /// The panel on the right, for a page next to the room. Put its items in `PANEL_IN`.
-    fn panel(&mut self, title: &str) {
+    pub fn panel(&mut self, title: &str) {
         self.add(0, Kind::Panel, PANEL_AT, "", 26);
         self.page_top(title, PANEL_AT, PANEL_IN[0]);
     }
@@ -241,29 +258,29 @@ const PANEL_AT: [i32; 4] = [744, 60, 312, 599];
 pub const PANEL_IN: [i32; 4] = [760, 116, 280, 527];
 
 /// Settings below each other, in boxes.
-struct Column {
-    x: i32,
-    y: i32,
-    w: i32,
+pub struct Column {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
 }
 
 const ROW: i32 = 38;
 
 impl Column {
-    fn heading(&mut self, l: &mut List, text: &str) {
+    pub fn heading(&mut self, l: &mut List, text: &str) {
         l.say(Kind::Heading, [self.x, self.y, self.w, 18], text);
         self.y += 24;
     }
     /// The box for the next so many rows.
-    fn group(&mut self, l: &mut List, rows: i32) {
+    pub fn group(&mut self, l: &mut List, rows: i32) {
         l.add(0, Kind::Group, [self.x, self.y, self.w, rows * ROW], "", rows as usize);
     }
     /// The place of the next row.
-    fn row(&mut self) -> [i32; 4] {
+    pub fn row(&mut self) -> [i32; 4] {
         self.y += ROW;
         [self.x + 14, self.y - ROW + 5, self.w - 28, 28]
     }
-    fn flip<'a>(&mut self, l: &'a mut List, row: usize, f: &Facts) -> &'a mut Item {
+    pub fn flip<'a>(&mut self, l: &'a mut List, row: usize, f: &Facts) -> &'a mut Item {
         l.flip(row, self.row(), f)
     }
     fn pick(&mut self, l: &mut List, row: usize, f: &Facts) {
@@ -271,7 +288,7 @@ impl Column {
         l.say(Kind::Body, [x, y + 5, 140, 18], ROWS[row].label);
         l.add(choice(row, 0), Kind::Choice(row), [x + w - 260, y, 260, h], ROWS[row].label, f.set[row] as usize);
     }
-    fn note(&mut self, l: &mut List, lines: i32, text: impl Into<String>) {
+    pub fn note(&mut self, l: &mut List, lines: i32, text: impl Into<String>) {
         l.say(Kind::Small, [self.x, self.y + 6, self.w, lines * 16], text);
         self.y += lines * 16 + 6;
     }
@@ -284,10 +301,18 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
     let mut l = List(vec![]);
     match p {
         Page::Tour(step) => tour(&mut l, step, f),
-        Page::Now => player(&mut l, f, 192),
+        Page::Now => player(&mut l, f, 192, p),
         Page::Rooms => {
-            player(&mut l, f, 24);
+            player(&mut l, f, 24, p);
             rooms(&mut l, f);
+        }
+        Page::Listen | Page::Sleeve | Page::Diary => {
+            player(&mut l, f, 24, p);
+            match p {
+                Page::Listen => panels::listen(&mut l, f),
+                Page::Sleeve => panels::sleeve(&mut l, f),
+                _ => panels::diary(&mut l, f),
+            }
         }
         Page::Settings => settings(&mut l, f),
     }
@@ -303,8 +328,10 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
 }
 
 /// The pages behind the symbols at the top. One line for each.
-fn tools(_: &Facts) -> Vec<(Page, usize, Sym, &'static str)> {
-    vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")]
+fn tools(f: &Facts) -> Vec<(Page, usize, Sym, &'static str)> {
+    let mut t = vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Listen, LISTEN, Sym::Timer, "Take Your Time"), (Page::Diary, DIARY_PAGE, Sym::Book, "Listening Diary"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")];
+    t.retain(|t| t.0 != Page::Diary || f.set[DIARY] == 1);
+    t
 }
 
 fn toolbar(l: &mut List, p: Page, f: &Facts) {
@@ -400,7 +427,7 @@ pub fn minutes(t: Duration) -> String {
 }
 
 /// The bar at the bottom: what is playing, and the controls.
-fn player(l: &mut List, f: &Facts, x: i32) {
+fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
     let t = f.track;
     let silent = t.title.is_empty();
     if let Some((text, help)) = &f.notice {
@@ -421,9 +448,10 @@ fn player(l: &mut List, f: &Facts, x: i32) {
     let time = |t: Duration| if known { minutes(t) } else { String::new() };
     l.say(Kind::Time, [x + 352, 621, 48, 16], time(f.at.min(t.length)));
     let done = if known { (f.at.as_secs_f64() / t.length.as_secs_f64()).min(1.0) } else { 0.0 };
-    let s = l.add(SEEK, Kind::Slider, [x + 408, 617, 172, 24], "", (done * NOTCHES as f64) as usize);
+    let s = l.add(SEEK, Kind::Slider, [x + 408, 617, 136, 24], "", (done * NOTCHES as f64) as usize);
     (s.live, s.name) = (known, "Position in the track");
-    l.say(Kind::Time, [x + 584, 621, 48, 16], time(t.length));
+    l.say(Kind::Time, [x + 548, 621, 48, 16], time(t.length));
+    l.symbol(if p == Page::Sleeve { NOW } else { SLEEVE }, Sym::Write, [x + 610, 611, 36, 36], "Sleeve Notes", p == Page::Sleeve || f.mine.has_note(t)).live = mine::record(t).is_some();
     l.symbol(LAMP_SWITCH, Sym::Lamp, [x + 648, 611, 36, 36], "Lamp", f.set[LAMP_ON] == 1);
 }
 
@@ -481,13 +509,24 @@ fn settings(l: &mut List, f: &Facts) {
         l.say(Kind::Body, [x, y + 5, 240, 18], "Connected");
         l.add(DISCONNECT, Kind::Button, [x + w - 110, y, 110, 28], "Disconnect", 0);
     } else {
-        l.add(CLIENT, Kind::Edit, [x, y, 196, 28], typed_in(CLIENT), 0).name = "Client ID";
+        l.add(CLIENT, Kind::Edit, [x, y, 196, 28], "", 0).name = "Client ID";
         l.add(CONNECT, Kind::Button, [x + 204, y, 90, 28], "Connect", 0).live = said != WAITING;
         l.add(DASHBOARD_PAGE, Kind::Button, [x + 302, y, 106, 28], "Dashboard", 0);
     }
     let sharper = if f.mac { "" } else { ", and gets sharper covers" };
     c.note(l, 5, format!("Optional, needs Premium. Controls Spotify on your phone or speakers{sharper}. In the dashboard, create an app with the redirect address {} and paste its Client ID above.", crate::spotify::REDIRECT));
     c.note(l, 2, said);
+    c.y += 20;
+    let more = f.set[DIARY] == 1 || f.mine.kept();
+    c.heading(l, "Listening diary");
+    c.group(l, 1 + more as i32);
+    c.flip(l, DIARY, f);
+    if more {
+        let [x, y, w, _] = c.row();
+        l.say(Kind::Body, [x, y + 5, 240, 18], "What it has so far");
+        l.add(DIARY_PAGE, Kind::Button, [x + w - 110, y, 110, 28], "Open Diary", 0);
+    }
+    c.note(l, 2, ROWS[DIARY].note);
     let y = left.max(c.y) + 24;
     for (id, x, w, text) in [(TOUR, 84, 160, "Show Introduction"), (LOGS, 252, 148, "Open Log Folder"), (RESET, 700, 156, "Reset to Defaults"), (QUIT, 864, 132, "Quit Tonearm")] {
         l.add(id, Kind::Button, [x, y, w, 32], text, 0);
@@ -495,7 +534,7 @@ fn settings(l: &mut List, f: &Facts) {
     let end = y + 32 + 20;
     l.0[pane].at[3] = end - 60;
     if end <= 587 {
-        player(l, &Facts { notice: None, ..*f }, 192);
+        player(l, &Facts { notice: None, ..*f }, 192, Page::Settings);
     }
 }
 
@@ -505,20 +544,6 @@ pub const WAITING: &str = "Waiting for you to sign in, in your browser.";
 pub static CARDS: &[&[u8]] = & [include_bytes!("../assets/night/card.jpg"), include_bytes!("../assets/morning/card.jpg"), include_bytes!("../assets/bar/card.jpg")];
 pub const CARD: (usize, usize) = (256, 160);
 const _: () = assert!(LIGHTS.len() <= CARDS.len());
-
-/// What people have typed, by the control. Pages take it from here, so a new page never loses it.
-static TYPED: std::sync::Mutex<Vec<(usize, String)>> = std::sync::Mutex::new(vec![]);
-
-/// Both apps call this on every change by the user, with plain line ends.
-pub fn typed(id: usize, text: &str) {
-    let mut all = TYPED.lock().unwrap();
-    all.retain(|t| t.0 != id);
-    all.push((id, text.into()));
-}
-
-pub fn typed_in(id: usize) -> String {
-    TYPED.lock().unwrap().iter().find(|t| t.0 == id).map(|t| t.1.clone()).unwrap_or_default()
-}
 
 /// What has to change on screen: `None` when controls came, went or moved, so all of them have to be made again.
 pub fn same_places(a: &[Item], b: &[Item]) -> bool {
@@ -531,14 +556,47 @@ mod tests {
 
     fn every(mut check: impl FnMut(&str, Vec<Item>)) {
         let quiet = Track::default();
+        let mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
         let song = Track { title: "A song".into(), artist: "Somebody".into(), playing: true, length: Duration::from_secs(210), ..Default::default() };
         for mac in [false, true] {
             for (track, n, connected, trust) in [(&quiet, 1, false, UNKNOWN), (&song, 6, true, ASKING), (&song, 2, false, REFUSED), (&quiet, 2, false, MISSING)] {
                 let displays = || (0..n).map(|i| (format!("Display {} (2560×1440)", i + 1), true)).collect();
                 for refused in [false, true] {
-                    let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2] };
+                    let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2], mine: &mine, side: None, now: Duration::ZERO, today: 20_815 };
                     for p in (0..STEPS).map(Page::Tour).chain([Page::Now, Page::Rooms, Page::Settings]) {
                         check(&format!("{p:?} mac {mac}"), page(p, &f));
+                    }
+                }
+            }
+        }
+        own(&mut check);
+    }
+
+    /// The pages in the panel, in every state they have.
+    fn own(mut check: impl FnMut(&str, Vec<Item>)) {
+        use crate::mine::*;
+        let song = Track { title: "A song with quite a long name, live".into(), artist: "Somebody & Somebody Else".into(), album: "An album with a name that goes on and on".into(), ..Default::default() };
+        let s = Duration::from_secs;
+        let mut mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
+        let over = |mut side: Side| {
+            side.over = Some(s(9000));
+            side
+        };
+        let sides = [None, Some(Side::new('A', String::new(), s(0))), Some(Side::new('Z', "x".repeat(80), s(0))), Some(Side::evening(s(0))), Some(over(Side::new('C', "read".into(), s(0)))), Some(over(Side::evening(s(0))))];
+        for n in [0, 1, 25] {
+            mine.day = 20_815;
+            mine.back = Back::of(&song).filter(|_| n > 0);
+            mine.plays = (n > 0).then(|| (0..n).map(|i| Play { at: 20_815 * 86400 + i * 300, seconds: 290, title: format!("{} {i}", song.title), artist: song.artist.clone(), album: String::new() }).collect());
+            for sure in [0, FORGET_DAY, FORGET_ALL] {
+                mine.sure = sure;
+                for on in 0..3 {
+                    let mut set = load(|_| None);
+                    (set[WALL], set[DIARY]) = (on, on.min(1));
+                    for side in &sides {
+                        for now in [s(60), s(1319), s(9000)] {
+                            let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: side.as_ref(), now, today: 20_816 };
+                            [Page::Listen, Page::Sleeve, Page::Diary].into_iter().for_each(|p| check(&format!("{p:?} wall {on} plays {n}"), page(p, &f)));
+                        }
                     }
                 }
             }

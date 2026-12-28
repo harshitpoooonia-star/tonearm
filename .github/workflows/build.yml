@@ -24,6 +24,7 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress | Out-Null }
           & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
       - run: packaging\tour.ps1
+      - run: packaging\mine.ps1
       - run: packaging\survive.ps1
       - run: packaging\budget.ps1
       - uses: actions/upload-artifact@v4
@@ -46,6 +47,8 @@ jobs:
         timeout-minutes: 3
       - run: packaging/tour.sh
         timeout-minutes: 8
+      - run: packaging/mine.sh
+        timeout-minutes: 6
       - run: packaging/budget.sh
         timeout-minutes: 8
       - run: packaging/music.sh

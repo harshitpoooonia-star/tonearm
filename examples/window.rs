@@ -1,6 +1,7 @@
-//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
+//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|listen|side|over|evening|sleeve|diary|nodiary|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
-use tonearm::{deck::Track, face::*, glass, light::*, pages::*, room::*, scene::*, settings::*};
+use std::time::Duration;
+use tonearm::{deck::Track, face::*, glass, light::*, mine::*, pages::*, side::Side, wear, room::*, scene::*, settings::*};
 
 struct Inter([FontRef<'static>; 3]);
 
@@ -55,8 +56,10 @@ fn main() {
     let art = std::sync::Arc::new(Art { size: im.width().min(im.height()) as usize, rgb: im.into_raw() });
     let mut set = load(|_| None);
     set[SCENE] = has("morning") as u8 + 2 * has("bar") as u8;
-    let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false };
-    let r = render_room(Some(&art), None, Some(&glow(&art)), look, &[&art]);
+    let num = |s: &str| a.iter().find_map(|x| x.strip_prefix(s)).map_or(0, |v| v.parse().unwrap());
+    let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim=") };
+    let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
+    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art]);
     let arm = render_arm(pose_at(0.3), &r.mix, look.scene, false);
     let mut room = r.back;
     let behind = glass::Backdrop::new(&room);
@@ -79,14 +82,34 @@ fn main() {
     let p = match name {
         "rooms" => Page::Rooms,
         "settings" => Page::Settings,
+        "listen" | "side" | "over" | "evening" => Page::Listen,
+        "sleeve" => Page::Sleeve,
+        "diary" | "nodiary" => Page::Diary,
         t if t.starts_with("tour") => Page::Tour(t[4..].parse().unwrap()),
         _ => Page::Now,
     };
+    let minute = |m: u64| Duration::from_secs(m * 60);
+    let mut side = match name {
+        "side" | "over" => Some(Side::new('A', "Reading, phone in the drawer".into(), minute(0))),
+        "evening" => Some(Side::evening(minute(0))),
+        _ => None,
+    };
+    if name == "over" {
+        side.as_mut().unwrap().over = Some(minute(23));
+    }
+    (set[DIARY], set[WALL]) = ((name == "diary") as u8, (name == "listen") as u8);
+    let mut mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
+    mine.day = 20_815;
+    mine.back = Back::of(&track);
+    mine.words = "Be here".into();
+    let songs = [("Harvest Moon", "Neil Young", 3, 300), ("So What", "Miles Davis", 1, 540), ("Pink Moon", "Nick Drake", 5, 180), ("Clair de Lune", "Claude Debussy", 1, 310)];
+    mine.plays = Some(songs.iter().enumerate().flat_map(|(i, &(t, a, n, seconds))| (0..n).map(move |j| Play { at: 20_815 * 86400 + 30_000 + i as u64 * 9_000 + j * 300, seconds, title: t.into(), artist: a.into(), album: t.into() })).collect());
     let items = page(p, &Facts {
         mac: has("mac"), set: &set, track: &track, at: std::time::Duration::from_secs(91),
         notice: has("notice").then(|| ("Press play in Spotify, Apple Music or any other player.".into(), "Open Spotify")),
         login: &|| false, displays: &|| vec![("Display 1 (2560×1440)".into(), true), ("Display 2 (1920×1080)".into(), false)],
         spotify: &|| (false, String::new()), trust: [ALLOWED, UNKNOWN],
+        mine: &mine, side: side.as_ref(), now: minute(8), today: 20_815,
     });
     let mut over = |p: &Picture, x: i32, y: i32| {
         for (i, s) in p.bgra.as_chunks::<4>().0.iter().enumerate() {
