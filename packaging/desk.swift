@@ -32,6 +32,16 @@ case "display": // at least so many points, the smallest there is
     }
 case "window": print(window.map { "\($0.id)" } ?? "")
 case "on-desktop": print(ours.contains { $0.layer < 0 } ? "yes" : "no")
+case "dot": // a small picture turning like the record, for so many seconds: what the system takes for that alone
+    _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
+    let w = NSWindow(contentRect: CGRect(x: 200, y: 200, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
+    w.contentView!.wantsLayer = true
+    let dot = CALayer(), turn = CABasicAnimation(keyPath: "transform.rotation.z")
+    dot.frame = CGRect(x: 60, y: 60, width: 80, height: 80); dot.contents = NSImage(contentsOfFile: "tests/covers/sun.png")
+    turn.toValue = Double.pi * 2; turn.duration = 1.8; turn.repeatCount = .infinity
+    turn.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+    w.contentView!.layer!.addSublayer(dot); dot.add(turn, forKey: nil)
+    w.orderFrontRegardless(); RunLoop.main.run(until: Date(timeIntervalSinceNow: v[0]))
 case "allow": // the button on the right of macOS's question about permission
     for _ in 0..<45 {
         if let w = windows().first(where: { $0.owner == "UserNotificationCenter" }) {
