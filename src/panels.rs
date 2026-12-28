@@ -62,7 +62,7 @@ pub fn listen(l: &mut List, f: &Facts) {
     l.add(choice(WALL, 0), Kind::Choice(WALL), [X, 524, W, 30], ROWS[WALL].label, f.set[WALL] as usize);
     let mut y = 562;
     if f.set[WALL] == OWN_WORDS {
-        l.add(WORDS, Kind::Edit, [X, y, W, 28], f.mine.words.clone(), 0).name = "Words on the wall";
+        l.add(WORDS, Kind::Edit, [X, y, W, 28], f.mine.words.clone(), 0).name = "Your words for the wall";
         y += 36;
     }
     l.say(Kind::Small, [X, y, W, 16], ROWS[WALL].note);
@@ -74,7 +74,7 @@ pub fn sleeve(l: &mut List, f: &Facts) {
     let (text, loved) = f.mine.written();
     l.say(Kind::Track, [X, Y, W, 18], name);
     l.say(Kind::Line, [X, 136, W, 16], artist);
-    l.add(NOTE, Kind::Note, [X, 164, W, 300], text, 0).name = "Sleeve notes";
+    l.add(NOTE, Kind::Note, [X, 164, W, 300], text, 0).name = "Notes about this record";
     let mut c = Column { x: X, y: 464, w: W };
     c.note(l, 3, "Here again whenever this record plays. Saved on this computer only, without the name of the record.");
     c.y += 14;

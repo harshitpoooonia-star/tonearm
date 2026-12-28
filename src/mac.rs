@@ -2,7 +2,7 @@
 //! this process only wakes for a new track, a click, or the arm's next step.
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_core_foundation::{CFData, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize};
@@ -10,12 +10,13 @@ use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_io_surface::*;
 use objc2_quartz_core::*;
-use tonearm::{apple, deck::*, light::Art, log::log, mine::*, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, mine::*, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
 use std::alloc::{self, GlobalAlloc, Layout};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::NonNull;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::time::Duration;
 
@@ -70,6 +71,9 @@ struct Display {
 
 struct Screen {
     displays: Vec<Display>,
+    /// The room behind our own glass, and how often it has changed.
+    behind: Option<Backdrop>,
+    lit: usize,
     target: Retained<Controller>,
     timer: Option<Retained<NSTimer>>,
 }
@@ -196,12 +200,10 @@ impl Display {
     }
 
     /// The room in the app's own window.
-    fn stage(window: &Retained<NSWindow>, hidden: bool, mtm: MainThreadMarker) -> Self {
-        let [x, y, w, h] = STAGE.map(f64::from);
-        let d = Display::new(window.clone(), rect(x, SIZE.1 as f64 - y - h, w, h), true, mtm);
-        d.view.setHidden(hidden);
+    fn stage(window: &Retained<NSWindow>, mtm: MainThreadMarker) -> Self {
+        let d = Display::new(window.clone(), rect(0.0, 0.0, SIZE.0 as f64, SIZE.1 as f64), true, mtm);
         if let Some(v) = window.contentView() {
-            v.addSubview(&d.view);
+            v.addSubview_positioned_relativeTo(&d.view, NSWindowOrderingMode::Below, None);
         }
         d
     }
@@ -263,6 +265,10 @@ impl Stage for Screen {
                 put(&d.spindle, &spindle, 0.8);
             }
         });
+        if !real_glass() && self.displays.iter().any(|d| d.stage) {
+            self.behind = Some(Backdrop::new(&r.back));
+            self.lit += 1;
+        }
     }
 
     fn arm(&mut self, p: &Picture, quick: bool) {
@@ -628,7 +634,7 @@ impl App {
             if d.stage { d.view.removeFromSuperview() } else { d.window.close() }
         }
         if let Some(w) = &self.window {
-            self.screen.displays.push(Display::stage(w, self.page == Page::Settings, mtm));
+            self.screen.displays.push(Display::stage(w, mtm));
         }
         if self.deck.set[DESKTOP] == 1 && self.tour.is_none() {
             for s in NSScreen::screens(mtm).iter().filter(|s| !self.off.contains(&s.localizedName().to_string())) {
@@ -643,9 +649,21 @@ impl App {
     }
 
     fn look_again(&mut self) {
-        let covered = !self.screen.displays.iter().any(|d| !d.view.isHidden() && d.window.occlusionState().contains(NSWindowOcclusionState::Visible));
+        let covered = !self.screen.displays.iter().any(|d| d.window.occlusionState().contains(NSWindowOcclusionState::Visible));
         self.deck.cover(covered, clock(), &mut self.screen);
     }
+}
+
+type Pane = ([i32; 4], i32, Style);
+
+/// What the controls in the window lie on.
+#[derive(Default)]
+struct Glass {
+    panes: Vec<(Pane, Retained<NSView>)>,
+    /// macOS 26 draws all of its glass in one go.
+    holder: Option<Retained<NSView>>,
+    /// Which light our own panes were drawn in.
+    lit: usize,
 }
 
 #[derive(Default)]
@@ -658,6 +676,8 @@ struct State {
     monitor: OnceCell<Retained<AnyObject>>,
     /// What the window shows, and the controls made for it.
     shown: RefCell<Vec<(Item, Retained<NSView>)>>,
+    glass: RefCell<Glass>,
+    cards: OnceCell<Vec<Picture>>,
     time: RefCell<Option<Retained<NSTimer>>>,
     /// When the player was last asked where it is in the track.
     asked: Cell<Duration>,
@@ -807,6 +827,13 @@ define_class!(
             self.refresh(); // says so if it was refused
         }
 
+        /// Less transparency or more contrast, or back.
+        #[unsafe(method(wishes:))]
+        fn wishes(&self, _: &NSNotification) {
+            self.undress();
+            self.refresh();
+        }
+
         #[unsafe(method(woke:))]
         fn woke(&self, _: &NSNotification) {
             self.look();
@@ -826,7 +853,7 @@ define_class!(
             if w.is_none() || !self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.window == w)) {
                 return;
             }
-            self.ivars().shown.take();
+            self.undress();
             let mtm = self.mtm();
             self.with(|a| {
                 a.window = None;
@@ -899,9 +926,8 @@ impl Controller {
             let Some(w) = &a.window else { return self.tell_time(false) };
             let t = &a.deck.track;
             let moving = match a.page {
-                Page::Now => t.playing && !t.length.is_zero(),
-                Page::Listen => a.deck.running().is_some(),
-                _ => false,
+                Page::Tour(_) => false,
+                p => t.playing && !t.length.is_zero() || p == Page::Listen && a.deck.running().is_some(),
             };
             self.tell_time(moving && w.occlusionState().contains(NSWindowOcclusionState::Visible));
             let displays = || NSScreen::screens(mtm).iter().map(|s| s.localizedName().to_string()).map(|n| (n.clone(), !a.off.contains(&n))).collect();
@@ -925,14 +951,21 @@ impl Controller {
         let Some(view) = h else { return };
         let shown = &self.ivars().shown;
         let same = same_places(&shown.borrow().iter().map(|s| s.0.clone()).collect::<Vec<_>>(), &items);
+        self.lay_glass(&view, &items);
         if !same {
-            shown.take().iter().for_each(|s| s.1.removeFromSuperview());
-            let made: Vec<_> = items.iter().map(|i| (i.clone(), self.make(i))).collect();
-            for (i, v) in &made {
-                let [x, y, w, tall] = i.at.map(f64::from);
-                v.setFrame(rect(x, SIZE.1 as f64 - y - tall, w, tall));
-                view.addSubview(v);
-            }
+            let mut old = shown.take();
+            // what stays where it is keeps its control, and with it the keyboard
+            let glass = panes(&items);
+            let made: Vec<_> = items.iter().enumerate().map(|(n, i)| match old.iter().position(|(o, _)| (o.id, o.kind, o.at) == (i.id, i.kind, i.at)) {
+                Some(at) => old.swap_remove(at),
+                None => {
+                    let v = self.make(i, glass.iter().any(|g| g.0 == n));
+                    view.addSubview(&v);
+                    appear(&v);
+                    (i.clone(), v)
+                }
+            }).collect();
+            old.iter().for_each(|(_, v)| v.removeFromSuperview());
             shown.replace(made);
         }
         if same && !all {
@@ -962,15 +995,69 @@ impl Controller {
         }
     }
 
-    /// What a screen reader calls a text box.
-    fn name(&self, i: &Item) -> Retained<NSString> {
-        NSString::from_str(match i.id {
-            CLIENT => "Client ID",
-            PURPOSE => "What is it for?",
-            WORDS => "Words on the wall",
-            DAY_LINE => "A line about this day",
-            _ => "Sleeve notes",
-        })
+    fn undress(&self) {
+        self.ivars().shown.take().iter().for_each(|(_, v)| v.removeFromSuperview());
+        let g = self.ivars().glass.take();
+        g.panes.iter().map(|p| &p.1).chain(&g.holder).for_each(|v| v.removeFromSuperview());
+    }
+
+    /// Puts glass where this page needs it: the system's own from macOS 26 on, ours before.
+    fn lay_glass(&self, view: &NSView, items: &[Item]) {
+        let mtm = self.mtm();
+        let Ok(a) = self.ivars().app.try_borrow() else { return };
+        let Some(screen) = a.as_ref().map(|a| &a.screen) else { return };
+        let Ok(mut g) = self.ivars().glass.try_borrow_mut() else { return };
+        let k = view.window().map_or(2.0, |w| w.backingScaleFactor());
+        // a button on the bare room brings its own there
+        let wanted: Vec<Pane> = panes(items).into_iter().filter(|p| !real_glass() || !matches!(items[p.0].kind, Kind::Button | Kind::Primary)).map(|p| (p.1, p.2, p.3)).collect();
+        g.panes.retain(|(p, v)| {
+            let stays = wanted.contains(p);
+            if !stays {
+                v.removeFromSuperview();
+            }
+            stays
+        });
+        let relit = g.lit != screen.lit;
+        g.lit = screen.lit;
+        if real_glass() && g.holder.is_none() {
+            let (all, holder) = (NSGlassEffectContainerView::new(mtm), NSView::new(mtm));
+            all.setFrame(view.bounds());
+            holder.setFrame(view.bounds());
+            all.setContentView(Some(&holder));
+            // above the room, below every control
+            view.addSubview_positioned_relativeTo(&all, NSWindowOrderingMode::Above, screen.displays.iter().find(|d| d.stage).map(|d| &*d.view));
+            g.holder = Some(all.into_super());
+        }
+        for p in wanted {
+            let (at, radius, style) = p;
+            let old = g.panes.iter().find(|o| o.0 == p).map(|o| o.1.clone());
+            if real_glass() {
+                if old.is_some() {
+                    continue;
+                }
+                let v = NSGlassEffectView::new(mtm);
+                v.setFrame(frame(at, 0));
+                v.setCornerRadius(radius as f64);
+                if let Some(to) = g.holder.as_ref().and_then(|h| h.downcast_ref::<NSGlassEffectContainerView>()?.contentView()) {
+                    to.addSubview(&v);
+                }
+                g.panes.push((p, v.into_super()));
+            } else if let Some(behind) = screen.behind.as_ref().filter(|_| relit || old.is_none()) {
+                let new = old.is_none();
+                let v = old.unwrap_or_else(|| {
+                    let v = plate(frame(at, MARGIN), mtm);
+                    view.addSubview_positioned_relativeTo(&v, NSWindowOrderingMode::Above, screen.displays.iter().find(|d| d.stage).map(|d| &*d.view));
+                    v
+                });
+                if let (Some(l), Some(s)) = (v.layer(), shared(&pane(behind, at, radius, k, style, wish()))) {
+                    plainly(|| put(&l, &s, if new { 0.0 } else { 0.8 }));
+                }
+                if new {
+                    appear(&v);
+                    g.panes.push((p, v));
+                }
+            }
+        }
     }
 
     /// Somebody types. Written down at once, since the box may be gone before the app gets to it.
@@ -979,89 +1066,127 @@ impl Controller {
         self.with(|_| {});
     }
 
-    fn make(&self, i: &Item) -> Retained<NSView> {
+    /// `bare`: it lies on the room, not on glass.
+    fn make(&self, i: &Item, bare: bool) -> Retained<NSView> {
         let mtm = self.mtm();
-        let text = NSString::from_str(&i.text);
-        let words = |size: f64, bold: bool, faint: bool, one: bool| -> Retained<NSView> {
-            let l = if one { NSTextField::labelWithString(&text, mtm) } else { NSTextField::wrappingLabelWithString(&text, mtm) };
-            l.setSelectable(false);
-            l.setFont(Some(&NSFont::systemFontOfSize_weight(size, unsafe { if bold { NSFontWeightSemibold } else { NSFontWeightRegular } })));
-            l.setTextColor(Some(&color(if faint { FAINT } else { INK })));
-            if one {
-                l.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        let (tag, wish) = (i.id as isize, wish());
+        let label = NSString::from_str(i.label());
+        let v: Retained<NSView> = match i.kind {
+            // the glass itself is made by `lay_glass`
+            Kind::Pane | Kind::Panel => {
+                let v = NSView::new(mtm);
+                v.setHidden(true);
+                v
             }
-            l.into_super().into_super()
-        };
-        let tag = i.id as isize;
-        match i.kind {
-            Kind::Title => words(24.0, true, false, false),
-            Kind::Track => words(20.0, true, false, true),
-            Kind::Heading => words(15.0, true, false, true),
-            Kind::Body => words(14.0, false, false, false),
-            Kind::Small => words(12.0, false, true, false),
-            Kind::Line => words(12.0, false, true, true),
+            Kind::Group | Kind::Dots => {
+                let v = plate(frame(i.at, PAD), mtm);
+                if i.kind == Kind::Dots {
+                    v.setAccessibilityElement(true);
+                    v.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+                }
+                return v;
+            }
+            Kind::Title | Kind::Track | Kind::Heading | Kind::Body | Kind::Small | Kind::Line | Kind::Time => {
+                let l = words(i.kind, &i.text, mtm);
+                l.setFrame(line(i.at, &l, matches!(i.kind, Kind::Track | Kind::Line | Kind::Time)));
+                return l.into_super().into_super();
+            }
+            Kind::Symbol => {
+                let b = NSButton::new(mtm);
+                b.setButtonType(if keeps(i.id) { NSButtonType::Toggle } else { NSButtonType::MomentaryPushIn });
+                b.setBordered(false);
+                b.setImagePosition(NSCellImagePosition::ImageOnly);
+                b.setContentTintColor(Some(&color(wish.ink)));
+                b.setWantsLayer(true);
+                b.into_super().into_super()
+            }
             Kind::Button | Kind::Primary => {
-                let b = unsafe { NSButton::buttonWithTitle_target_action(&text, Some(self), Some(sel!(pressed:)), mtm) };
-                b.setControlSize(NSControlSize::Large);
-                b.setTag(tag);
-                if i.kind == Kind::Primary {
+                let b = NSButton::new(mtm);
+                b.setButtonType(NSButtonType::MomentaryPushIn);
+                let main = i.kind == Kind::Primary;
+                if main {
                     b.setKeyEquivalent(ns_string!("\r"));
+                }
+                if real_glass() {
+                    b.setBezelStyle(if bare { NSBezelStyle::Glass } else { NSBezelStyle::Push });
+                    b.setControlSize(if i.at[3] > 34 { NSControlSize::ExtraLarge } else { NSControlSize::Large });
+                    b.setBorderShape(NSControlBorderShape::Capsule);
+                    b.setBezelColor(main.then(|| color(wish.gold)).as_deref());
+                } else {
+                    b.setBordered(false);
+                    b.setWantsLayer(true);
+                    if let Some(l) = b.layer() {
+                        l.setCornerRadius(i.at[3] as f64 / 2.0);
+                        let fill = if main { color(wish.gold) } else { color(wish.ink).colorWithAlphaComponent(0.13) };
+                        l.setBackgroundColor(Some(&if bare { NSColor::clearColor() } else { fill }.CGColor()));
+                        l.setBorderColor(Some(&color(wish.ink).CGColor()));
+                        l.setBorderWidth(if wish.edges { 1.0 } else { 0.0 });
+                    }
                 }
                 b.into_super().into_super()
             }
             Kind::Check => {
-                let b = unsafe { NSButton::checkboxWithTitle_target_action(&text, Some(self), Some(sel!(pressed:)), mtm) };
-                b.setTag(tag);
-                b.into_super().into_super()
+                let (row, l, s) = (NSView::initWithFrame(NSView::alloc(mtm), frame(i.at, 0)), words(i.kind, &i.text, mtm), NSSwitch::new(mtm));
+                let size = s.intrinsicContentSize();
+                let (w, h) = (i.at[2] as f64, i.at[3] as f64);
+                s.setFrame(rect(w - size.width, (h - size.height) / 2.0, size.width, size.height));
+                l.setAccessibilityElement(false); // the switch has the same words
+                let tall = l.intrinsicContentSize().height;
+                l.setFrame(rect(-2.0, (h - tall) / 2.0, w - size.width - 6.0, tall));
+                s.setAccessibilityLabel(Some(&label));
+                s.setTag(tag);
+                unsafe {
+                    s.setTarget(Some(self));
+                    s.setAction(Some(sel!(pressed:)));
+                }
+                row.addSubview(&s);
+                row.addSubview(&l);
+                return row;
             }
             Kind::Choice(row) => {
                 let labels = NSArray::from_retained_slice(&ROWS[row].options.iter().map(|o| NSString::from_str(o)).collect::<Vec<_>>());
                 let s = unsafe { NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(&labels, NSSegmentSwitchTracking::SelectOne, Some(self), Some(sel!(pressed:)), mtm) };
                 s.setSegmentDistribution(NSSegmentDistribution::FillEqually);
-                s.setTag(tag);
-                s.setAccessibilityLabel(Some(&text));
                 s.into_super().into_super()
             }
-            Kind::Card(room) => {
-                let b = NSButton::initWithFrame(NSButton::alloc(mtm), rect(0.0, 0.0, i.at[2] as f64, i.at[3] as f64));
+            Kind::Card(_) => {
+                let (tile, b, l) = (NSView::initWithFrame(NSView::alloc(mtm), frame(i.at, PAD)), NSButton::new(mtm), words(i.kind, &i.text, mtm));
+                let cards = self.ivars().cards.get_or_init(|| CARDS.iter().map(|c| decode_picture(c)).collect());
+                let k = 2.0;
+                let picture = |value: usize| {
+                    let p = face(&Item { value, ..i.clone() }, Look::default(), &Mute, cards, k, wish, false)?;
+                    Some(NSImage::initWithCGImage_size(NSImage::alloc(), &*image(&p)?, CGSize::new(p.w as f64 / k, p.h as f64 / k)))
+                };
                 b.setButtonType(NSButtonType::Toggle);
                 b.setBordered(false);
-                b.setContentTintColor(Some(&color(INK)));
-                let title = NSString::from_str(&format!("   {}", i.text));
-                b.setTitle(&title);
-                b.setAlternateTitle(&title);
-                b.setFont(Some(&NSFont::systemFontOfSize_weight(15.0, unsafe { NSFontWeightSemibold })));
-                if let Some(cg) = image(&decode_picture(CARDS[room])) {
-                    let picture = NSImage::initWithCGImage_size(NSImage::alloc(), &cg, CGSize::new(112.0, 70.0));
-                    b.setImage(Some(&picture));
-                    b.setAlternateImage(Some(&picture));
-                }
-                b.setImagePosition(NSCellImagePosition::ImageLeft);
-                b.setAlignment(NSTextAlignment::Left);
-                b.setAccessibilityLabel(Some(&text));
-                b.setWantsLayer(true);
-                if let Some(l) = b.layer() {
-                    l.setCornerRadius(8.0);
-                    l.setBackgroundColor(Some(&color(PANEL).CGColor()));
-                }
+                b.setImagePosition(NSCellImagePosition::ImageOnly);
+                b.setImage(picture(0).as_deref());
+                b.setAlternateImage(picture(1).as_deref());
+                b.setFrame(tile.bounds());
+                b.setAccessibilityLabel(Some(&label));
                 b.setTag(tag);
                 unsafe {
                     b.setTarget(Some(self));
                     b.setAction(Some(sel!(pressed:)));
                 }
-                b.into_super().into_super()
+                l.setAlignment(NSTextAlignment::Center);
+                l.setAccessibilityElement(false);
+                let tall = l.intrinsicContentSize().height;
+                l.setFrame(rect(PAD as f64, PAD as f64 + (22.0 - tall) / 2.0, i.at[2] as f64, tall));
+                tile.addSubview(&b);
+                tile.addSubview(&l);
+                return tile;
             }
             Kind::Slider => {
                 let s = unsafe { NSSlider::sliderWithValue_minValue_maxValue_target_action(0.0, 0.0, NOTCHES as f64, Some(self), Some(sel!(pressed:)), mtm) };
                 s.setContinuous(false); // moves the needle when it is let go
-                s.setTag(tag);
-                s.setAccessibilityLabel(Some(&text));
+                s.setTrackFillColor(Some(&color(wish.ink)));
                 s.into_super().into_super()
             }
             Kind::Edit => {
-                let t = NSTextField::textFieldWithString(ns_string!(""), mtm);
-                t.setTag(tag);
-                t.setAccessibilityLabel(Some(&self.name(i)));
+                let t = NSTextField::textFieldWithString(&NSString::from_str(&i.text), mtm);
+                t.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
+                t.setControlSize(NSControlSize::Large);
                 if i.id != CLIENT {
                     unsafe { t.setDelegate(Some(ProtocolObject::from_ref(self))) };
                 }
@@ -1069,18 +1194,41 @@ impl Controller {
             }
             Kind::Note => {
                 let s = NSTextView::scrollableTextView(mtm);
-                s.setBorderType(NSBorderType::BezelBorder);
+                s.setBorderType(NSBorderType::NoBorder);
+                s.setDrawsBackground(false);
                 s.setAutohidesScrollers(true);
+                s.setWantsLayer(true);
+                if let Some(l) = s.layer() {
+                    l.setCornerRadius(12.0);
+                    l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.24).CGColor()));
+                    l.setBorderColor(Some(&color(wish.ink).colorWithAlphaComponent(if wish.edges { 1.0 } else { 0.18 }).CGColor()));
+                    l.setBorderWidth(1.0);
+                }
                 if let Some(t) = s.documentView().and_then(|d| d.downcast::<NSTextView>().ok()) {
                     t.setRichText(false);
+                    t.setDrawsBackground(false);
+                    t.setTextContainerInset(CGSize::new(6.0, 9.0));
+                    t.setTextColor(Some(&color(wish.ink)));
                     t.setFont(Some(&NSFont::systemFontOfSize(13.0)));
                     t.setAllowsUndo(true);
-                    t.setAccessibilityLabel(Some(&self.name(i)));
+                    t.setAccessibilityLabel(Some(&label));
                     t.setDelegate(Some(ProtocolObject::from_ref(self)));
                 }
                 s.into_super()
             }
+        };
+        if let Some(c) = v.downcast_ref::<NSControl>() {
+            c.setTag(tag);
+            c.setAccessibilityLabel(Some(&label));
+            if i.kind != Kind::Edit {
+                unsafe {
+                    c.setTarget(Some(self));
+                    c.setAction(Some(sel!(pressed:)));
+                }
+            }
         }
+        v.setFrame(frame(i.at, 0));
+        v
     }
 
     /// Shows the window, new or already open.
@@ -1088,11 +1236,18 @@ impl Controller {
         let mtm = self.mtm();
         let open = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.window.clone());
         let window = open.unwrap_or_else(|| {
-            let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable;
+            let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::FullSizeContentView;
             let w = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect(0.0, 0.0, SIZE.0 as f64, SIZE.1 as f64), style, NSBackingStoreType::Buffered, false) };
             unsafe { w.setReleasedWhenClosed(false) };
             w.setRestorable(false);
             w.setTitle(ns_string!("Tonearm"));
+            // the room goes up to the window's edge; an empty toolbar gives its buttons the place they have in Apple's apps
+            w.setTitlebarAppearsTransparent(true);
+            w.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+            w.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+            w.setToolbar(Some(&NSToolbar::new(mtm)));
+            w.setToolbarStyle(NSWindowToolbarStyle::Unified);
+            w.setContentSize(CGSize::new(SIZE.0 as f64, SIZE.1 as f64));
             w.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
             w.setBackgroundColor(Some(&color(PAPER)));
             w.setAutorecalculatesKeyViewLoop(true);
@@ -1113,11 +1268,12 @@ impl Controller {
         self.with(|a| {
             a.mine.turned(p);
             a.page = p;
-            plainly(|| a.screen.displays.iter().filter(|d| d.stage).for_each(|d| d.view.setHidden(p == Page::Settings)));
             a.look_again();
         });
         if let Some(w) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.window.clone()) {
-            w.makeFirstResponder(None); // not the Client ID box: its blinking caret costs more than the whole room
+            if w.firstResponder().is_some_and(|r| r.downcast_ref::<NSText>().is_some()) {
+                w.makeFirstResponder(None); // a blinking caret costs more than the whole room
+            }
         }
     }
 
@@ -1255,24 +1411,32 @@ impl Controller {
         }
     }
 
-    /// The menus every Mac app has. Without Edit, not even Command-V works in the window.
+    /// The menus every Mac app has, and everything the window's symbols do. Without Edit, not even Command-V works.
     fn menus(&self) {
         let mtm = self.mtm();
         let bar = NSMenu::new(mtm);
-        let mine = [("Settings…", Some(sel!(command:)), ","), ("", None, ""), ("Hide Tonearm", Some(sel!(hide:)), "h"), ("Quit Tonearm", Some(sel!(terminate:)), "q")];
-        let edit = [("Cut", Some(sel!(cut:)), "x"), ("Copy", Some(sel!(copy:)), "c"), ("Paste", Some(sel!(paste:)), "v"), ("Select All", Some(sel!(selectAll:)), "a")];
-        let window = [("Minimize", Some(sel!(performMiniaturize:)), "m"), ("Close", Some(sel!(performClose:)), "w")];
-        for (name, rows) in [("Tonearm", &mine[..]), ("Edit", &edit), ("Window", &window)] {
+        let own = |text, id: usize, key| (text, sel!(command:), key, id);
+        let system = |text, does, key| (text, does, key, 0);
+        let line = ("", sel!(command:), "", 0);
+        let rows = [
+            ("Tonearm", vec![system("About Tonearm", sel!(orderFrontStandardAboutPanel:), ""), line, own("Settings…", SETTINGS, ","), line, system("Hide Tonearm", sel!(hide:), "h"), system("Quit Tonearm", sel!(terminate:), "q")]),
+            ("Edit", vec![system("Undo", sel!(undo:), "z"), line, system("Cut", sel!(cut:), "x"), system("Copy", sel!(copy:), "c"), system("Paste", sel!(paste:), "v"), system("Select All", sel!(selectAll:), "a")]),
+            ("View", vec![own("The Room", NOW, "1"), own("Rooms", ROOMS, "2"), own("Take Your Time", LISTEN, "3"), own("Sleeve Notes", tonearm::mine::SLEEVE, "4"), own("Listening Diary", DIARY_PAGE, "5"), line, own("Turntable on the Desktop", ON_DESKTOP, "d")]),
+            ("Controls", vec![own("Play or Pause", PLAY, "p"), own("Next", NEXT, "\u{f703}"), own("Previous", PREVIOUS, "\u{f702}"), line, own("Lamp", LAMP_SWITCH, "l")]),
+            ("Window", vec![system("Minimize", sel!(performMiniaturize:), "m"), system("Close", sel!(performClose:), "w")]),
+            ("Help", vec![own("Show Introduction", TOUR, "")]),
+        ];
+        for (name, rows) in rows {
             let m = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(name));
-            for (text, does, key) in rows {
-                if does.is_none() {
+            for (text, does, key, id) in rows {
+                if text.is_empty() {
                     m.addItem(&NSMenuItem::separatorItem(mtm));
                     continue;
                 }
-                let i = unsafe { m.addItemWithTitle_action_keyEquivalent(&NSString::from_str(text), *does, &NSString::from_str(key)) };
-                if *does == Some(sel!(command:)) {
+                let i = unsafe { m.addItemWithTitle_action_keyEquivalent(&NSString::from_str(text), Some(does), &NSString::from_str(key)) };
+                if id != 0 {
                     unsafe { i.setTarget(Some(self)) };
-                    i.setTag(SETTINGS as isize);
+                    i.setTag(id as isize);
                 }
             }
             let top = NSMenuItem::new(mtm);
@@ -1314,9 +1478,9 @@ impl Controller {
                 });
             }
             HELP => self.help(),
-            SETTINGS | NOW => {
+            SETTINGS | NOW | ROOMS => {
                 if !self.touring() {
-                    self.turn_to(if id == NOW { Page::Now } else { Page::Settings });
+                    self.turn_to(match id { NOW => Page::Now, ROOMS => Page::Rooms, _ => Page::Settings });
                 }
                 self.open();
             }
@@ -1381,7 +1545,7 @@ impl Controller {
         });
         let off = d.stringForKey(ns_string!("DisplaysOff")).map(|s| s.to_string()).unwrap_or_default();
         let off = off.split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
-        let screen = Screen { displays: vec![], target: self.retain(), timer: None };
+        let screen = Screen { displays: vec![], behind: None, lit: 0, target: self.retain(), timer: None };
         *self.ivars().app.borrow_mut() = Some(App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, off, window: None, page: Page::Now, tour: None, signing: false, broke: BROKE.load(Relaxed) == 1, update: None });
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -1402,6 +1566,7 @@ impl Controller {
             c.addObserver_selector_name_object(self, sel!(occlusion:), Some(NSWindowDidChangeOcclusionStateNotification), None);
             c.addObserver_selector_name_object(self, sel!(closing:), Some(NSWindowWillCloseNotification), None);
             NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(self, sel!(woke:), Some(NSWorkspaceDidWakeNotification), None);
+            NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(self, sel!(wishes:), Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification), None);
             c.addObserver_selector_name_object(self, sel!(screens:), Some(NSApplicationDidChangeScreenParametersNotification), None);
         }
         // Sees clicks other apps receive, so nothing of ours ever sits on top of the desktop icons.
@@ -1595,12 +1760,13 @@ impl Controller {
         let under = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(p, 0, mtm);
         let desk = on_desktop(under);
         let hit = self.ivars().app.try_borrow().ok().and_then(|a| {
-            a.as_ref()?.screen.displays.iter().filter(|d| if d.stage { d.window.windowNumber() == under && !d.view.isHidden() } else { desk }).find_map(|d| {
+            a.as_ref()?.screen.displays.iter().filter(|d| if d.stage { d.window.windowNumber() == under } else { desk }).find_map(|d| {
                 let f = d.place();
                 let (px, py) = (p.x - f.origin.x, f.origin.y + f.size.height - p.y);
                 let within = (0.0..f.size.width).contains(&px) && (0.0..f.size.height).contains(&py);
                 let (k, x, y) = fit(f.size.width, f.size.height);
-                within.then(|| touch((px - x) / k, (py - y) / k)).flatten()
+                let covered = d.stage && self.ivars().glass.borrow().panes.iter().any(|(p, _)| holds(p.0, [px as i32, py as i32, 1, 1]));
+                (within && !covered).then(|| touch((px - x) / k, (py - y) / k)).flatten()
             })
         });
         let Some(t) = hit else { return };
@@ -1622,6 +1788,16 @@ impl Controller {
             i.setTag(id as isize);
             i.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
             i.setEnabled(id != 0);
+            let sym = match id {
+                PLAY => if look.playing { Sym::Pause } else { Sym::Play },
+                NEXT => Sym::Next,
+                PREVIOUS => Sym::Previous,
+                LAMP_SWITCH => Sym::Lamp,
+                ON_DESKTOP => Sym::Desktop,
+                SETTINGS => Sym::Settings,
+                _ => return i,
+            };
+            i.setImage(symbol(sym, text, 13.0).as_deref());
             i
         };
         let line = || menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -1632,7 +1808,8 @@ impl Controller {
         menu.addItem(&item("Previous", PREVIOUS, false));
         line();
         menu.addItem(&item("Lamp", LAMP_SWITCH, look.lamp));
-        let (rooms, top) = (NSMenu::new(mtm), item("Room", 1, false));
+        let (rooms, top) = (NSMenu::new(mtm), item("Room", ROOMS, false));
+        top.setImage(symbol(Sym::Rooms, "Room", 13.0).as_deref());
         rooms.setAutoenablesItems(false);
         ROWS[SCENE].options.iter().enumerate().for_each(|(i, name)| rooms.addItem(&item(name, choice(SCENE, i), set[SCENE] as usize == i)));
         top.setSubmenu(Some(&rooms));
@@ -1667,20 +1844,140 @@ fn color(c: u32) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(v(16), v(8), v(0), 1.0)
 }
 
+/// macOS 26 has Liquid Glass of its own.
+fn real_glass() -> bool {
+    static HAS: LazyLock<bool> = LazyLock::new(|| AnyClass::get(c"NSGlassEffectView").is_some());
+    *HAS
+}
+
+fn wish() -> Wish {
+    let w = NSWorkspace::sharedWorkspace();
+    Wish::new(w.accessibilityDisplayShouldReduceTransparency(), w.accessibilityDisplayShouldIncreaseContrast())
+}
+
+/// A place in the window, which AppKit counts from the bottom, and some more on every side.
+fn frame([x, y, w, h]: [i32; 4], more: i32) -> CGRect {
+    rect((x - more) as f64, (SIZE.1 - y - h - more) as f64, (w + 2 * more) as f64, (h + 2 * more) as f64)
+}
+
+fn holds(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] <= b[0] && a[1] <= b[1] && a[0] + a[2] >= b[0] + b[2] && a[1] + a[3] >= b[1] + b[3]
+}
+
+/// Commands whose symbol stays pressed.
+fn keeps(id: usize) -> bool {
+    matches!(id, LAMP_SWITCH | ON_DESKTOP)
+}
+
+/// A view that only shows a picture.
+fn plate(at: CGRect, mtm: MainThreadMarker) -> Retained<NSView> {
+    let v = NSView::initWithFrame(NSView::alloc(mtm), at);
+    v.setLayer(Some(&CALayer::new()));
+    v.setWantsLayer(true);
+    v
+}
+
+/// New things come in softly instead of all at once.
+fn appear(v: &NSView) {
+    v.setAlphaValue(0.0);
+    v.animator().setAlphaValue(1.0); // a quarter of a second
+}
+
+fn symbol(s: Sym, label: &str, size: f64) -> Option<Retained<NSImage>> {
+    let how = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe { NSFontWeightMedium });
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(s.sf()), Some(&NSString::from_str(label)))?.imageWithSymbolConfiguration(&how)
+}
+
+fn words(kind: Kind, text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let (wish, (size, _, bold)) = (wish(), kind.type_of());
+    let text = NSString::from_str(text);
+    let wraps = matches!(kind, Kind::Title | Kind::Heading | Kind::Body | Kind::Small);
+    let l = if wraps { NSTextField::wrappingLabelWithString(&text, mtm) } else { NSTextField::labelWithString(&text, mtm) };
+    l.setSelectable(false);
+    let weight = unsafe { if bold { NSFontWeightSemibold } else { NSFontWeightRegular } };
+    let font = if kind == Kind::Time { NSFont::monospacedDigitSystemFontOfSize_weight(size, weight) } else { NSFont::systemFontOfSize_weight(size, weight) };
+    l.setFont(Some(&font));
+    l.setTextColor(Some(&color(if matches!(kind, Kind::Small | Kind::Line | Kind::Time) { wish.faint } else { wish.ink })));
+    if kind == Kind::Time {
+        l.setAlignment(NSTextAlignment::Center);
+    } else if !wraps {
+        l.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    }
+    l
+}
+
+/// Where a label goes, so that its letters begin where the item does: AppKit keeps two points on both sides.
+fn line([x, y, w, h]: [i32; 4], l: &NSTextField, middle: bool) -> CGRect {
+    let r = frame([x - 2, y, w + 4, h], 0);
+    let tall = l.intrinsicContentSize().height;
+    if middle { rect(r.origin.x, r.origin.y + (r.size.height - tall) / 2.0, r.size.width, tall) } else { r }
+}
+
+/// For pictures that have no words in them.
+struct Mute;
+
+impl Letters for Mute {
+    fn draw(&self, _: &Words, w: usize, h: usize) -> Vec<u8> {
+        vec![0; w * h]
+    }
+}
+
 /// Puts an item's words and value on its control, where they differ.
 fn fill(v: &NSView, i: &Item) {
     let on = if i.value == 1 { NSControlStateValueOn } else { NSControlStateValueOff };
-    if let Some(b) = v.downcast_ref::<NSButton>() {
-        if let Kind::Check | Kind::Card(_) = i.kind {
-            if b.state() != on {
-                b.setState(on);
-            }
-        } else if b.title().to_string() != i.text {
-            b.setTitle(&NSString::from_str(&i.text));
+    // a switch and a card have their words next to them
+    let parts = v.subviews();
+    let (v, words) = match i.kind {
+        Kind::Check | Kind::Card(_) => (parts.objectAtIndex(0), parts.objectAtIndex(1).downcast::<NSTextField>().ok()),
+        _ => (v.retain(), None),
+    };
+    if let Some(l) = words {
+        if l.stringValue().to_string() != i.text {
+            l.setStringValue(&NSString::from_str(&i.text));
+            v.setAccessibilityLabel(Some(&NSString::from_str(&i.text)));
         }
-        if let (Kind::Card(_), Some(l)) = (i.kind, b.layer()) {
-            l.setBorderWidth(if i.value == 1 { 2.0 } else { 1.0 });
-            l.setBorderColor(Some(&color(if i.value == 1 { GOLD } else { EDGE }).CGColor()));
+        l.setAlphaValue(if i.live { 1.0 } else { 0.4 });
+    }
+    if let Kind::Group | Kind::Dots = i.kind {
+        if let (Some(l), Some(s)) = (v.layer(), face(i, Look::default(), &Mute, &[], 2.0, wish(), false).and_then(|p| shared(&p))) {
+            plainly(|| put(&l, &s, 0.0));
+        }
+        v.setAccessibilityLabel(Some(&NSString::from_str(&i.text)));
+    } else if let Some(s) = v.downcast_ref::<NSSwitch>() {
+        if s.state() != on {
+            s.setState(on);
+        }
+    } else if let Some(b) = v.downcast_ref::<NSButton>() {
+        match i.kind {
+            Kind::Card(_) => b.setState(on),
+            Kind::Symbol => {
+                let label = NSString::from_str(i.label());
+                if let Some(sym) = i.sym.filter(|_| b.image().is_none() || b.toolTip().is_none_or(|t| t != label)) {
+                    let size = if i.id == PLAY { 22.0 } else if sym == Sym::Close { 12.0 } else { 15.0 };
+                    b.setImage(symbol(sym, i.label(), size).as_deref());
+                    b.setToolTip(Some(&label));
+                    b.setAccessibilityLabel(Some(&label));
+                }
+                b.setState(if keeps(i.id) { on } else { NSControlStateValueOff });
+                if let Some(l) = b.layer() {
+                    l.setCornerRadius(i.at[2].min(i.at[3]) as f64 / 2.0);
+                    l.setBackgroundColor(Some(&color(INK).colorWithAlphaComponent(if i.value == 1 { 0.22 } else { 0.0 }).CGColor()));
+                }
+            }
+            _ if b.title().to_string() != i.text => {
+                let look = wish();
+                let centred = NSMutableParagraphStyle::new();
+                centred.setAlignment(NSTextAlignment::Center);
+                let (size, _, bold) = i.kind.type_of();
+                let font = NSFont::systemFontOfSize_weight(size, unsafe { if bold { NSFontWeightSemibold } else { NSFontWeightRegular } });
+                let ink = color(if i.kind == Kind::Primary { look.on_gold } else { look.ink }).colorWithAlphaComponent(if i.live { 1.0 } else { 0.4 });
+                let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName] };
+                let looks = NSDictionary::<NSString, AnyObject>::from_slices(&keys, &[font.as_ref(), ink.as_ref(), centred.as_ref()]);
+                let title = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(&i.text), &looks) };
+                b.setAttributedTitle(&title);
+                b.setAccessibilityLabel(Some(&NSString::from_str(&i.text)));
+            }
+            _ => {}
         }
     } else if let Some(s) = v.downcast_ref::<NSSegmentedControl>() {
         s.setSelectedSegment(i.value as isize);
@@ -1695,8 +1992,11 @@ fn fill(v: &NSView, i: &Item) {
     {
         t.setStringValue(&NSString::from_str(&i.text));
     }
-    if let Some(c) = v.downcast_ref::<NSControl>().filter(|c| c.isEnabled() != i.live) {
+    if let Some(c) = v.downcast_ref::<NSControl>().filter(|c| i.id != 0 && c.isEnabled() != i.live) {
         c.setEnabled(i.live);
+        if let Some(b) = v.downcast_ref::<NSButton>().filter(|_| matches!(i.kind, Kind::Button | Kind::Primary)) {
+            b.setAlphaValue(if i.live { 1.0 } else { 0.5 });
+        }
     }
 }
 
@@ -1751,6 +2051,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use tonearm::pages::*;
+
+    #[test]
+    fn the_system_has_every_symbol() {
+        use Sym::*;
+        for s in [Play, Pause, Previous, Next, Lamp, Rooms, Desktop, Settings, Close, Minimize, Back, Forward, Check, Record, Write, Heart, Timer, Horizon, Moon, Quote, Book, Calendar, Clock, Reset, Music, Microphone, Speaker, Trash, Plus, Chair, Text, Shuffle, Repeat] {
+            assert!(super::symbol(s, "", 15.0).is_some(), "{}", s.sf());
+        }
+    }
+
     #[test]
     fn the_system_draws_the_words_in_the_middle() {
         tonearm::lyrics::check_letters(super::letters);
