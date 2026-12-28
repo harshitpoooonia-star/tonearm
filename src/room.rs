@@ -437,18 +437,32 @@ fn cut(sum: &[u16], r: [usize; 4]) -> Vec<u16> {
     (r[1]..r[3]).flat_map(|y| &sum[(y * W + r[0]) * 3..(y * W + r[2]) * 3]).copied().collect()
 }
 
-/// Lays the played records on the desk, bottom first. Returns their coverage. `bare` is the desk the pile was baked on,
-/// for a room with another player.
-fn lay_pile(sum: &mut [u16], pile: &[&Art], scene: usize, mix: &Mix, bare: Option<&[u16]>) -> Vec<[u8; 2]> {
+/// Lays the played records on the desk, bottom first. Returns their coverage. `bare` is the room the pile was baked in
+/// and what stood there, for a room with another player.
+fn lay_pile(sum: &mut [u16], pile: &[&Art], scene: usize, mix: &Mix, bare: Option<(&[u16], &Layer)>) -> Vec<[u8; 2]> {
     let [x0, y0, x1, y1] = PILE_CROP;
     let (w, h) = (x1 - x0, y1 - y0);
-    let (light, cover) = patch(&PILES[scene][pile.len() - 1], &MACHINES[0].peak[scene], mix, PILE_CROP);
+    let (light, mut cover) = patch(&PILES[scene][pile.len() - 1], &MACHINES[0].peak[scene], mix, PILE_CROP);
     for (i, s) in light.as_chunks::<3>().0.iter().enumerate() {
         let a = feather(i % w, i / w, w, h) as i64;
         let d = &mut sum[((y0 + i / w) * W + x0 + i % w) * 3..][..3];
+        let mut desk = 0;
+        if let Some((_, deck)) = bare {
+            let [object, shadow] = std::array::from_fn(|k| deck.rgb[((y0 + i / w) * W + x0 + i % w) * 3 + k]);
+            cover[i][0] = cover[i][0].saturating_sub(object);
+            // the baked shade says nothing where the first deck stood, and its mask's soft shadow fades the shade out there
+            desk = 255 - object.max(shadow.saturating_mul(2)) as i64;
+        }
+        let solid = cover[i][0] as i64;
         for k in 0..3 {
-            let was = bare.map_or(d[k], |b| b[i * 3 + k]);
-            d[k] = (d[k] as i64 + (s[k] as i64 - was as i64) * a / 255).clamp(0, 65535) as u16;
+            let (now, s) = (d[k] as i64, s[k] as i64);
+            // Round the sleeves the desk loses the same share of its light, whatever stands there. A difference would
+            // carry the compression's noise in the lamp's bright reflection onto the dark cover on top of it.
+            let s = bare.map_or(s, |(b, _)| {
+                let shaded = now * (s + 64) / (b[i * 3 + k] as i64 + 64);
+                (s * solid + (now + (shaded - now) * desk / 255) * (255 - solid)) / 255
+            });
+            d[k] = (now + (s - now) * a / 255).clamp(0, 65535) as u16;
         }
     }
     // A record is hidden by the ones above it, including the thin edge below their covers.
@@ -513,8 +527,8 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         dress(&mut sum, &SLEEVE, a, self_lit, |_, _| false);
     }
     let pile_cover = (!pile.is_empty()).then(|| {
-        let bare = (look.player > 0).then(|| cut(&lit(&MACHINES[0]), PILE_CROP));
-        lay_pile(&mut sum, pile, look.scene, &mix, bare.as_deref())
+        let bare = (look.player > 0).then(|| (cut(&lit(&MACHINES[0]), PILE_CROP), decode(&MACHINES[0].masks[look.scene].read())));
+        lay_pile(&mut sum, pile, look.scene, &mix, bare.as_ref().map(|(b, deck)| (&b[..], deck)))
     });
     // light on the label: average of the blank one, away from the spindle
     let to = square_to_quad(&p.label);

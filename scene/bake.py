@@ -6,7 +6,7 @@ python bake.py card STILL.png TO.jpg         the picture to pick a player by
 python bake.py write ASSETS scene.rs         the table the app is built with
 Next to the pictures each step leaves a baked.json, which is all that `write` reads.
 """
-import sys, json, os, numpy as np, OpenEXR
+import sys, json, os, glob, numpy as np, OpenEXR
 from PIL import Image, ImageDraw, ImageFilter
 from pyoidn import denoise
 
@@ -129,6 +129,12 @@ def bake_player(room, src, dst):
         return blur(w, 2) * np.clip(edge / 16, 0, 1)   # and it fades out before the render's edge
 
     body = clean(f"{src}/base.exr")
+    for path in glob.glob(f"{src}/again-*.exr"):    # faded in over the edge of its place
+        x0, y0, x1, y1 = map(int, path[:-4].split("-")[-4:])
+        ramp = lambda n: np.minimum(np.arange(n), np.arange(n)[::-1]).clip(0, 12) / 12
+        w, place = np.minimum.outer(ramp(y1 - y0), ramp(x1 - x0))[..., None], np.s_[y0:y1, x0:x1]
+        new = clean(path)
+        for g in GROUPS: body[g][place] = body[g][place] * (1 - w) + new[g] * w
     frames = [clean(f"{src}/arm{i:02d}.exr") for i in range(geo["poses"])]
     # what the brightest pixels are worth, so nothing clips but a lamp seen directly. A light on the arm may clip too:
     # one bright dot must not cost the whole room its fine tones.

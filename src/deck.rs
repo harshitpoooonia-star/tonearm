@@ -849,27 +849,45 @@ mod tests {
     /// The arm is whatever differs from the median of all poses. It has to be where a click means that pose.
     #[test]
     fn the_needle_is_drawn_where_the_clicks_are() {
-        for (n, player) in MACHINES.iter().enumerate() {
+        let look = Look { player: 0, scene: 0, lamp: true, glow: 0, playing: true, cutout: false, day: 0, dim: 0 };
+        let first = &MACHINES[0];
+        let arms: Vec<Picture> = (first.lead_in..first.poses).map(|p| render_arm(p, &[[1.0; 3]; 8], look)).collect();
+        let ((w, h), at) = ((arms[0].w, arms[0].h), first.crop);
+        // the label covers the arm, so there is nothing to see there
+        let reach: Vec<(usize, f32)> = (0..w * h).filter_map(|i| {
+            let (x, y) = ((at[0] + i % w) as f64, (at[1] + i / w) as f64);
+            Some((i, groove(first, x, y).filter(|_| !inside(&first.label, x, y))?))
+        }).collect();
+        let mut seen = vec![vec![]; arms.len()];
+        for (i, done) in reach {
+            let v: Vec<i32> = arms.iter().map(|a| a.bgra[i * 4 + 1] as i32).collect();
+            let mut mid = v.clone();
+            mid.sort();
+            v.iter().zip(&mut seen).filter(|(v, _)| (*v - mid[mid.len() / 2]).abs() > 40).for_each(|(_, s)| s.push(done));
+        }
+        for (k, s) in seen.iter().enumerate() {
+            let (want, mean) = (k as f32 / (arms.len() - 1) as f32, s.iter().sum::<f32>() / s.len() as f32);
+            assert!(s.len() > 50 && (mean - want).abs() < 0.125, "step {k}: {} pixels at {mean}, not {want}", s.len());
+        }
+    }
+
+    /// The other players' arms come see-through, so there one can look: solid over the groove that plays, nothing further in.
+    #[test]
+    fn a_players_needle_is_drawn_where_the_clicks_are() {
+        for (n, p) in MACHINES.iter().enumerate().skip(1) {
             let look = Look { player: n, scene: 0, lamp: true, glow: 0, playing: true, cutout: false, day: 0, dim: 0 };
-            let arms: Vec<Picture> = (player.lead_in..player.poses).map(|p| render_arm(p, &[[1.0; 3]; 8], look)).collect();
-            let ((w, h), at) = ((arms[0].w, arms[0].h), player.crop);
-            // the label covers the first deck's arm, so there is nothing to see there
-            let label = |x, y| n == 0 && inside(&player.label, x, y);
-            let reach: Vec<(usize, f32)> = (0..w * h).filter_map(|i| {
-                let (x, y) = ((at[0] + i % w) as f64, (at[1] + i / w) as f64);
-                Some((i, groove(player, x, y).filter(|_| !label(x, y))?))
-            }).collect();
-            let mut seen = vec![vec![]; arms.len()];
-            for (i, done) in reach {
-                // where a patch is see-through there is no arm either
-                let v: Vec<i32> = arms.iter().map(|a| if n == 0 { a.bgra[i * 4 + 1] } else { a.bgra[i * 4 + 3] } as i32).collect();
-                let mut mid = v.clone();
-                mid.sort();
-                v.iter().zip(&mut seen).filter(|(v, _)| (*v - mid[mid.len() / 2]).abs() > 40).for_each(|(_, s)| s.push(done));
-            }
-            for (k, s) in seen.iter().enumerate() {
-                let (want, mean) = (k as f32 / (arms.len() - 1) as f32, s.iter().sum::<f32>() / s.len() as f32);
-                assert!(s.len() > 50 && (mean - want).abs() < 0.125, "player {n}, step {k}: {} pixels at {mean}, not {want}", s.len());
+            let (to, path, last) = (square_to_quad(&p.record), p.paths[0], p.poses - 1 - p.lead_in);
+            for k in 0..=last {
+                let arm = render_arm(p.lead_in + k, &[[1.0; 3]; 8], look);
+                let cover = |t: f32| {
+                    let at = t * (path.len() - 1) as f32;
+                    let (a, b) = (path[at as usize], path[(at as usize + 1).min(path.len() - 1)]);
+                    let (x, y) = project(&to, (a.0 + (b.0 - a.0) * at.fract()) as f64, (a.1 + (b.1 - a.1) * at.fract()) as f64);
+                    let (x, y) = (x as usize - p.crop[0], y as usize - p.crop[1]);
+                    (0..25).map(|i| arm.bgra[((y + i / 5 - 2) * arm.w + x + i % 5 - 2) * 4 + 3]).max().unwrap()
+                };
+                let t = k as f32 / last as f32;
+                assert!(cover(t) > 200 && (t > 0.6 || cover(t + 0.4) < 128), "player {n}, step {k}: {} and {}", cover(t), cover((t + 0.4).min(1.0)));
             }
         }
     }

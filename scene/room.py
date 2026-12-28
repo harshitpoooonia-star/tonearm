@@ -2,8 +2,9 @@
 
 python room.py SCENE OUT WIDTH SPP           -> base.exr (no tonearm) + geometry.json + masks
 python room.py SCENE OUT WIDTH SPP arm A B   -> armNN.exr for poses A..B-1 (cropped)
+python room.py SCENE OUT WIDTH SPP again X0 Y0 X1 Y1   -> again-X0-Y0-X1-Y1.exr, a place that came out grainy, with more samples
 python room.py SCENE OUT WIDTH SPP pile A B  -> pileNN.exr with NN+1 sleeves on the desk (cropped)
-SCENE is night, morning or bar. With another player, as in night+horn, base is only the part of the room it changes.
+SCENE is night, morning or bar. With another player, as in night+horn, arm and base are of the room with that one.
 """
 import bpy, sys, json, math, os
 from mathutils import Vector, Matrix, Euler
@@ -480,6 +481,8 @@ if PART == "base":
     only_objects(); shoot("mask")          # without the arm: its patches bring their own coverage
     sc.render.use_border = False
     alone(machine.tip); shoot("spindle")
+elif PART == "again":
+    crop_to([int(v) for v in sys.argv[6:10]]); shoot("-".join(sys.argv[5:10]))
 else:
     where = lambda i: crop_to(per_frame[i] if PLAYER and PART == "arm" else crop if PART == "arm" else geo["pile_crop"])
     for i in SPAN: stage(i); where(i); shoot(f"{PART}{i:02d}")
