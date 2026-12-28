@@ -1503,8 +1503,8 @@ impl Controller {
         let rows = [
             ("Tonearm", vec![system("About Tonearm", sel!(orderFrontStandardAboutPanel:), ""), line, own("Settings…", SETTINGS, ","), line, system("Hide Tonearm", sel!(hide:), "h"), system("Quit Tonearm", sel!(terminate:), "q")]),
             ("Edit", vec![system("Undo", sel!(undo:), "z"), line, system("Cut", sel!(cut:), "x"), system("Copy", sel!(copy:), "c"), system("Paste", sel!(paste:), "v"), system("Select All", sel!(selectAll:), "a")]),
-            ("View", vec![own("The Room", NOW, "1"), own("Rooms", ROOMS, "2"), own("Take Your Time", LISTEN, "3"), own("Sleeve Notes", tonearm::mine::SLEEVE, "4"), own("Listening Diary", DIARY_PAGE, "5"), line, own("Turntable on the Desktop", ON_DESKTOP, "d")]),
-            ("Controls", vec![own("Play or Pause", PLAY, "p"), own("Next", NEXT, "\u{f703}"), own("Previous", PREVIOUS, "\u{f702}"), line, own("Lamp", LAMP_SWITCH, "l")]),
+            ("View", vec![own("The Room", NOW, "1"), own("Rooms", ROOMS, "2"), own("Take Your Time", LISTEN, "3"), own("Sleeve Notes", tonearm::mine::SLEEVE, "4"), own("Listening Diary", DIARY_PAGE, "5"), own("Your Things", THINGS_PAGE, "6"), line, own("Turntable on the Desktop", ON_DESKTOP, "d")]),
+            ("Controls", vec![own("Play or Pause", PLAY, "p"), own("Next", NEXT, "\u{f703}"), own("Previous", PREVIOUS, "\u{f702}"), line, own("Mark This Moment", MARK, "k"), own("Lamp", LAMP_SWITCH, "l")]),
             ("Window", vec![system("Minimize", sel!(performMiniaturize:), "m"), system("Close", sel!(performClose:), "w")]),
             ("Help", vec![own("Show Introduction", TOUR, "")]),
         ];
@@ -1540,6 +1540,7 @@ impl Controller {
         match id {
             PLAY => self.act(Touch::PlayPause),
             NEXT => self.act(Touch::Next),
+            PREVIOUS if self.meant(Touch::Next).is_none() => {}
             PREVIOUS => self.control(Command::Previous),
             LAMP_SWITCH => self.act(Touch::Lamp),
             OPEN => self.open(),
@@ -1561,6 +1562,12 @@ impl Controller {
             }
             PHOTO => self.ask_for_photo(),
             HELP => self.help(),
+            _ if (LINE..LINE + LINES).contains(&id) => {
+                let line = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.deck.chalk.get(id - LINE).copied());
+                if let Some(m) = line {
+                    self.act(Touch::Seek(m));
+                }
+            }
             FIND_SPOTIFY | FIND_APPLE => {
                 let to = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.mine.find(id));
                 if let Some((app, web)) = to
@@ -1869,7 +1876,13 @@ impl Controller {
         });
     }
 
+    /// What a touch does now, if anything.
+    fn meant(&self, t: Touch) -> Option<Touch> {
+        self.ivars().app.try_borrow().ok()?.as_ref()?.deck.meant(t)
+    }
+
     fn act(&self, t: Touch) {
+        let Some(t) = self.meant(t) else { return };
         match t {
             Touch::PlayPause => self.control(Command::PlayPause),
             Touch::Next => self.control(Command::Next),
@@ -1897,14 +1910,14 @@ impl Controller {
                 let within = (0.0..f.size.width).contains(&px) && (0.0..f.size.height).contains(&py);
                 let (k, x, y) = fit(f.size.width, f.size.height, if d.stage { &WHOLE } else { &a.deck.set });
                 let covered = d.stage && self.ivars().glass.borrow().panes.iter().any(|(p, _)| holds(p.0, [px as i32, py as i32, 1, 1]));
-                (within && !covered).then(|| touch((px - x) / k, (py - y) / k)).flatten()
+                let (x, y) = ((px - x) / k, (py - y) / k);
+                (within && !covered).then(|| if a.tour.is_some() { touch(x, y) } else { a.deck.aim(x, y) }).flatten()
             })
         });
         let Some(t) = hit else { return };
         if self.touring() {
             self.with(|a| if let Some(tour) = &mut a.tour { tour.touch(t, &mut a.deck, clock(), &mut a.screen) });
         } else {
-            let t = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| a.deck.meant(t))).unwrap_or(t);
             self.act(t);
         }
     }

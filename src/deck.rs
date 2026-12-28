@@ -82,13 +82,21 @@ pub enum Touch {
     Seek(f32),
 }
 
+// From scene/room.py, in metres and degrees. A pose is one degree, so the poses give the angle.
+const PIVOT: (f64, f64) = (0.165, 0.105);
+const CENTRE: (f64, f64) = (-0.045, -0.005);
+const NEEDLE: f64 = 0.243;
+const REST: f64 = 44.7;
+
+/// How far from the middle of the record the needle is `done` (0..1) of the way through a track. The record is 1 across.
+pub fn ring(done: f32) -> f32 {
+    let turned = REST - LEAD_IN as f64 - done as f64 * (POSES - 1 - LEAD_IN) as f64;
+    let (s, c) = ((CENTRE.1 - PIVOT.1).atan2(CENTRE.0 - PIVOT.0) + turned.to_radians()).sin_cos();
+    ((PIVOT.0 + NEEDLE * c - CENTRE.0).hypot(PIVOT.1 + NEEDLE * s - CENTRE.1) / 0.3) as f32
+}
+
 /// How far into the track (0..1) the needle stands at this point, if it can reach it.
 pub fn groove(x: f64, y: f64) -> Option<f32> {
-    // From scene/room.py, in metres and degrees. A pose is one degree, so the poses give the angle.
-    const PIVOT: (f64, f64) = (0.165, 0.105);
-    const CENTRE: (f64, f64) = (-0.045, -0.005);
-    const NEEDLE: f64 = 0.243;
-    const REST: f64 = 44.7;
     const REACH: f64 = 0.016;
     let (u, v) = project(&invert(&square_to_quad(&RECORD)), x, y);
     let (dx, dy) = ((u - 0.5) * 0.3 + CENTRE.0 - PIVOT.0, (0.5 - v) * 0.3 + CENTRE.1 - PIVOT.1);
@@ -143,7 +151,7 @@ pub fn wall((s, _, y): (f64, f64, f64)) -> [(f32, f32); 4] {
 }
 
 /// What a room was drawn from: the look, the cover, which picture of it, the pile.
-type Drawn = (Look, u64, (bool, Option<Wear>, Option<usize>, Option<u64>), Vec<u64>);
+type Drawn = (Look, u64, (bool, Option<Wear>, Option<usize>, Option<u64>), Vec<u64>, Vec<f32>);
 
 /// How long a player may take to do what it's asked.
 const SLOW: Duration = Duration::from_secs(5);
@@ -199,6 +207,8 @@ pub struct Deck {
     /// The user's photo for the frame, if there is one.
     pub photo: Option<Arc<Photo>>,
     pub out: Option<Out>,
+    /// The moments of this song that are marked on the record, as parts of it.
+    pub chalk: Vec<f32>,
     /// The question about lyrics is still out.
     waiting: bool,
     day: u8,
@@ -263,6 +273,7 @@ impl Deck {
             words: String::new(),
             photo: None,
             out: None,
+            chalk: vec![],
             waiting: false,
             day: 0,
             dim: 0,
@@ -285,7 +296,7 @@ impl Deck {
 
     pub fn look(&self) -> Look {
         let v = self.shown();
-        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout(), day: self.day, dim: self.dim }
+        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout(), day: self.day, dim: self.dim, deep: self.deep(), things: PLACES.map(|p| v[p]) }
     }
 
     pub fn play(&mut self, track: Track, now: Duration, stage: &mut impl Stage) {
@@ -294,10 +305,17 @@ impl Deck {
             self.lines = lyrics::parse(&track.words);
             (self.asked, self.waiting) = (None, false);
         }
+        let ended = self.track.playing && !track.playing && !self.track.length.is_zero() && self.at(now) + Duration::from_secs(3) > self.track.length;
         if let Some(s) = &mut self.side {
+            let leaves = track.playing && s.leaves(&self.track, &track);
+            s.hush = if track.playing { None } else { s.hush.or(ended.then_some(now)) };
             match s.over {
+                None if leaves => {
+                    s.over = Some(now);
+                    stage.player(false);
+                }
                 // The song ended before we could stop the player, or the player was slow to listen.
-                None if next && s.minutes(now) == 0 && track.playing => {
+                None if s.album.is_none() && next && s.minutes(now) == 0 && track.playing => {
                     s.over = Some(now);
                     stage.player(false);
                 }
@@ -361,13 +379,13 @@ impl Deck {
         self.look_at_the_clock(now, stage);
         self.wear();
         let pile = if self.shown()[PILE_ON] == 1 { &self.pile[..] } else { &[] };
-        let want = (self.look(), self.track.art_id, (self.sharp.is_some(), self.track.wear, self.photo.as_ref().map(|p| Arc::as_ptr(p) as usize), self.out.as_ref().map(|o| o.key)), pile.iter().map(|p| p.0).collect());
+        let want = (self.look(), self.track.art_id, (self.sharp.is_some(), self.track.wear, self.photo.as_ref().map(|p| Arc::as_ptr(p) as usize), self.out.as_ref().map(|o| o.key)), pile.iter().map(|p| p.0).collect(), self.chalk.clone());
         if self.drawn.as_ref() != Some(&want) {
             let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
             let out = self.out.as_ref();
             let sleeve = out.map(|o| &o.art).or(self.worn.as_ref().map(|w| &w.0)).or(self.sharp.as_ref());
             let glow = out.map(|o| &o.glow).or(self.glow.as_ref());
-            let room = render_room(self.track.art.as_ref().or(out.map(|o| &o.art)), sleeve, glow, want.0, &covers, self.photo.as_deref());
+            let room = render_room(self.track.art.as_ref().or(out.map(|o| &o.art)), sleeve, glow, want.0, &covers, &Own { photo: self.photo.as_deref(), chalk: &self.rings() });
             stage.room(&room);
             (self.mix, self.ink) = (room.mix, room.ink);
             self.drawn = Some(want);
@@ -413,11 +431,30 @@ impl Deck {
         self.side.as_ref().filter(|s| s.over.is_none())
     }
 
+    /// One album is being heard, with everything else in the dark.
+    fn deep(&self) -> bool {
+        self.running().is_some_and(|s| s.album.is_some())
+    }
+
+    /// The chalk lines, by how far they are from the middle.
+    fn rings(&self) -> Vec<f32> {
+        self.chalk.iter().map(|m| ring(*m)).collect()
+    }
+
     /// Stops the music when the time is up, and says when to look again.
     fn keep_time(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
         let (playing, length) = (self.track.playing, self.track.length);
         let left = (playing && !length.is_zero()).then(|| length.saturating_sub(self.at(now)));
         let s = self.side.as_mut().filter(|s| s.over.is_none())?;
+        if s.album.is_some() {
+            // the last song has ended, unless the next one starts in a moment
+            let end = s.hush? + SLOW;
+            if now < end {
+                return Some(end - now);
+            }
+            (s.over, s.quiet) = (Some(now), true);
+            return None;
+        }
         let stop = s.stop(left, now);
         if stop > now + Duration::from_millis(20) {
             return Some(stop - now);
@@ -429,9 +466,26 @@ impl Deck {
         None
     }
 
-    /// During a side the arm tells how far that is, so there is no needle to put down.
-    pub fn meant(&self, t: Touch) -> Touch {
-        if matches!(t, Touch::Seek(_)) && self.running().is_some_and(|s| s.letter.is_some()) { Touch::PlayPause } else { t }
+    /// During a side the arm tells how far that is, so there is no needle to put down. An album is heard without skipping.
+    pub fn meant(&self, t: Touch) -> Option<Touch> {
+        match t {
+            Touch::Next if self.deep() => None,
+            Touch::Seek(_) if self.deep() || self.running().is_some_and(|s| s.letter.is_some()) => Some(Touch::PlayPause),
+            _ => Some(t),
+        }
+    }
+
+    /// What a click at this point of the room does now. One on a chalk line means exactly that moment.
+    pub fn aim(&self, x: f64, y: f64) -> Option<Touch> {
+        const REACH: f32 = 0.014;
+        let t = touch(x, y)?;
+        let (u, v) = project(&invert(&square_to_quad(&RECORD)), x, y);
+        let r = (u - 0.5).hypot(v - 0.5) as f32;
+        let line = self.chalk.iter().map(|m| (*m, (ring(*m) - r).abs())).min_by(|a, b| a.1.total_cmp(&b.1)).filter(|m| m.1 < REACH);
+        self.meant(match (t, line) {
+            (Touch::PlayPause | Touch::Seek(_), Some((m, _))) => Touch::Seek(m),
+            _ => t,
+        })
     }
 
     /// A finer picture for the sleeve. The light, the label and the pile stay with the player's own.
@@ -488,6 +542,8 @@ impl Deck {
     fn sing(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
         let (mode, t) = (self.shown()[LYRICS], self.at(now));
         let (line, next, until) = match &self.side {
+            Some(Side { over: None, album: Some(_), .. }) => ("", "", None), // nothing but the record
+            Some(Side { over: Some(_), album: Some(_), .. }) => ("The record is over", "", None),
             Some(s) if s.over.is_none() && !s.purpose.trim().is_empty() => (s.purpose.trim(), "", None),
             Some(Side { over: Some(_), letter: Some(l), .. }) => (&*format!("Side {l} is over"), "", None),
             _ if self.track.title.is_empty() && self.out.as_ref().is_some_and(|o| !o.words.is_empty()) => (self.out.as_ref().map_or("", |o| &o.words), "", None),
@@ -535,7 +591,7 @@ impl Deck {
         let next = if goal > self.pose { self.pose + 1 } else { self.pose - (goal < self.pose) as usize };
         let swinging = next != goal;
         if next != self.pose || !self.arm_drawn {
-            stage.arm(&render_arm(next, &self.mix, self.shown()[SCENE] as usize, self.cutout()), swinging);
+            stage.arm(&render_arm(next, &self.mix, self.look(), &self.rings()), swinging);
             self.pose = next;
             self.arm_drawn = true;
         }
@@ -606,7 +662,7 @@ mod tests {
         }
     }
 
-    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {
@@ -768,7 +824,7 @@ mod tests {
             d.play(song(id), now, &mut s);
             assert!(d.pose >= pose && (id < 4 || d.pose > LEAD_IN + 8), "one way, however many songs: {}", d.pose);
             pose = d.pose;
-            assert_eq!(d.meant(Touch::Seek(0.5)), Touch::PlayPause);
+            assert_eq!(d.meant(Touch::Seek(0.5)), Some(Touch::PlayPause));
             end = now + Duration::from_secs(210);
             if id == 4 {
                 d.cover(true, now, &mut s); // it goes on behind a full-screen window
@@ -889,7 +945,7 @@ mod tests {
     /// The arm is whatever differs from the median of all poses. It has to be where a click means that pose.
     #[test]
     fn the_needle_is_drawn_where_the_clicks_are() {
-        let arms: Vec<Picture> = (LEAD_IN..POSES).map(|p| render_arm(p, &[[1.0; 3]; 8], 0, false)).collect();
+        let arms: Vec<Picture> = (LEAD_IN..POSES).map(|p| render_arm(p, &[[1.0; 3]; 8], Deck::new(SET).look(), &[])).collect();
         let (w, h) = (arms[0].w, arms[0].h);
         let reach: Vec<(usize, f32)> = (0..w * h).filter_map(|i| Some((i, groove((CROP[0] + i % w) as f64, (CROP[1] + i / w) as f64)?))).collect();
         let mut seen = vec![vec![]; arms.len()];

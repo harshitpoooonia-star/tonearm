@@ -28,6 +28,18 @@ pub struct Look {
     pub day: u8,
     /// Steps towards the dark, `0..=DARK`.
     pub dim: u8,
+    /// Everything but the record is in the dark.
+    pub deep: bool,
+    /// What stands at each place on the desk, an option of `settings::PLACES`.
+    pub things: [u8; 3],
+}
+
+/// What the user has added to the room.
+#[derive(Clone, Copy, Default)]
+pub struct Own<'a> {
+    pub photo: Option<&'a Photo>,
+    /// Chalk lines around the record, by how far they are from its middle. The record is 1 across.
+    pub chalk: &'a [f32],
 }
 
 pub struct Room {
@@ -405,6 +417,86 @@ fn feather(x: usize, y: usize, w: usize, h: usize) -> u32 {
     (x.min(y).min(w - 1 - x).min(h - 1 - y).min(soft) * 255 / soft) as u32
 }
 
+/// Puts the user's things on the desk. Returns their coverage.
+fn lay_things(sum: &mut [u16], look: Look, mix: &Mix) -> Vec<([usize; 4], Vec<u8>)> {
+    let put = |(place, thing): (usize, u8)| {
+        let crop = PLACE_CROPS[place];
+        let [x0, y0, x1, y1] = crop;
+        let (w, h) = (x1 - x0, y1 - y0);
+        let (light, cover) = patch(THINGS[look.scene][(thing as usize - 1) * PLACE_CROPS.len() + place], look.scene, mix, crop);
+        for (i, s) in light.as_chunks::<3>().0.iter().enumerate() {
+            let a = feather(i % w, i / w, w, h);
+            let d = &mut sum[((y0 + i / w) * W + x0 + i % w) * 3..][..3];
+            (0..3).for_each(|k| d[k] = ((d[k] as u32 * (255 - a) + s[k] as u32 * a) / 255) as u16);
+        }
+        (crop, cover)
+    };
+    look.things.into_iter().enumerate().filter(|t| t.1 > 0).map(put).collect()
+}
+
+/// Leaves only the record in the light. `at` is where this part of the room begins.
+fn darken(sum: &mut [u16], w: usize, at: (usize, usize)) {
+    const LEFT: f32 = 0.04;
+    let m = square_to_quad(&RECORD);
+    let (cx, cy) = project(&m, 0.5, 0.5);
+    let (rx, ry) = ((RECORD[2].0 - RECORD[3].0) / 2.0, (RECORD[3].1 - RECORD[0].1) / 2.0);
+    for (i, d) in sum.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % w + at.0) as f32 - cx as f32, (i / w + at.1) as f32 - cy as f32);
+        let t = (((x / rx).hypot(y / ry) - 1.05) / 0.85).clamp(0.0, 1.0);
+        if t > 0.0 {
+            let k = LEFT + (1.0 - LEFT) * (1.0 - t * t * (3.0 - 2.0 * t));
+            *d = d.map(|v| (v as f32 * k) as u16);
+        }
+    }
+}
+
+/// The light on the record's label: the average of the blank one, away from the spindle.
+fn on_label(sum: &[u16], w: usize, at: (usize, usize)) -> Rgb {
+    let to = square_to_quad(&LABEL);
+    let mut lit = [0f32; 3];
+    for i in 0..16 {
+        let (s, c) = (i as f64 * std::f64::consts::TAU / 16.0).sin_cos();
+        let (x, y) = project(&to, 0.5 + 0.35 * c, 0.5 + 0.35 * s);
+        let p = ((y as usize - at.1) * w + x as usize - at.0) * 3;
+        (0..3).for_each(|k| lit[k] += sum[p + k] as f32 / UNIT / 16.0 / LABEL_ALBEDO);
+    }
+    lit
+}
+
+/// Draws the chalk lines on the record. `bare` is the same part of the room without the arm, which hides them.
+fn chalk(sum: &mut [u16], w: usize, at: (usize, usize), rings: &[f32], bare: Option<&[u16]>) {
+    const HALF: f32 = 0.0032;
+    let lit = on_label(bare.unwrap_or(sum), w, at);
+    let back = invert(&square_to_quad(&RECORD));
+    for y in (RECORD[0].1 as usize).max(at.1)..(RECORD[3].1 as usize).min(at.1 + sum.len() / 3 / w) {
+        for x in (RECORD[3].0 as usize).max(at.0)..(RECORD[2].0 as usize).min(at.0 + w) {
+            let mut a = 0.0;
+            // the record lies flat, so a line is thinnest from top to bottom
+            for (sx, sy) in (0..8).map(|n| (0.25 + 0.5 * (n % 2) as f64, 0.125 + 0.25 * (n / 2) as f64)) {
+                let (u, v) = project(&back, x as f64 + sx, y as f64 + sy);
+                let (dx, dy) = ((u - 0.5) as f32, (v - 0.5) as f32);
+                let r = dx.hypot(dy);
+                let Some(off) = rings.iter().map(|m| (m - r).abs()).min_by(f32::total_cmp).filter(|d| *d < HALF * 1.3) else { continue };
+                // a hand on a turning record: the line is a little uneven, and the grooves show through it
+                let around = dy.atan2(dx);
+                let wide = HALF * (0.75 + 0.5 * wear::noise(3, around * 9.0, r * 40.0, 1.0));
+                let grain = (0.35 + 0.9 * wear::noise(5, around * 32.0, r * 500.0, 1.0)).min(1.0);
+                a += ((wide - off) / HALF * 2.5 + 0.5).clamp(0.0, 1.0) * grain * 0.9 / 8.0;
+            }
+            if a == 0.0 {
+                continue;
+            }
+            let i = ((y - at.1) * w + x - at.0) * 3;
+            if let Some(b) = bare {
+                let of = |s: &[u16]| s[i..i + 3].iter().map(|v| *v as f32).sum::<f32>();
+                let (now, then) = (of(sum), of(b));
+                a *= 1.0 - (((now - then).abs() / (then + 0.004 * UNIT) - 0.25) / 0.5).clamp(0.0, 1.0);
+            }
+            (0..3).for_each(|k| sum[i + k] = (sum[i + k] as f32 * (1.0 - a) + 0.62 * lit[k] * UNIT * a).min(65535.0) as u16);
+        }
+    }
+}
+
 /// Lays the played records on the desk, bottom first. Returns their coverage.
 fn lay_pile(sum: &mut [u16], pile: &[&Art], scene: usize, mix: &Mix) -> Vec<u8> {
     let [x0, y0, x1, y1] = PILE_CROP;
@@ -465,7 +557,7 @@ fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
 
 /// `pile` holds the played covers, bottom first, at most as many as there are baked stages.
 /// `sharp` is a finer picture of the same cover for the sleeve; everything else uses `art`.
-pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, look: Look, pile: &[&Art], photo: Option<&Photo>) -> Room {
+pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, look: Look, pile: &[&Art], own: &Own) -> Room {
     let mix = mix(glow, look);
     let mut sum = vec![0u16; W * H * 3];
     for (i, w) in mix.iter().enumerate().filter(|(_, w)| w.iter().any(|v| *v > 0.0)) {
@@ -473,7 +565,8 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         let t = tables(look.scene, i, *w);
         if l.w == W { add_full(&mut sum, &l.rgb, &t) } else { add_half(&mut sum, &l, &t) }
     }
-    if let Some(p) = photo.filter(|_| !look.cutout) {
+    let things = lay_things(&mut sum, look, &mix);
+    if let Some(p) = own.photo.filter(|_| !look.cutout) {
         photo::hang(&mut sum, p, look.scene);
     }
     if let Some(a) = sharp.or(art) {
@@ -485,21 +578,20 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         dress(&mut sum, &SLEEVE, a, self_lit, |_, _| false);
     }
     let pile_cover = (!pile.is_empty()).then(|| lay_pile(&mut sum, pile, look.scene, &mix));
-    // light on the label: average of the blank one, away from the spindle
-    let to = square_to_quad(&LABEL);
-    let mut lit = [0f32; 3];
-    for i in 0..16 {
-        let (s, c) = (i as f64 * std::f64::consts::TAU / 16.0).sin_cos();
-        let (x, y) = project(&to, 0.5 + 0.35 * c, 0.5 + 0.35 * s);
-        let p = (y as usize * W + x as usize) * 3;
-        (0..3).for_each(|k| lit[k] += sum[p + k] as f32 / UNIT / 16.0 / LABEL_ALBEDO);
+    if look.deep {
+        darken(&mut sum, W, (0, 0));
+    }
+    let lit = on_label(&sum, W, (0, 0));
+    if !own.chalk.is_empty() {
+        chalk(&mut sum, W, (0, 0), own.chalk, None);
     }
     let mask = look.cutout.then(|| {
         let mut m = decode(MASKS[look.scene]);
-        let [x0, y0, x1, _] = PILE_CROP;
-        for (i, c) in pile_cover.iter().flatten().enumerate() {
-            let solid = &mut m.rgb[((y0 + i / (x1 - x0)) * W + x0 + i % (x1 - x0)) * 3];
-            *solid = (*solid).max(*c);
+        for ([x0, y0, x1, _], cover) in pile_cover.map(|c| (PILE_CROP, c)).into_iter().chain(things) {
+            for (i, c) in cover.iter().enumerate() {
+                let solid = &mut m.rgb[((y0 + i / (x1 - x0)) * W + x0 + i % (x1 - x0)) * 3];
+                *solid = (*solid).max(*c);
+            }
         }
         m
     });
@@ -573,12 +665,21 @@ pub fn letter(cover: &[u8], ink: &Ink, style: u8, halo: bool) -> Picture {
 }
 
 /// The tonearm over its patch of the room.
-pub fn render_arm(pose: usize, mix: &Mix, scene: usize, cutout: bool) -> Picture {
-    let (sum, cover) = patch(ARMS[scene][pose.min(POSES - 1)], scene, mix, CROP);
+pub fn render_arm(pose: usize, mix: &Mix, look: Look, rings: &[f32]) -> Picture {
+    let pose = pose.min(POSES - 1);
+    let (mut sum, cover) = patch(ARMS[look.scene][pose], look.scene, mix, CROP);
     let (w, h) = (CROP[2] - CROP[0], CROP[3] - CROP[1]);
+    if !rings.is_empty() {
+        // at rest the arm is next to the record
+        let bare = patch(ARMS[look.scene][0], look.scene, mix, CROP).0;
+        chalk(&mut sum, w, (CROP[0], CROP[1]), rings, Some(&bare));
+    }
+    if look.deep {
+        darken(&mut sum, w, (CROP[0], CROP[1]));
+    }
     develop(&sum, w, (CROP[0], CROP[1]), |i| {
         let a = feather(i % w, i / w, w, h);
-        let a = if cutout { a * cover[i] as u32 / 255 } else { a };
+        let a = if look.cutout { a * cover[i] as u32 / 255 } else { a };
         (a, a)
     })
 }
@@ -593,7 +694,7 @@ pub fn pose_at(done: f32) -> usize {
 mod tests {
     use super::*;
 
-    const ON: Look = Look { scene: 0, lamp: true, glow: 2, playing: true, cutout: false, day: 0, dim: 0 };
+    const ON: Look = Look { scene: 0, lamp: true, glow: 2, playing: true, cutout: false, day: 0, dim: 0, deep: false, things: [0; 3] };
 
     fn flat(rgb: [u8; 3]) -> Art {
         Art { size: 64, rgb: rgb.repeat(64 * 64) }
@@ -607,7 +708,7 @@ mod tests {
 
     fn room(rgb: [u8; 3], look: Look) -> Room {
         let a = flat(rgb);
-        render_room(Some(&a), None, Some(&crate::light::glow(&a)), look, &[], None)
+        render_room(Some(&a), None, Some(&crate::light::glow(&a)), look, &[], &Own::default())
     }
 
     /// A patch of bare desk in front of the sleeve, and a patch of wall between sleeve and deck.
@@ -658,14 +759,14 @@ mod tests {
             (0..H / 40).flat_map(|y| (0..CROP[2] - CROP[0]).map(move |x| (x, y))).filter(|(x, y)| p.bgra[((y0 + y) * p.w + x0 + x) * 4 + 3] > 250).count()
         };
         assert_eq!(solid(&r.back, CROP[1], CROP[0]), 0);
-        assert!(solid(&render_arm(LEAD_IN, &r.mix, 0, true), 0, 0) > 0);
+        assert!(solid(&render_arm(LEAD_IN, &r.mix, Look { cutout: true, ..ON }, &[]), 0, 0) > 0);
     }
 
     #[test]
     fn arm_patch_has_no_seam() {
         for scene in 0..SCENES {
             let r = room([200, 120, 40], Look { scene, ..ON });
-            let arm = render_arm(0, &r.mix, scene, false);
+            let arm = render_arm(0, &r.mix, Look { scene, ..ON }, &[]);
             let under = crop(&r.back, CROP);
             // just inside the feathered border the arm patch must match the room behind it
             let y = arm.h - W / 160 - 2;
@@ -682,7 +783,7 @@ mod tests {
     #[test]
     fn the_pile_shows_newest_on_top_and_older_edges() {
         let (red, green) = (flat([230, 10, 10]), flat([10, 230, 10]));
-        let r = render_room(None, None, None, Look { glow: 0, ..ON }, &[&red, &green], None);
+        let r = render_room(None, None, None, Look { glow: 0, ..ON }, &[&red, &green], &Own::default());
         let rgb = |x: f32, y: f32| {
             let p = (y as usize * W + x as usize) * 4;
             [r.back.bgra[p + 2] as i32, r.back.bgra[p + 1] as i32]
@@ -692,7 +793,7 @@ mod tests {
         assert!(c[1] > c[0] * 2, "green is on top: {c:?}");
         let seen = (0..W * H).step_by(7).any(|i| r.back.bgra[i * 4 + 2] as i32 > 60 + 3 * r.back.bgra[i * 4 + 1] as i32);
         assert!(seen, "a corner of the red one sticks out");
-        assert_eq!(render_room(None, None, None, ON, &[], None).back.bgra[..400], render_room(None, None, None, ON, &[&red], None).back.bgra[..400]);
+        assert_eq!(render_room(None, None, None, ON, &[], &Own::default()).back.bgra[..400], render_room(None, None, None, ON, &[&red], &Own::default()).back.bgra[..400]);
     }
 
     #[test]

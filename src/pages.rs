@@ -1,7 +1,7 @@
 //! What the window shows: the introduction, what is playing, the settings. Both apps turn these lists into their
 //! system's own controls, so the words and the places are the same on both.
 use crate::deck::Track;
-use crate::mine::{self, DIARY_PAGE, LISTEN, Mine, NO_PHOTO, PHOTO, SLEEVE};
+use crate::mine::{self, DIARY_PAGE, LISTEN, MARK, Mine, SLEEVE, THINGS_PAGE};
 use crate::panels;
 use crate::side::Side;
 use crate::scene::LIGHTS;
@@ -28,8 +28,10 @@ pub enum Page {
     Now,
     Rooms,
     Settings,
-    /// Taking your time: a side, winding down, the light and the wall.
+    /// Taking your time: a side, an album, winding down, the light.
     Listen,
+    /// What the user has put on the desk and on the wall.
+    Things,
     /// The back of the sleeve that is on.
     Sleeve,
     Diary,
@@ -293,7 +295,7 @@ impl Column {
         l.add(choice(row, 0), Kind::Choice(row), [x + w - 260, y, 260, h], ROWS[row].label, f.set[row] as usize);
     }
     /// A choice with its name above it, where the column is narrow.
-    fn wide<'a>(&mut self, l: &'a mut List, row: usize, f: &Facts) -> &'a mut Item {
+    pub fn wide<'a>(&mut self, l: &'a mut List, row: usize, f: &Facts) -> &'a mut Item {
         self.heading(l, ROWS[row].label);
         self.y += 40;
         l.add(choice(row, 0), Kind::Choice(row), [self.x, self.y - 40, self.w, 28], ROWS[row].label, f.set[row] as usize)
@@ -316,10 +318,11 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
             player(&mut l, f, 24, p);
             rooms(&mut l, f);
         }
-        Page::Listen | Page::Sleeve | Page::Diary => {
+        Page::Listen | Page::Things | Page::Sleeve | Page::Diary => {
             player(&mut l, f, 24, p);
             match p {
                 Page::Listen => panels::listen(&mut l, f),
+                Page::Things => panels::things(&mut l, f),
                 Page::Sleeve => panels::sleeve(&mut l, f),
                 _ => panels::diary(&mut l, f),
             }
@@ -339,7 +342,7 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
 
 /// The pages behind the symbols at the top. One line for each.
 fn tools(f: &Facts) -> Vec<(Page, usize, Sym, &'static str)> {
-    let mut t = vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Listen, LISTEN, Sym::Timer, "Take Your Time"), (Page::Diary, DIARY_PAGE, Sym::Book, "Listening Diary"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")];
+    let mut t = vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Things, THINGS_PAGE, Sym::Chair, "Your Things"), (Page::Listen, LISTEN, Sym::Timer, "Take Your Time"), (Page::Diary, DIARY_PAGE, Sym::Book, "Listening Diary"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")];
     t.retain(|t| t.0 != Page::Diary || f.set[DIARY] == 1);
     t
 }
@@ -452,21 +455,25 @@ fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
         l.add(HELP, Kind::Button, [x + 536, 547, 152, 32], *help, 0);
     }
     l.add(0, Kind::Pane, [x, 599, 696, 60], "", 30);
-    l.symbol(PREVIOUS, Sym::Previous, [x + 12, 611, 36, 36], "Previous", false);
+    // an album is heard without skipping
+    let deep = f.side.is_some_and(|s| s.over.is_none() && s.album.is_some());
+    l.symbol(PREVIOUS, Sym::Previous, [x + 12, 611, 36, 36], "Previous", false).live = !deep;
     l.symbol(PLAY, if t.playing { Sym::Pause } else { Sym::Play }, [x + 50, 607, 44, 44], if t.playing { "Pause" } else { "Play" }, false);
-    l.symbol(NEXT, Sym::Next, [x + 96, 611, 36, 36], "Next", false);
+    l.symbol(NEXT, Sym::Next, [x + 96, 611, 36, 36], "Next", false).live = !deep;
     let y = if t.artist.is_empty() { 620 } else { 611 };
-    l.say(Kind::Track, [x + 148, y, 196, 18], if silent { "Nothing playing" } else { &t.title });
+    l.say(Kind::Track, [x + 148, y, 172, 18], if silent { "Nothing playing" } else { &t.title });
     if !t.artist.is_empty() {
-        l.say(Kind::Line, [x + 148, 630, 196, 16], t.artist.clone());
+        l.say(Kind::Line, [x + 148, 630, 172, 16], t.artist.clone());
     }
     let known = !t.length.is_zero() && !silent;
     let time = |t: Duration| if known { minutes(t) } else { String::new() };
-    l.say(Kind::Time, [x + 352, 621, 48, 16], time(f.at.min(t.length)));
+    l.say(Kind::Time, [x + 324, 621, 48, 16], time(f.at.min(t.length)));
     let done = if known { (f.at.as_secs_f64() / t.length.as_secs_f64()).min(1.0) } else { 0.0 };
-    let s = l.add(SEEK, Kind::Slider, [x + 408, 617, 136, 24], "", (done * NOTCHES as f64) as usize);
-    (s.live, s.name) = (known, "Position in the track");
-    l.say(Kind::Time, [x + 548, 621, 48, 16], time(t.length));
+    let s = l.add(SEEK, Kind::Slider, [x + 380, 617, 126, 24], "", (done * NOTCHES as f64) as usize);
+    (s.live, s.name) = (known && !deep, "Position in the track");
+    l.say(Kind::Time, [x + 510, 621, 48, 16], time(t.length));
+    let marked = f.mine.line_at(t, f.at).is_some();
+    l.symbol(MARK, Sym::Heart, [x + 572, 611, 36, 36], "Mark This Moment", marked).live = known && (marked || f.mine.lines(t).len() < mine::LINES);
     l.symbol(if p == Page::Sleeve { NOW } else { SLEEVE }, Sym::Write, [x + 610, 611, 36, 36], "Sleeve Notes", p == Page::Sleeve || f.mine.has_note(t)).live = mine::record(t).is_some();
     l.symbol(LAMP_SWITCH, Sym::Lamp, [x + 648, 611, 36, 36], "Lamp", f.set[LAMP_ON] == 1);
 }
@@ -481,14 +488,6 @@ fn rooms(l: &mut List, f: &Facts) {
     c.note(l, 1, "Behind your icons, in place of the wallpaper.");
     c.y += 10;
     c.wide(l, if f.set[OWN] == 1 { THEIR_SIZE } else { FRAMING }, f).live = f.set[DESKTOP] == 1;
-    c.wide(l, LETTERING, f);
-    c.group(l, 1);
-    let [x, y, w, h] = c.row();
-    l.say(Kind::Body, [x, y + 5, if f.mine.photo.is_some() { 60 } else { 130 }, 18], if f.mine.photo.is_some() { "Photo" } else { "Photo on the wall" });
-    if f.mine.photo.is_some() {
-        l.add(NO_PHOTO, Kind::Button, [x + w - 184, y, 92, h], "Take Down", 0);
-    }
-    l.add(PHOTO, Kind::Button, [x + w - 86, y, 86, h], "Choose…", 0).name = "Choose a photo for the wall";
 }
 
 fn settings(l: &mut List, f: &Facts) {

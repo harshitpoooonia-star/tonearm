@@ -1881,6 +1881,7 @@ impl App {
     }
 
     fn act(&mut self, t: Touch) {
+        let Some(t) = self.deck.meant(t) else { return };
         let s = self.media.as_ref().and_then(|m| m.session.as_ref());
         match (t, s) {
             (Touch::Lamp, _) => self.choose(LAMP_ON, self.deck.set[LAMP_ON] ^ 1),
@@ -1901,11 +1902,13 @@ impl App {
         let Some(d) = self.screen.displays.iter().find(inside).map(|d| (d.place(), if d.stage { &WHOLE } else { &self.deck.set })) else { return };
         let (d, set) = d;
         let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64, set);
-        if let Some(t) = touch(((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k) {
-            match &mut self.tour {
-                Some(tour) => tour.touch(t, &mut self.deck, clock(), &mut self.screen),
-                None => self.act(self.deck.meant(t)),
+        let (x, y) = (((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k);
+        if let Some(tour) = &mut self.tour {
+            if let Some(t) = touch(x, y) {
+                tour.touch(t, &mut self.deck, clock(), &mut self.screen);
             }
+        } else if let Some(t) = self.deck.aim(x, y) {
+            self.act(t);
         }
     }
 
@@ -1913,6 +1916,7 @@ impl App {
         match id {
             PLAY => self.act(Touch::PlayPause),
             NEXT => self.act(Touch::Next),
+            PREVIOUS if self.deck.meant(Touch::Next).is_none() => {}
             PREVIOUS => control(self.media.as_ref().and_then(|m| m.session.clone()), Command::Previous),
             LAMP_SWITCH => self.act(Touch::Lamp),
             OPEN => _ = self.open(),
@@ -1948,6 +1952,11 @@ impl App {
             }
             PHOTO => ask_for_photo(),
             HELP => self.help(),
+            _ if (LINE..LINE + LINES).contains(&id) => {
+                if let Some(m) = self.deck.chalk.get(id - LINE) {
+                    self.act(Touch::Seek(*m));
+                }
+            }
             FIND_SPOTIFY | FIND_APPLE => {
                 if let Some((app, web)) = self.mine.find(id) {
                     Native.browse(if id == FIND_SPOTIFY && !has_spotify() { &web } else { &app });

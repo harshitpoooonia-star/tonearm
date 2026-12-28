@@ -40,6 +40,16 @@ pub const NO_PHOTO: usize = 56;
 /// Looks for the chosen record in a player.
 pub const FIND_SPOTIFY: usize = 57;
 pub const FIND_APPLE: usize = 58;
+/// One album to its end, with only the record in the light.
+pub const ALBUM: usize = 59;
+/// A chalk line on the record at this moment, or it goes again.
+pub const MARK: usize = 60;
+/// The page with what the user has put in the room.
+pub const THINGS_PAGE: usize = 61;
+/// Plus the number of a chalk line from the start of the song: drops the needle there.
+pub const LINE: usize = 340;
+/// Lines that fit on a record.
+pub const LINES: usize = 8;
 /// Plus the number of a month from 0: opens its letter.
 pub const MONTH: usize = 300;
 /// Plus the place of a cover on the page: puts that record on the stand, or back.
@@ -73,6 +83,11 @@ pub fn record(t: &Track) -> Option<u64> {
     let name = if t.album.trim().is_empty() { &t.title } else { &t.album };
     let artist = [", ", " & ", "; ", " feat. "].iter().fold(t.artist.as_str(), |a, cut| a.split(cut).next().unwrap_or(a));
     (!name.trim().is_empty()).then(|| key(&format!("{}\n{}", artist.trim(), name.trim()).to_lowercase()))
+}
+
+/// A song by itself, on whatever record it is.
+fn song_key(t: &Track) -> Option<u64> {
+    (!t.title.trim().is_empty()).then(|| key(&format!("{}\n{}", t.artist.trim(), t.title.trim()).to_lowercase()))
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -121,7 +136,7 @@ struct Song {
 
 /// A sleeve that is turned over.
 pub struct Back {
-    key: u64,
+    pub key: u64,
     pub name: String,
     pub artist: String,
 }
@@ -138,6 +153,8 @@ pub struct Mine {
     records: BTreeMap<u64, Note>,
     /// A line about a day, by its number since 1970.
     days: BTreeMap<u64, String>,
+    /// Moments in a song, in milliseconds.
+    chalk: BTreeMap<u64, Vec<u64>>,
     pub words: String,
     pub purpose: String,
     /// For the frame on the wall.
@@ -201,6 +218,7 @@ impl Mine {
             dir,
             records: BTreeMap::new(),
             days: BTreeMap::new(),
+            chalk: BTreeMap::new(),
             words: String::new(),
             purpose: String::new(),
             photo: None,
@@ -229,6 +247,9 @@ impl Mine {
             match line.split('\t').collect::<Vec<_>>()[..] {
                 ["record", k, loved, text] if u64::from_str_radix(k, 16).is_ok() => _ = m.records.insert(u64::from_str_radix(k, 16).unwrap_or(0), Note { loved: loved == "loved", text: plain(text) }),
                 ["day", d, text] if d.parse::<u64>().is_ok() => _ = m.days.insert(d.parse().unwrap_or(0), plain(text)),
+                ["chalk", k, at] if u64::from_str_radix(k, 16).is_ok() && at.split(',').all(|v| v.parse::<u64>().is_ok()) => {
+                    _ = m.chalk.insert(u64::from_str_radix(k, 16).unwrap_or(0), at.split(',').filter_map(|v| v.parse().ok()).take(LINES).collect());
+                }
                 ["words", text] => m.words = plain(text),
                 _ => m.strange.push(line.into()),
             }
@@ -278,6 +299,9 @@ impl Mine {
         }
         for (d, t) in self.days.iter().filter(|(_, t)| !t.trim().is_empty()) {
             out += &format!("day\t{d}\t{}\n", escape(t));
+        }
+        for (k, at) in self.chalk.iter().filter(|c| !c.1.is_empty()) {
+            out += &format!("chalk\t{k:016x}\t{}\n", at.iter().map(u64::to_string).collect::<Vec<_>>().join(","));
         }
         if !self.words.trim().is_empty() {
             out += &format!("words\t{}\n", escape(&self.words));
@@ -330,6 +354,17 @@ impl Mine {
 
     pub fn has_note(&self, t: &Track) -> bool {
         record(t).and_then(|k| self.records.get(&k)).is_some_and(|n| !n.text.trim().is_empty())
+    }
+
+    /// The chalk lines of this song, first one first.
+    pub fn lines(&self, t: &Track) -> &[u64] {
+        song_key(t).and_then(|k| self.chalk.get(&k)).map_or(&[], |v| v)
+    }
+
+    /// The line that the needle has just passed, which `MARK` wipes off.
+    pub fn line_at(&self, t: &Track, at: Duration) -> Option<usize> {
+        let at = at.as_millis() as u64;
+        self.lines(t).iter().position(|m| (*m..*m + 6000).contains(&at))
     }
 
     /// The sleeve that is turned over: the words on it, and whether it is loved.
@@ -551,6 +586,10 @@ impl Mine {
         // a record from the crate, or from a year ago while nothing plays
         let past = || self.memory.as_ref()?.1.as_ref().map(|(words, k)| (*k, words.as_str()));
         let want = self.chosen.map(|k| (k, "")).filter(|_| matches!(deck.set[BOOK], CRATE | LETTER)).or_else(|| past().filter(|_| deck.set[DIARY] == 1 && deck.track.title.is_empty()));
+        let all = deck.track.length.as_millis() as f32;
+        let chalk: Vec<f32> = self.lines(&deck.track).iter().map(|m| *m as f32 / all).filter(|m| *m < 1.0).collect();
+        let same = same && chalk == deck.chalk;
+        deck.chalk = chalk;
         let same = same && want == deck.out.as_ref().map(|o| (o.key, o.words.as_str()));
         if want != deck.out.as_ref().map(|o| (o.key, o.words.as_str())) {
             deck.out = want.map(|(k, words)| {
@@ -579,6 +618,7 @@ impl Mine {
         let sure = std::mem::take(&mut self.sure) == id;
         match id {
             LISTEN => return Some(Page::Listen),
+            THINGS_PAGE => return Some(Page::Things),
             NO_PHOTO => self.hang(None),
             SLEEVE => {
                 self.back = Some(Back::of(&deck.track)?);
@@ -596,6 +636,20 @@ impl Mine {
                 deck.set_aside(Side::new(letter, self.purpose.trim().into(), now), now, stage);
             }
             EVENING => deck.set_aside(Side::evening(now), now, stage),
+            ALBUM => deck.set_aside(Side::album(now), now, stage),
+            MARK => {
+                let at = deck.at(now).min(deck.track.length);
+                let (k, passed) = (song_key(&deck.track).filter(|_| !at.is_zero())?, self.line_at(&deck.track, at));
+                let lines = self.chalk.entry(k).or_default();
+                if let Some(i) = passed {
+                    lines.remove(i);
+                } else if lines.len() < LINES {
+                    // nobody presses before they have heard it
+                    lines.push(at.as_millis().saturating_sub(1500) as u64);
+                    lines.sort_unstable();
+                }
+                self.save();
+            }
             CARRY_ON => deck.carry_on(now, stage),
             LOVE => {
                 if let Some(b) = &self.back {
@@ -640,7 +694,7 @@ pub fn after(letter: Option<char>) -> char {
 
 /// What the tray and the menu bar offer, depending on whether time has been set aside.
 pub fn own_menu(running: bool) -> &'static [(usize, &'static str)] {
-    if running { &[(CARRY_ON, "Let the music go on")] } else { &[(SIDE, "Play one side, 22 minutes"), (EVENING, "Wind down, 30 minutes")] }
+    if running { &[(CARRY_ON, "Let the music go on")] } else { &[(SIDE, "Play one side, 22 minutes"), (ALBUM, "One album in the dark"), (EVENING, "Wind down, 30 minutes")] }
 }
 
 /// `Sunday, 27 December`
@@ -734,6 +788,32 @@ mod tests {
     }
 
     #[test]
+    fn a_moment_is_marked_and_found_again() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, s, mut q) = (folder("chalk"), Duration::from_secs, Quiet(0));
+        let on = |title: &str, at| Track { position: s(at), length: s(200), ..song(title, "Somebody", "Blue Album") };
+        let (mut d, mut m) = (Deck::new(load(|_| None)), Mine::open(dir.clone()));
+        m.command(MARK, &mut d, NOW, &mut q);
+        assert!(m.chalk.is_empty(), "nothing is on");
+        d.play(on("One", 101), NOW, &mut q);
+        m.command(MARK, &mut d, s(0), &mut q);
+        m.command(MARK, &mut d, s(20), &mut q);
+        assert_eq!(m.lines(&d.track), [99_500, 119_500]);
+        assert!(m.lend(&mut d) && !m.lend(&mut d));
+        assert_eq!(d.chalk, [0.4975, 0.5975]);
+        assert!(m.line_at(&d.track, s(121)) == Some(1) && m.line_at(&d.track, s(130)).is_none());
+        m.command(MARK, &mut d, s(21), &mut q);
+        assert_eq!(m.lines(&d.track), [99_500], "pressed again, it is wiped off");
+        d.play(on("Two", 5), s(30), &mut q);
+        assert!(m.lend(&mut d) && d.chalk.is_empty(), "another song has its own");
+        let file = std::fs::read_to_string(dir.join("notes.txt")).unwrap();
+        assert!(!["Somebody", "Blue", "One"].iter().any(|w| file.contains(w)), "{file}");
+        let m = Mine::open(dir.clone());
+        assert_eq!(m.lines(&on("one", 0)), [99_500]);
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn nothing_is_lost_on_the_way_to_the_file() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let dir = folder("file");
@@ -741,11 +821,11 @@ mod tests {
         for t in ["a\nb", "\\n", "\\", "a\\\nb\\\\", ""] {
             assert_eq!(plain(&escape(t)), t);
         }
-        std::fs::write(dir.join("notes.txt"), "record\t00000000000000ff\t\thello\nchalk\tfrom a later version\nrecord\tzz\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "record\t00000000000000ff\t\thello\nmusic\tfrom a later version\nrecord\tzz\n").unwrap();
         let mut m = Mine::open(dir.clone());
         m.words = "x".into();
         m.save();
-        assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "record\t00000000000000ff\t\thello\nwords\tx\nchalk\tfrom a later version\nrecord\tzz\n");
+        assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "record\t00000000000000ff\t\thello\nwords\tx\nmusic\tfrom a later version\nrecord\tzz\n");
         std::fs::write(dir.join("notes.txt"), [0xFF, 0xFE, 0]).unwrap();
         let mut m = Mine::open(dir.clone());
         m.words = "y".into();

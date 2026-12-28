@@ -59,10 +59,10 @@ fn main() {
     let mut set = load(|_| None);
     set[SCENE] = has("morning") as u8 + 2 * has("bar") as u8;
     let num = |s: &str| a.iter().find_map(|x| x.strip_prefix(s)).map_or(0, |v| v.parse().unwrap());
-    let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim=") };
+    let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim="), deep: false, things: [num("left="), num("middle="), num("front=")] };
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
-    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art], None);
-    let arm = render_arm(pose_at(0.3), &r.mix, look.scene, false);
+    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art], &Own::default());
+    let arm = render_arm(pose_at(0.3), &r.mix, look, &[]);
     let mut room = r.back;
     let behind = glass::Backdrop::new(&room);
     for (i, p) in arm.bgra.as_chunks::<4>().0.iter().enumerate() {
@@ -84,7 +84,8 @@ fn main() {
     let p = match name {
         "rooms" => Page::Rooms,
         "settings" => Page::Settings,
-        "listen" | "side" | "over" | "evening" => Page::Listen,
+        "things" => Page::Things,
+        "listen" | "album" | "side" | "over" | "evening" => Page::Listen,
         "sleeve" => Page::Sleeve,
         "diary" | "crate" | "year" | "letter" | "nodiary" => Page::Diary,
         t if t.starts_with("tour") => Page::Tour(t[4..].parse().unwrap()),
@@ -93,13 +94,21 @@ fn main() {
     let minute = |m: u64| Duration::from_secs(m * 60);
     let mut side = match name {
         "side" | "over" => Some(Side::new('A', "Reading, phone in the drawer".into(), minute(0))),
+        "album" => {
+            let mut s = Side::album(minute(0));
+            s.leaves(&track, &track);
+            Some(s)
+        },
         "evening" => Some(Side::evening(minute(0))),
         _ => None,
     };
     if name == "over" {
         side.as_mut().unwrap().over = Some(minute(23));
     }
-    (set[DIARY], set[WALL]) = ((matches!(name, "diary" | "crate" | "year" | "letter")) as u8, (name == "listen") as u8);
+    (set[DIARY], set[WALL]) = ((matches!(name, "diary" | "crate" | "year" | "letter")) as u8, (name == "things") as u8);
+    for (p, v) in PLACES.into_iter().zip(look.things) {
+        set[p] = v;
+    }
     let mut mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
     mine.day = 20_815;
     mine.back = Back::of(&track);

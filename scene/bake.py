@@ -1,5 +1,6 @@
-"""Denoises the renders and packs them for the app: python bake.py ASSETS scene.rs NAME=RENDERS [NAME=RENDERS ...]"""
-import sys, json, os, numpy as np, OpenEXR
+"""Denoises the renders and packs them for the app: python bake.py ASSETS scene.rs NAME=RENDERS [NAME=RENDERS ...]
+or only the user's things of one room, next to what is there: python bake.py things ASSETS/NAME scene.rs NUMBER RENDERS"""
+import sys, json, os, re, numpy as np, OpenEXR
 from concurrent.futures import ProcessPoolExecutor
 from PIL import Image, ImageFilter
 from pyoidn import denoise
@@ -69,11 +70,8 @@ def bake(src, dst):
             change = sum(np.abs(a[g] - first[g][y0:y1, x0:x1]).max(-1) / peak[g] for g in GROUPS)
             w = np.clip((blur(blur(change, 3), 3) - .012) / .03, 0, 1)[..., None]
             a = {g: base[g][y0:y1, x0:x1] * (1 - w) + a[g] * w for g in GROUPS}
-            # A strip: the full-size lights and the coverage, then the coloured ones at half size, two to a row.
             cov = np.repeat((alpha(f"{src}/{k}mask{i:02d}.exr") * 255).round().astype(np.uint8)[..., None], 3, -1)
-            small = [encode(half(a[g]), peak[g]) for g in GROUPS if g not in FULL]
-            pairs = [np.concatenate(small[n:n + 2], 1) for n in range(0, len(small), 2)]
-            save(np.concatenate([encode(a[g], peak[g]) for g in FULL] + [cov] + pairs), f"{k}{i:02d}", 86)
+            save(np.asarray(strip(a, cov, peak)), f"{k}{i:02d}", 86)
 
     # red: objects, green: the soft shadow they drop on the user's own wallpaper
     W, H = geo["size"]
@@ -84,6 +82,32 @@ def bake(src, dst):
     x0, y0, x1, y1 = spindle(geo)
     (alpha(f"{src}/spindle.exr")[y0:y1, x0:x1] * 255).round().astype(np.uint8).tofile(f"{dst}/../spindle.a8")
     return [round(peak[g], 5) for g in GROUPS]
+
+
+def things(dst, rs, scene, src):
+    """The last renders in `src` are the places with nothing on them."""
+    peak = dict(zip(GROUPS, json.loads(re.search(r"PEAK.*?= (.*);", open(rs).read())[1])[scene]))
+    crops = json.loads(re.search(r"PLACE_CROPS.*?= (.*);", open(rs).read())[1])
+    light = lambda g, m: (np.asarray(Image.open(f"{dst}/{g}.jpg"), np.float32) / 255) ** GAMMA * m
+    room = {g: light(g, peak[g]) for g in GROUPS}
+    room = {g: v if g in FULL else v.repeat(2, 0).repeat(2, 1) for g, v in room.items()}
+    for place, (x0, y0, x1, y1) in enumerate(crops):
+        first = clean(f"{src}/thing{12 + place:02d}.exr")
+        for i in range(place, 12, len(crops)):
+            if not os.path.exists(f"{src}/thingmask{i:02d}.exr"): continue
+            a = clean(f"{src}/thing{i:02d}.exr")
+            change = sum(np.abs(a[g] - first[g]).max(-1) / peak[g] for g in GROUPS)
+            w = np.clip((blur(blur(change, 3), 3) - .012) / .03, 0, 1)[..., None]
+            a = {g: room[g][y0:y1, x0:x1] * (1 - w) + a[g] * w for g in GROUPS}
+            cov = np.repeat((alpha(f"{src}/thingmask{i:02d}.exr") * 255).round().astype(np.uint8)[..., None], 3, -1)
+            strip(a, cov, peak).save(f"{dst}/thing{i:02d}.jpg", quality=86, subsampling=0, optimize=True)
+
+
+def strip(a, cov, peak):
+    """The full-size lights and the coverage, then the coloured ones at half size, two to a row."""
+    small = [encode(half(a[g]), peak[g]) for g in GROUPS if g not in FULL]
+    pairs = [np.concatenate(small[n:n + 2], 1) for n in range(0, len(small), 2)]
+    return Image.fromarray(np.concatenate([encode(a[g], peak[g]) for g in FULL] + [cov] + pairs))
 
 
 def spindle(geo):
@@ -123,12 +147,17 @@ pub const SPINDLE: [usize; 4] = {list(spindle(geo))};
 pub static LIGHTS: [[&[u8]; {len(GROUPS)}]; SCENES] = {each(lambda n: files(f"{n}/{g}" for g in GROUPS))};
 pub static ARMS: [[&[u8]; POSES]; SCENES] = {each(lambda n: files(f"{n}/arm{i:02d}" for i in range(geo["poses"])))};
 pub static PILES: [[&[u8]; {piles}]; SCENES] = {each(lambda n: files(f"{n}/pile{i:02d}" for i in range(piles)))};
+/// Where the user's things can stand, and what they are: a plant, a mug, books, a camera, each at every place.
+pub const PLACE_CROPS: [[usize; 4]; {len(geo["spots"])}] = {geo["spots"]};
+pub static THINGS: [[&[u8]; {4 * len(geo["spots"])}]; SCENES] = {each(lambda n: files(f"{n}/thing{i:02d}" for i in range(4 * len(geo["spots"]))))};
 pub static MASKS: [&[u8]; SCENES] = {files(f"{n}/mask" for n in names)};
 pub static SPINDLE_A: &[u8] = include_bytes!("../assets/spindle.a8");
 """)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1] == "things":
+    things(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5])
+elif __name__ == "__main__":
     out, rs = sys.argv[1:3]
     rooms = dict(a.split("=", 1) for a in sys.argv[3:])
     with ProcessPoolExecutor(2) as pool:

@@ -3,9 +3,13 @@
 python room.py SCENE OUT WIDTH SPP           -> base.exr (no tonearm) + geometry.json + masks
 python room.py SCENE OUT WIDTH SPP arm A B   -> armNN.exr for poses A..B-1 (cropped)
 python room.py SCENE OUT WIDTH SPP pile A B  -> pileNN.exr with NN+1 sleeves on the desk (cropped)
+python room.py SCENE OUT WIDTH SPP thing A B -> thingNN.exr, a thing of the user's at a spot: 3 * its number + the spot (cropped)
 SCENE is night, morning or bar.
 """
 import bpy, sys, json, math, os
+from types import SimpleNamespace
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import things
 from mathutils import Vector, Matrix, Euler
 from bpy_extras.object_utils import world_to_camera_view
 
@@ -279,6 +283,15 @@ for i in range(PILE):
     o.matrix_world = slot(i) @ Matrix.Translation((0, 0, THICK / 2)); o.hide_render = True
     pile.append(o)
 
+# ---------- the user's own things ----------
+own = []
+if PART == "thing":
+    for name in things.NAMES:
+        objs = things.build(SimpleNamespace(**globals()), name)
+        root = bpy.data.objects.new(name, None); sc.collection.objects.link(root); bpy.context.view_layer.update()
+        for o in objs: o.parent = root; o.hide_render = True
+        own.append((root, objs))
+
 # ---------- lamp ----------
 LX, LY = .53, .12
 lathe([(0, 0), (.062, 0), (.066, .003), (.066, .010), (.062, .0135), (.020, .017), (.0095, .026), (.0085, .04), (.0085, .15), (0, .15)], (LX, LY, 0), brass)
@@ -392,10 +405,11 @@ S_ = .0498
 corners = ((-1, 1), (1, 1), (1, -1), (-1, -1))
 flat = lambda i, z: [px(slot(i) @ Vector((sx * .1575, sy * .1575, z))) for sx, sy in corners]
 around = [px(slot(i) @ Vector((sx * .20, sy * .20, z))) for i in range(PILE) for sx, sy in corners for z in (0, .02)]
-span = lambda ps: [snap(min(p[0] for p in ps), W), snap(min(p[1] for p in ps), H), min(snap(max(p[0] for p in ps), W), W), min(snap(max(p[1] for p in ps), H), H)]
+span = lambda ps: [max(snap(min(p[0] for p in ps), W), 0), snap(min(p[1] for p in ps), H), min(snap(max(p[0] for p in ps), W), W), min(snap(max(p[1] for p in ps), H), H)]
 geo = {
     "pile_crop": span(around), "pile": [flat(i, THICK) for i in range(PILE)], "pile_foot": [flat(i, 0) for i in range(PILE)],
     "lyric": [px((x, WALL_Y, z)) for x, z in ((-.285, .425), (.235, .425), (.235, .195), (-.285, .195))],
+    "spots": [span([px((x + dx, y + dy, z)) for dx, dy in ((-.095, -.085), (.112, -.085), (-.095, .085), (.112, .085)) for z in (0, .12)]) for x, y in things.SPOTS],
     "size": [W, H], "groups": GROUPS, "poses": POSES, "lead_in": 10, "crop": crop,
     "sleeve": [px(m @ Vector((sx * SZ / 2, -.0001, z * SZ))) for sx, z in ((-1, 1), (1, 1), (1, 0), (-1, 0))],
     "label": [px((RC.x + sx * S_, RC.y + sy * S_, LZ)) for sx, sy in ((-1, 1), (1, 1), (1, -1), (-1, -1))],
@@ -432,6 +446,10 @@ def crop_to(r):          # a quarter pixel in, because Blender rounds these down
 
 def stage(i):
     if PART == "arm": pose(i)
+    elif PART == "thing":
+        for k, (root, objs) in enumerate(own):
+            root.location = (*things.SPOTS[i % 3], 0)
+            for o in objs: o.hide_render = k != i // 3
     else:
         for k, o in enumerate(pile): o.hide_render = k > i
 
@@ -445,8 +463,8 @@ if PART == "base":
         if o.type in {"MESH", "CURVE"} and o is not spindle: o.hide_render = True
     shoot("spindle")
 else:
-    crop_to(crop if PART == "arm" else geo["pile_crop"])
-    for i in SPAN: stage(i); shoot(f"{PART}{i:02d}")
+    place_of = lambda i: crop if PART == "arm" else geo["pile_crop"] if PART == "pile" else geo["spots"][i % 3]
+    for i in SPAN: stage(i); crop_to(place_of(i)); shoot(f"{PART}{i:02d}")
     only_objects()
-    for i in SPAN: stage(i); shoot(f"{PART}mask{i:02d}")
+    for i in SPAN: stage(i); crop_to(place_of(i)); shoot(f"{PART}mask{i:02d}")
 print("DONE", geo["crop"], geo["pile_crop"])

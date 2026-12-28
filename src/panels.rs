@@ -3,6 +3,7 @@ use crate::mine::*;
 use crate::pages::*;
 use crate::settings::*;
 use crate::shelf::{self, hours};
+use std::time::Duration;
 
 const X: i32 = PANEL_IN[0];
 const Y: i32 = PANEL_IN[1];
@@ -23,20 +24,29 @@ pub fn listen(l: &mut List, f: &Facts) {
             l.add(PURPOSE, Kind::Edit, [X, 200, W, 28], f.mine.purpose.clone(), 0).name = "What is it for?";
             l.add(SIDE, Kind::Primary, [X, 236, W, 32], "Play Side A", 0);
             c.y = 288;
+            c.heading(l, "One album");
+            l.say(Kind::Small, [X, 312, W, 32], "Everything goes dark but the record. No skipping until the album ends.");
+            l.add(ALBUM, Kind::Button, [X, 352, W, 32], "Listen in the Dark", 0);
+            c.y = 404;
             c.heading(l, "Winding down");
-            l.say(Kind::Small, [X, 312, W, 32], "Half an hour. The room gets darker, then the music stops.");
-            l.add(EVENING, Kind::Button, [X, 352, W, 32], "Wind Down", 0);
+            l.say(Kind::Small, [X, 428, W, 32], "Half an hour. The room gets darker, then the music stops.");
+            l.add(EVENING, Kind::Button, [X, 468, W, 32], "Wind Down", 0);
         }
         Some(s) => {
             let left = s.minutes(f.now);
+            let album = s.album.as_deref();
             let (name, how) = match (s.letter, s.over) {
+                (_, None) if album.is_some() => ("Only the record".into(), "It plays to the end of the album, then the music stops and the light comes back."),
+                (_, Some(_)) if album.is_some() => ("The record is over".into(), "The music has stopped and the light is back."),
                 (Some(l), None) => (format!("Side {l}"), "The arm crosses the record once. The music stops with the song that is on by then."),
                 (None, None) => ("Winding down".into(), "The room gets darker, and the music stops with the last song."),
                 (Some(l), Some(_)) => (format!("Side {l} is over"), "The needle is up. Turn the record over, or leave it at that."),
                 (None, Some(_)) => ("Good night".into(), "The music has stopped. The room stays dark until you play something."),
             };
             l.say(Kind::Title, [X, 116, W, 28], name);
-            if s.over.is_none() {
+            if let Some(a) = album {
+                l.say(Kind::Line, [X, 148, W, 16], a);
+            } else if s.over.is_none() {
                 l.say(Kind::Body, [X, 148, W, 18], if left == 0 { "The last song".into() } else { format!("{} left", plural(left, "minute")) });
             }
             if !s.purpose.trim().is_empty() {
@@ -48,25 +58,43 @@ pub fn listen(l: &mut List, f: &Facts) {
                     l.add(SIDE, Kind::Primary, [X, 236, W, 32], format!("Play Side {}", after(letter)), 0);
                     "That Was Enough"
                 }
+                (_, Some(_)) if album.is_some() => "Done",
                 (_, Some(_)) => "Bring the Light Back",
                 _ => "Let the Music Go On",
             };
             l.add(CARRY_ON, Kind::Button, [X, if s.over.is_some() && s.letter.is_some() { 276 } else { 236 }, W, 32], go_on, 0);
         }
     }
-    c.y = 404;
+    c.y = 528;
     c.group(l, 1);
     c.flip(l, DAYLIGHT, f);
     c.note(l, 2, ROWS[DAYLIGHT].note);
-    c.y = 500;
-    c.heading(l, ROWS[WALL].label);
-    l.add(choice(WALL, 0), Kind::Choice(WALL), [X, 524, W, 30], ROWS[WALL].label, f.set[WALL] as usize);
-    let mut y = 562;
-    if f.set[WALL] == OWN_WORDS {
-        l.add(WORDS, Kind::Edit, [X, y, W, 28], f.mine.words.clone(), 0).name = "Your words for the wall";
-        y += 36;
+}
+
+/// What stands on the desk and hangs on the wall.
+pub fn things(l: &mut List, f: &Facts) {
+    l.panel("Your Things");
+    let mut c = Column { x: X, y: Y, w: W };
+    for place in PLACES {
+        c.wide(l, place, f);
     }
-    l.say(Kind::Small, [X, y, W, 16], ROWS[WALL].note);
+    c.group(l, 1);
+    let [x, y, w, h] = c.row();
+    let hangs = f.mine.photo.is_some();
+    l.say(Kind::Body, [x, y + 5, if hangs { 60 } else { 130 }, 18], if hangs { "Photo" } else { "Photo on the wall" });
+    if hangs {
+        l.add(NO_PHOTO, Kind::Button, [x + w - 184, y, 92, h], "Take Down", 0);
+    }
+    l.add(PHOTO, Kind::Button, [x + w - 86, y, 86, h], "Choose…", 0).name = "Choose a photo for the wall";
+    c.y += 16;
+    c.wide(l, WALL, f);
+    if f.set[WALL] == OWN_WORDS {
+        l.add(WORDS, Kind::Edit, [X, c.y - 8, W, 28], f.mine.words.clone(), 0).name = "Your words for the wall";
+        c.y += 28;
+    }
+    l.say(Kind::Small, [X, c.y - 6, W, 16], ROWS[WALL].note);
+    c.y += 22;
+    c.wide(l, LETTERING, f);
 }
 
 pub fn sleeve(l: &mut List, f: &Facts) {
@@ -75,7 +103,18 @@ pub fn sleeve(l: &mut List, f: &Facts) {
     let (text, loved) = f.mine.written();
     l.say(Kind::Track, [X, Y, W, 18], name);
     l.say(Kind::Line, [X, 136, W, 16], artist);
-    l.add(NOTE, Kind::Note, [X, 164, W, 300], text, 0).name = "Notes about this record";
+    // the lines on the record as buttons too, for whoever can't click the record itself
+    let marks = if f.mine.back.as_ref().map(|b| b.key) == record(f.track) { f.mine.lines(f.track) } else { &[] };
+    let rows = marks.len().div_ceil(4) as i32;
+    let tall = if rows > 0 { 268 - rows * 34 } else { 300 };
+    l.add(NOTE, Kind::Note, [X, 164, W, tall], text, 0).name = "Notes about this record";
+    if rows > 0 {
+        l.say(Kind::Heading, [X, 176 + tall, W, 18], "Moments in this song");
+        for (i, m) in marks.iter().enumerate() {
+            let at = [X + i as i32 % 4 * 71, 200 + tall + i as i32 / 4 * 34, 67, 28];
+            l.add(LINE + i, Kind::Button, at, minutes(Duration::from_millis(*m)), 0).live = f.side.is_none_or(|s| s.over.is_some());
+        }
+    }
     let mut c = Column { x: X, y: 464, w: W };
     c.note(l, 3, "Here again whenever this record plays. Saved on this computer only, without the name of the record.");
     c.y += 14;

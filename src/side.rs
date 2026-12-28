@@ -1,4 +1,6 @@
-//! Time set aside for music: one side of a record, or the last half hour of the day. Both end by stopping the player.
+//! Time set aside for music: one side of a record, one album, or the last half hour of the day. All end by stopping
+//! the player.
+use crate::deck::Track;
 use std::time::Duration;
 
 pub const LENGTH: Duration = Duration::from_secs(22 * 60);
@@ -17,8 +19,12 @@ fn hurry() -> u32 {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Side {
-    /// `A`, `B` and so on. Winding down has none.
+    /// `A`, `B` and so on. Only one side of a record has it.
     pub letter: Option<char>,
+    /// The album to hear to its end with nothing else in the light, empty until one plays.
+    pub album: Option<String>,
+    /// The player stopped by itself where the last song would.
+    pub hush: Option<Duration>,
     /// What the user set it aside for.
     pub purpose: String,
     from: Duration,
@@ -31,11 +37,32 @@ pub struct Side {
 
 impl Side {
     pub fn new(letter: char, purpose: String, now: Duration) -> Self {
-        Side { letter: Some(letter), purpose, from: now, until: now + LENGTH / hurry(), over: None, quiet: false }
+        Side { letter: Some(letter), purpose, ..Side::evening(now) }.until(now + LENGTH / hurry())
     }
 
     pub fn evening(now: Duration) -> Self {
-        Side { letter: None, purpose: String::new(), from: now, until: now + EVENING / hurry(), over: None, quiet: false }
+        Side { letter: None, album: None, hush: None, purpose: String::new(), from: now, until: now + EVENING / hurry(), over: None, quiet: false }
+    }
+
+    /// One album, from where it is to its end.
+    pub fn album(now: Duration) -> Self {
+        Side { album: Some(String::new()), ..Side::evening(now) }
+    }
+
+    fn until(self, until: Duration) -> Self {
+        Side { until, ..self }
+    }
+
+    /// Whether `to` is on another album than `from`, while one is being heard to its end. Learns which one that is.
+    pub fn leaves(&mut self, from: &Track, to: &Track) -> bool {
+        let Some(a) = &mut self.album else { return false };
+        let (title, album) = (to.title.trim(), to.album.trim());
+        // some players say the album a moment later, and some songs have none
+        if a.is_empty() || *a == title && title == from.title.trim() {
+            *a = if album.is_empty() { title } else { album }.into();
+            return false;
+        }
+        if album.is_empty() { !title.is_empty() && *a == from.title.trim() } else { album != a }
     }
 
     pub fn length(&self) -> Duration {
@@ -54,7 +81,7 @@ impl Side {
 
     /// Steps towards the dark, `0..=DARK`, and how long this one lasts.
     pub fn dim(&self, now: Duration) -> (u8, Option<Duration>) {
-        if self.letter.is_some() {
+        if self.letter.is_some() || self.album.is_some() {
             return (0, None);
         }
         let step = self.length() / (DARK as u32 + 1);
@@ -84,6 +111,21 @@ mod tests {
         assert_eq!(side.stop(Some(s(3600)), up - s(20)), up, "nobody waits for an hour-long mix");
         assert_eq!(side.stop(None, up - s(20)), up, "radio has no end");
         assert_eq!((side.minutes(s(100)), side.minutes(up - s(61)), side.minutes(up - s(1)), side.minutes(up + s(9))), (22, 2, 1, 0));
+    }
+
+    #[test]
+    fn an_album_ends_where_another_begins() {
+        let t = |title: &str, album: &str| Track { title: title.into(), album: album.into(), ..Default::default() };
+        let (none, mut s) = (Track::default(), Side::album(Duration::ZERO));
+        assert!(!s.leaves(&none, &none) && !s.leaves(&none, &t("One", "")), "nothing is known yet");
+        assert!(!s.leaves(&t("One", ""), &t("One", "Blue")), "the player says the album later");
+        assert!(!s.leaves(&t("One", "Blue"), &t("Two", "Blue")));
+        assert!(!s.leaves(&t("Two", "Blue"), &t("Three", "")) && !s.leaves(&t("Three", ""), &t("Three", "Blue")));
+        assert!(!s.leaves(&t("Three", "Blue"), &none));
+        assert!(s.leaves(&t("Three", "Blue"), &t("Four", "Red")));
+        let mut s = Side::album(Duration::ZERO);
+        assert!(!s.leaves(&none, &t("Single", "")) && !s.leaves(&t("Single", ""), &t("Single", "")));
+        assert!(s.leaves(&t("Single", ""), &t("Next", "")), "a song without an album is one of its own");
     }
 
     #[test]
