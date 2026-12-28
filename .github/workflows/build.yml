@@ -25,11 +25,19 @@ jobs:
           & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
       - run: packaging\tour.ps1
       - run: packaging\mine.ps1
+        if: ${{ !cancelled() }} # one failed check shouldn't hide the others
       - run: packaging\wall.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\crate.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\yours.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\wishes.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\survive.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\budget.ps1
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: dist }
@@ -50,20 +58,29 @@ jobs:
       - run: packaging/gate.sh
         timeout-minutes: 3
       - run: packaging/tour.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
       - run: packaging/mine.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 6
       - run: packaging/wall.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
       - run: packaging/crate.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
+      - run: packaging/yours.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
       - run: packaging/wishes.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 4
       - run: packaging/budget.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
       - run: packaging/music.sh
         timeout-minutes: 10
-        if: matrix.os == 'macos-15' # knows where that system's dialogs appear
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }} # knows where that system's dialogs appear
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: "dist/*.*" }

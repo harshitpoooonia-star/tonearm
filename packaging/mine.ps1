@@ -2,7 +2,7 @@
 . "$PSScriptRoot\desk.ps1"
 & "$PSScriptRoot\clear.ps1"
 (New-Object -ComObject Shell.Application).MinimizeAll()
-$NOTE = 53; $LOVE = 46; $DAYLIGHT = 208; $DIARY = 210; $FORGET = 50
+$NOTE = 53; $LOVE = 46; $DAYLIGHT = 208; $KEEP = 210; $FORGET = 50
 $notes = "$env:LOCALAPPDATA\Tonearm\notes.txt"; $diary = "$env:LOCALAPPDATA\Tonearm\diary.txt"
 function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 1 }
 function Kept($file, $what) { (Test-Path $file) -and (Select-String -Quiet -Path $file -SimpleMatch $what) }
@@ -44,7 +44,7 @@ Start-Sleep 8; Shot 'mine-good-night' (App); Press 45
 [W.U]::SetCursorPos(700, 500) | Out-Null; Tell 0x8000 0 0x205; Shot 'mine-menu'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 
 Need (-not (Test-Path $diary)) 'nothing was written down while the diary was off'
-Press 17; Press $DIARY; Start-Sleep 1; Shot 'mine-settings' (App)
+Press 17; Press $KEEP; Start-Sleep 1; Shot 'mine-settings' (App)
 Need ((Saved Diary) -eq '1') 'the diary is on'
 if ($music) {
   if (@((Get-Content dist\mine-player.txt) -match '^button')[-1] -eq 'button 1') { Tell 0x111 1 0 }
@@ -53,7 +53,7 @@ if ($music) {
   Open-Tonearm
   Press 42; Enter 54 'A quiet day.'; Shot 'mine-diary' (App)
   Need (Kept $notes 'A quiet day.') 'and a line about the day'
-  Press 17; Press $DIARY; Start-Sleep 1; Shot 'mine-diary-off' (App)
+  Press 17; Press $KEEP; Start-Sleep 1; Shot 'mine-diary-off' (App)
   Need ((Has $FORGET) -and (Test-Path $diary)) 'switched off, it asks what to do with what is there'
   Press $FORGET; Need (Test-Path $diary) 'deleting asks once more'
   Press $FORGET; Start-Sleep 1
