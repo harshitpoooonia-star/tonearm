@@ -34,7 +34,7 @@ impl Stage for Page {
     fn arm(&mut self, p: &Picture, quick: bool) {
         send(1, p, quick);
     }
-    fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8> {
+    fn letters(&mut self, line: &str, next: &str, size: f64, _style: u8) -> Vec<u8> {
         let mut out = vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1];
         unsafe { letters(line.as_ptr(), line.len(), next.as_ptr(), next.len(), size, out.as_mut_ptr()) };
         out

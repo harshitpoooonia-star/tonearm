@@ -4,7 +4,7 @@
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $NOTE = 53; $LOVE = 46; $DAYLIGHT = 208; $DIARY = 210; $FORGET = 50
 $notes = "$env:LOCALAPPDATA\Tonearm\notes.txt"; $diary = "$env:LOCALAPPDATA\Tonearm\diary.txt"
-function Type($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 1 }
+function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 1 }
 function Kept($file, $what) { [bool](Select-String -Quiet -Path $file -SimpleMatch $what -ErrorAction SilentlyContinue) }
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
 Remove-Item $notes, $diary -ErrorAction SilentlyContinue
@@ -15,7 +15,7 @@ Open-Tonearm
 $music = [bool]((Get-Content dist\mine-player.txt) -match '^session')
 if ($music) {
   Press 41; Start-Sleep 1
-  Type $NOTE 'Bought in the rain.{ENTER}The second side is better.'
+  Enter $NOTE 'Bought in the rain.{ENTER}The second side is better.'
   Need (Kept $notes 'Bought in the rain.\nThe second side is better.') 'a sleeve note is saved while it is typed'
   Need (-not (Kept $notes 'Test Pressing') -and -not (Kept $notes 'Nobody')) 'without the name of the record or the artist'
   Shot 'mine-sleeve' (App)
@@ -26,13 +26,13 @@ if ($music) {
 } else { '::warning::NOT CHECKED with music: this Windows shows no player to any app' | Out-Host }
 
 Press 40; Start-Sleep 1; Shot 'mine-listen' (App)
-Press 1091; Start-Sleep 1; Type 52 'Be here now'; Shot 'mine-words' (App)
+Press 1091; Start-Sleep 1; Enter 52 'Be here now'; Shot 'mine-words' (App)
 Need (Kept $notes 'Be here now') 'words for the wall are saved'
 Press 1092; Start-Sleep 1; Shot 'mine-question' (App)
 Press $DAYLIGHT; Start-Sleep 1; Shot 'mine-daylight' (App)
 Need ((Saved DayLight) -eq '1' -and (Saved Wall) -eq '2') 'both choices are saved'
 Press $DAYLIGHT
-Type 51 'Reading'; Press 43; Start-Sleep 2; Shot 'mine-side' (App)
+Enter 51 'Reading'; Press 43; Start-Sleep 2; Shot 'mine-side' (App)
 Need (Has 45) 'a side runs'
 Start-Sleep 32; Shot 'mine-side-over' (App)
 Need ((Has 43) -and (Has 45)) 'the side is over and can be turned'
@@ -51,7 +51,7 @@ if ($music) {
   Start-Sleep 35; Quit-Tonearm
   Need (Kept $diary 'Test Pressing') 'the diary has the song'
   Open-Tonearm
-  Press 42; Type 54 'A quiet day.'; Shot 'mine-diary' (App)
+  Press 42; Enter 54 'A quiet day.'; Shot 'mine-diary' (App)
   Need (Kept $notes 'A quiet day.') 'and a line about the day'
   Press 17; Press $DIARY; Start-Sleep 1; Shot 'mine-diary-off' (App)
   Need ((Has $FORGET) -and (Test-Path $diary)) 'switched off, it asks what to do with what is there'
