@@ -24,7 +24,7 @@ once() {
 measure() { once "$1" "$2" || once "$1, again" "$2" || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
 pid=$(pgrep -x tonearm)
 shot main; measure window 0.2
-press "Turntable on my desktop"; sleep 2; measure "window and desktop" 0.2
+press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2
 shut; screencapture -x dist/playing.png; measure desktop 0.1
 wait $player; sleep 6
 r0=$(secs "$pid"); sleep 20; r1=$(secs "$pid")

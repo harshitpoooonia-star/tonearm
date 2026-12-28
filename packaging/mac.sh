@@ -10,6 +10,8 @@ rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/tonearm" target/aarch64-apple-darwin/release/tonearm target/x86_64-apple-darwin/release/tonearm
 cp packaging/Info.plist "$app/Contents/"
 cp packaging/icon.icns "$app/Contents/Resources/"
+# the colour of switches, unless the user has picked one for all apps
+xcrun actool packaging/Assets.xcassets --compile "$app/Contents/Resources" --platform macosx --minimum-deployment-target 13.0 --accent-color AccentColor --output-partial-info-plist "$(mktemp)" > /dev/null
 if [ -n "${SIGN:-}" ]; then
   codesign --force --options runtime --timestamp --entitlements packaging/mac.entitlements --sign "$SIGN" "$app"
 else

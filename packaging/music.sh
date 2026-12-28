@@ -7,6 +7,7 @@
 db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
 sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags) values ('kTCCServiceAppleEvents', 'app.tonearm.desktop', 0, 2, 3, 1, 0, 'com.apple.Music', 0)"
 t=$(mktemp -d); trap "screencapture -x dist/music-end.png" EXIT
+$desk display 1024 768
 say -o "$t/a.aiff" "$(yes 'round and round it goes' | head -60)"
 afconvert -f m4af -d aac "$t/a.aiff" "$t/a.m4a"
 music() { osascript -e 'with timeout of 40 seconds' -e "tell application \"Music\"" -e "$1" -e 'end tell' -e 'end timeout'; }
@@ -23,7 +24,7 @@ set data of artwork 1 of t to (read (POSIX file \"$PWD/tests/covers/sun.png\") a
 play t"
 osascript -e 'tell application "System Events" to set visible of process "Music" to false' || true
 sleep 3; defaults write app.tonearm.desktop Toured -bool true; defaults write app.tonearm.desktop Desktop -int 1
-open --env TONEARM_HURRY=44 $app; sleep 10
+$desk display 1280 800; open --env TONEARM_HURRY=44 $app; sleep 10
 screencapture -x dist/music.png; shot music-window
 need "the window shows the song" has "Real Pressing"
 shut

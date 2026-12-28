@@ -39,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version; xcrun --show-sdk-version # with an older SDK, macOS 26 shows the old controls
       - run: cargo test --release
       - run: cargo build --release --example fake_player
       - run: packaging/mac.sh
