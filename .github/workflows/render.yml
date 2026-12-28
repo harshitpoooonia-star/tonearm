@@ -1,0 +1,29 @@
+name: render players # path-traces the record players in scene/players.py; the result goes into assets/ by hand
+on:
+  workflow_dispatch:
+  push: { branches: [claude/project-thread-sl8bdg], paths: [.github/workflows/render.yml] }
+permissions:
+  contents: read
+jobs:
+  render:
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        room: [night, morning, bar]
+        player: [horn, glass, upright]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env: { S: "${{ matrix.room }}+${{ matrix.player }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq libxi6 libxkbcommon0 libsm6 libegl1 libgl1 libxrender1 libxfixes3 libxxf86vm1 >/dev/null
+          pip install -q bpy==5.3.1 OpenEXR pillow pyoidn numpy
+      - run: python scene/room.py $S r 2880 256 2>&1 | tail -3
+      - run: python scene/room.py $S r 2880 96 arm 0 $(python -c "import json; print(json.load(open('r/geometry.json'))['poses'])") 2>&1 | tail -3
+      - run: python scene/bake.py player assets ${{ matrix.room }} ${{ matrix.player }} r
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.room }}-${{ matrix.player }}", path: "assets/${{ matrix.room }}/${{ matrix.player }}", retention-days: 5 }
