@@ -2,6 +2,7 @@
 //! a diary. It all stays in two small files on this computer.
 use crate::deck::{Deck, Stage, Track};
 use crate::log::civil;
+use crate::wear::key;
 use crate::pages::Page;
 use crate::settings::*;
 use crate::side::Side;
@@ -46,11 +47,6 @@ pub fn typed(id: usize, text: &str) {
     let mut t = TYPED.lock().unwrap();
     t.retain(|t| t.0 != id);
     t.push((id, text.replace("\r\n", "\n").chars().take(room_for(id)).collect()));
-}
-
-/// FNV-1a. Has to stay the same forever, since the notes are found by it.
-pub fn key(s: &str) -> u64 {
-    s.bytes().fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3))
 }
 
 /// The record this song is on, as a number: whoever reads the file sees the notes, but no list of music.
