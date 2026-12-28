@@ -24,6 +24,9 @@ fn ended_badly(text: &str) -> bool {
 }
 
 pub fn log(what: &str) {
+    if cfg!(test) {
+        return; // or the app would later take a test for a run that broke off
+    }
     let p = path();
     _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
     let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 200_000);
