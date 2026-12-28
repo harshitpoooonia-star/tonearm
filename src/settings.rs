@@ -33,12 +33,12 @@ pub type Values = [u8; ROWS.len()];
 pub const ROWS: [Row; 11] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
-    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net to find them." },
+    Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "To find lyrics, sends title, artist and length of each track to lrclib.net, unless the player has them itself." },
     Row { key: "Lamp", label: "Lamp", options: ON_OFF, default: 1, note: "" },
     Row { key: "Pile", label: "Pile up played records", options: ON_OFF, default: 1, note: "" },
     Row { key: "OwnWallpaper", label: "Keep my wallpaper behind it", options: ON_OFF, default: 0, note: "" },
     // a new name, so whoever had the room on the desktop by default is asked first
-    Row { key: "Desktop", label: "Show the turntable on my desktop", options: ON_OFF, default: 0, note: "" },
+    Row { key: "Desktop", label: "Turntable on my desktop", options: ON_OFF, default: 0, note: "" },
     Row { key: "Updates", label: "Look for new versions when Tonearm starts", options: ON_OFF, default: 1, note: "" },
     Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
     Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first when a song has them." },

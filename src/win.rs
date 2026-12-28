@@ -1368,7 +1368,7 @@ impl App {
         if h.is_invalid() {
             return;
         }
-        let displays = || monitors().iter().enumerate().map(|(i, (r, name))| (format!("display {} ({} x {})", i + 1, r.right - r.left, r.bottom - r.top), !self.off.contains(name))).collect();
+        let displays = || monitors().iter().enumerate().map(|(i, (r, name))| (format!("Display {} ({}×{})", i + 1, r.right - r.left, r.bottom - r.top), !self.off.contains(name))).collect();
         show_items(page(self.page, &Facts {
             mac: false,
             set: &self.deck.set,
