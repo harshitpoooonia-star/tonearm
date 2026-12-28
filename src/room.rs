@@ -599,6 +599,15 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
     }
     let mask = look.cutout.then(|| {
         let mut m = decode(MASKS[look.scene]);
+        for ([x0, y0, x1, y1], cover) in &things {
+            // the soft shadow that scene/bake.py gives everything else
+            let (w, h, r) = (x1 - x0, y1 - y0, W / 100);
+            let soft = blur(&blur(cover, (w, h), r), (w, h), r);
+            for i in 0..w * (h - W / 160) {
+                let shade = &mut m.rgb[((y0 + W / 160 + i / w) * W + x0 + i % w) * 3 + 1];
+                *shade = (*shade).max(soft[i] / 2);
+            }
+        }
         for ([x0, y0, x1, _], cover) in pile_cover.map(|c| (PILE_CROP, c)).into_iter().chain(things) {
             for (i, c) in cover.iter().enumerate() {
                 let solid = &mut m.rgb[((y0 + i / (x1 - x0)) * W + x0 + i % (x1 - x0)) * 3];
@@ -623,9 +632,8 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
     Room { back, label: label(art, lit), spindle, mix, ink: Ink { plain: ink(&sum, look.cutout), neon: neon(glow, look.dim) } }
 }
 
-/// Box blur of a strip of lettering, `r` pixels each way.
-fn blur(cover: &[u8], r: usize) -> Vec<u8> {
-    let (w, h) = LYRIC_SIZE;
+/// Box blur, `r` pixels each way.
+fn blur(cover: &[u8], (w, h): (usize, usize), r: usize) -> Vec<u8> {
     let (mut wide, mut soft) = (cover.to_vec(), vec![0u8; w * h]);
     for (step, len, lines) in [(1, w, h), (w, h, w)] {
         let across = if step == 1 { w } else { 1 };
@@ -647,10 +655,10 @@ fn blur(cover: &[u8], r: usize) -> Vec<u8> {
 pub fn letter(cover: &[u8], ink: &Ink, style: u8, halo: bool) -> Picture {
     let (w, h) = LYRIC_SIZE;
     let mut bgra = vec![0u8; w * h * 4];
-    let soft = if halo { blur(cover, 7) } else { vec![0; w * h] };
+    let soft = if halo { blur(cover, LYRIC_SIZE, 7) } else { vec![0; w * h] };
     if style == NEON {
         // Glass tubes: nearly white inside, and light with no body around them, which the window system adds to the wall.
-        let (near, far) = (blur(&blur(cover, 3), 5), blur(&blur(cover, 18), 26));
+        let (near, far) = (blur(&blur(cover, LYRIC_SIZE, 3), LYRIC_SIZE, 5), blur(&blur(cover, LYRIC_SIZE, 18), LYRIC_SIZE, 26));
         let tube = ink.neon.map(|v| 255.0 - (255.0 - v as f32) * 0.28);
         for (i, d) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i % w, i / w);
