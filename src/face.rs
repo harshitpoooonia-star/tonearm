@@ -192,7 +192,7 @@ pub fn face(i: &Item, state: State, l: &impl Letters, cards: &[Picture], k: f64,
             rim(&mut c, b, sh / 2.0);
             let (kw, m) = (22.0 * k, 2.0 * k);
             let knob = [if on { b[0] + sw - kw - m } else { b[0] + m }, b[1] + m, kw, sh - 2.0 * m];
-            c.round(knob, sh, if wish.edges && on { wish.on_gold } else { 0xFFFFFF }, full, None);
+            c.round(knob, sh, if wish.edges { if on { wish.on_gold } else { ink } } else { 0xFFFFFF }, full, None);
             if state.focus.is_some() {
                 ring(&mut c, b, sh / 2.0);
             }
@@ -246,7 +246,7 @@ pub fn face(i: &Item, state: State, l: &impl Letters, cards: &[Picture], k: f64,
                 c.round([pad, bar[1], x + kw / 2.0, t], t / 2.0, ink, 1.0, None);
                 let grow = if state.hot.is_some() || state.down { k } else { 0.0 };
                 let knob = inset([pad + x, bar[1] + t / 2.0 - kh / 2.0, kw, kh], -grow);
-                c.round(knob, kh, 0xFFFFFF, 1.0, None);
+                c.round(knob, kh, if wish.edges { ink } else { 0xFFFFFF }, 1.0, None);
                 rim(&mut c, knob, kh);
                 if state.focus.is_some() {
                     ring(&mut c, knob, kh / 2.0);
@@ -256,7 +256,7 @@ pub fn face(i: &Item, state: State, l: &impl Letters, cards: &[Picture], k: f64,
         // the letters come from the control itself
         Kind::Edit | Kind::Note => {
             let r = if i.kind == Kind::Edit { h / 2.0 } else { 12.0 * k };
-            c.round(all, r, 0x000000, 0.24, None);
+            c.round(all, r, if wish.edges { wish.panel } else { 0x000000 }, if wish.edges { 1.0 } else { 0.24 }, None);
             c.round(all, r, ink, if wish.edges { 1.0 } else { 0.18 }, Some(k));
             if state.focus.is_some() {
                 ring(&mut c, all, r);
