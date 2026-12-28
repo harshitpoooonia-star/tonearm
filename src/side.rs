@@ -10,6 +10,11 @@ const PATIENCE: Duration = Duration::from_secs(10 * 60);
 /// Stops this much before the song does, or the next one would be heard.
 const EARLY: Duration = Duration::from_millis(700);
 
+/// How many times faster it all goes. The checks on real machines can't sit through 22 minutes.
+fn hurry() -> u32 {
+    std::env::var("TONEARM_HURRY").ok().and_then(|v| v.parse().ok()).filter(|n| (1..=60).contains(n)).unwrap_or(1)
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Side {
     /// `A`, `B` and so on. Winding down has none.
@@ -26,11 +31,11 @@ pub struct Side {
 
 impl Side {
     pub fn new(letter: char, purpose: String, now: Duration) -> Self {
-        Side { letter: Some(letter), purpose, from: now, until: now + LENGTH, over: None, quiet: false }
+        Side { letter: Some(letter), purpose, from: now, until: now + LENGTH / hurry(), over: None, quiet: false }
     }
 
     pub fn evening(now: Duration) -> Self {
-        Side { letter: None, purpose: String::new(), from: now, until: now + EVENING, over: None, quiet: false }
+        Side { letter: None, purpose: String::new(), from: now, until: now + EVENING / hurry(), over: None, quiet: false }
     }
 
     pub fn length(&self) -> Duration {
@@ -60,7 +65,7 @@ impl Side {
     /// The moment to stop the player, given how much of the song is left if that is known.
     pub fn stop(&self, left: Option<Duration>, now: Duration) -> Duration {
         let end = now + left.unwrap_or_default();
-        if end > self.until && end - self.until <= PATIENCE { (end - EARLY).max(self.until) } else { self.until }
+        if end > self.until && end - self.until <= PATIENCE / hurry() { (end - EARLY).max(self.until) } else { self.until }
     }
 }
 

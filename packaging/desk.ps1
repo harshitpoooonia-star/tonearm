@@ -27,6 +27,9 @@ $any = [NullString]::Value # a plain $null becomes an empty title, which matches
 $key = 'HKCU:\Software\Tonearm'
 New-Item -ItemType Directory -Force dist | Out-Null
 
+# Windows on ARM translates the program at its very first start, which has taken from 5 to over 8 seconds there
+function Open-Tonearm { $script:app = Start-Process dist\Tonearm.exe -PassThru; foreach ($i in 1..30) { if ((App) -ne $none) { break }; Start-Sleep 1 }; Start-Sleep 5; & "$PSScriptRoot\clear.ps1" }
+function Quit-Tonearm { Tell 0x111 8 0; if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' } }
 function App { [W.U]::FindWindow('TonearmWindow', $any) }
 function Running { @(Get-Process Tonearm -ErrorAction SilentlyContinue).Count }
 # the turntable on the desktop hangs in Progman or in one of the WorkerW windows, whichever this Windows uses
