@@ -4,7 +4,7 @@
 [ "${CI:-}" = true ] || { echo "only for CI"; exit 1; }
 . packaging/desk.sh
 id=app.tonearm.desktop
-desktop="Show the turntable on my desktop"
+desktop="Turntable on my desktop"
 login="Start Tonearm when I log in"
 osascript -e 'tell application "System Events" to set visible of every process whose name is not "Finder" to false' || true
 # from the disk image into Applications, as a person would

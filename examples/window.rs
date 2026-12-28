@@ -1,0 +1,118 @@
+//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
+use tonearm::{deck::Track, face::*, glass, light::*, pages::*, room::*, scene::*, settings::*};
+
+struct Inter([FontRef<'static>; 3]);
+
+impl Letters for Inter {
+    fn draw(&self, words: &Words, w: usize, h: usize) -> Vec<u8> {
+        let mut out = vec![0; w * h];
+        let font = &self.0[if words.symbol { 2 } else { words.bold as usize }];
+        let em = font.units_per_em().unwrap();
+        let f = font.as_scaled(PxScale::from(words.size * font.height_unscaled() / em));
+        let wide = |t: &str| t.chars().map(|c| f.h_advance(f.glyph_id(c))).sum::<f32>();
+        let mut lines = vec![String::new()];
+        if words.wrap {
+            for word in words.text.split(' ') {
+                let l = lines.last_mut().unwrap();
+                let longer = if l.is_empty() { word.into() } else { format!("{l} {word}") };
+                if wide(&longer) > w as f32 { lines.push(word.into()) } else { *l = longer }
+            }
+        } else {
+            let mut t = words.text.to_string();
+            while wide(&t) > w as f32 && t.chars().count() > 2 {
+                t = t.trim_end_matches('…').chars().rev().skip(1).collect::<Vec<_>>().into_iter().rev().chain(['…']).collect();
+            }
+            lines = vec![t];
+        }
+        for (n, line) in lines.iter().enumerate() {
+            let mut x = (w as f32 - wide(line)) * words.side;
+            let y = n as f32 * words.line + (words.line - f.height()) / 2.0 + f.ascent();
+            for c in line.chars() {
+                let id: GlyphId = f.glyph_id(c);
+                if let Some(o) = f.outline_glyph(id.with_scale_and_position(f.scale(), ab_glyph::point(x, y))) {
+                    let b = o.px_bounds();
+                    o.draw(|gx, gy, v| {
+                        let (px, py) = (gx as i32 + b.min.x as i32, gy as i32 + b.min.y as i32);
+                        if (0..w as i32).contains(&px) && (0..h as i32).contains(&py) {
+                            let o = &mut out[py as usize * w + px as usize];
+                            *o = (*o as f32 + v * 255.0).min(255.0) as u8;
+                        }
+                    });
+                }
+                x += f.h_advance(id);
+            }
+        }
+        out
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let has = |s: &str| a.iter().any(|x| x == s);
+    let k = a.iter().find_map(|x| x.strip_prefix("k=")).map_or(2.0, |v| v.parse().unwrap());
+    let im = image::open(&a[0]).unwrap().to_rgb8();
+    let art = std::sync::Arc::new(Art { size: im.width().min(im.height()) as usize, rgb: im.into_raw() });
+    let mut set = load(|_| None);
+    set[SCENE] = has("morning") as u8 + 2 * has("bar") as u8;
+    let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false };
+    let r = render_room(Some(&art), None, Some(&glow(&art)), look, &[&art]);
+    let arm = render_arm(pose_at(0.3), &r.mix, look.scene, false);
+    let mut room = r.back;
+    let behind = glass::Backdrop::new(&room);
+    for (i, p) in arm.bgra.as_chunks::<4>().0.iter().enumerate() {
+        let at = ((CROP[1] + i / arm.w) * W + CROP[0] + i % arm.w) * 4;
+        room.bgra[at..][..4].iter_mut().zip(p).for_each(|(d, s)| *d = (*s as u32 + *d as u32 * (255 - p[3] as u32) / 255).min(255) as u8);
+    }
+    let (w, h) = ((SIZE.0 as f64 * k) as usize, (SIZE.1 as f64 * k) as usize);
+    let mut out = vec![255u8; w * h * 4];
+    for (i, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
+        let (fx, fy) = (x * W as f64 / w as f64 - 0.5, y * H as f64 / h as f64 - 0.5);
+        let (x0, y0) = (fx.max(0.0) as usize, fy.max(0.0) as usize);
+        let p = |x: usize, y: usize, c: usize| room.bgra[(y.min(H - 1) * W + x.min(W - 1)) * 4 + c] as f64;
+        let (tx, ty) = (fx.max(0.0).fract(), fy.max(0.0).fract());
+        (0..3).for_each(|c| o[c] = ((p(x0, y0, c) * (1.0 - tx) + p(x0 + 1, y0, c) * tx) * (1.0 - ty) + (p(x0, y0 + 1, c) * (1.0 - tx) + p(x0 + 1, y0 + 1, c) * tx) * ty) as u8);
+    }
+    let track = if has("silent") { Track::default() } else { Track { title: "Harvest Moon".into(), artist: "Neil Young".into(), album: "Harvest Moon".into(), playing: true, art: Some((*art).clone()), length: std::time::Duration::from_secs(303), ..Default::default() } };
+    let name = a.get(2).map_or("now", |s| s.as_str());
+    let p = match name {
+        "rooms" => Page::Rooms,
+        "settings" => Page::Settings,
+        t if t.starts_with("tour") => Page::Tour(t[4..].parse().unwrap()),
+        _ => Page::Now,
+    };
+    let items = page(p, &Facts {
+        mac: has("mac"), set: &set, track: &track, at: std::time::Duration::from_secs(91),
+        notice: has("notice").then(|| ("Press play in Spotify, Apple Music or any other player.".into(), "Open Spotify")),
+        login: &|| false, displays: &|| vec![("Display 1 (2560×1440)".into(), true), ("Display 2 (1920×1080)".into(), false)],
+        spotify: &|| (false, String::new()), trust: [ALLOWED, UNKNOWN],
+    });
+    let mut over = |p: &Picture, x: i32, y: i32| {
+        for (i, s) in p.bgra.as_chunks::<4>().0.iter().enumerate() {
+            let (px, py) = (x + (i % p.w) as i32, y + (i / p.w) as i32);
+            if (0..w as i32).contains(&px) && (0..h as i32).contains(&py) {
+                let d = &mut out[(py as usize * w + px as usize) * 4..][..4];
+                d.iter_mut().zip(s).take(3).for_each(|(d, v)| *d = (*v as u32 + *d as u32 * (255 - s[3] as u32) / 255).min(255) as u8);
+            }
+        }
+    };
+    let wish = glass::Wish::new(has("solid"), has("edges"));
+    let px = |v: i32| (v as f64 * k).round() as i32;
+    let t = std::time::Instant::now();
+    for (_, at, r, style) in glass::panes(&items) {
+        over(&glass::pane(&behind, at, r, k, style, wish), px(at[0] - glass::MARGIN), px(at[1] - glass::MARGIN));
+    }
+    let t1 = t.elapsed();
+    let inter = Inter([include_bytes!("../assets/type/inter-regular.ttf").as_slice(), include_bytes!("../assets/type/inter-semibold.ttf"), include_bytes!("../assets/type/symbols.ttf")].map(|f| FontRef::try_from_slice(f).unwrap()));
+    let cards: Vec<Picture> = CARDS.iter().map(|c| decode_picture(c)).collect();
+    let panes = glass::panes(&items);
+    for (n, i) in items.iter().enumerate() {
+        if let Some(p) = face(i, State::default(), &inter, &cards, k, wish, panes.iter().any(|p| p.0 == n)) {
+            over(&p, px(i.at[0]) - (PAD as f64 * k).round() as i32, px(i.at[1]) - (PAD as f64 * k).round() as i32);
+        }
+    }
+    eprintln!("glass {t1:?}, controls {:?}", t.elapsed() - t1);
+    let rgb = out.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+    image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap().save(&a[1]).unwrap();
+}
