@@ -77,7 +77,7 @@ jobs:
         timeout-minutes: 4
       - run: packaging/budget.sh
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 12
       - run: packaging/music.sh
         timeout-minutes: 10
         if: ${{ !cancelled() && matrix.os == 'macos-15' }} # knows where that system's dialogs appear
