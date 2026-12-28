@@ -5,7 +5,7 @@
 $NOTE = 53; $LOVE = 46; $DAYLIGHT = 208; $DIARY = 210; $FORGET = 50
 $notes = "$env:LOCALAPPDATA\Tonearm\notes.txt"; $diary = "$env:LOCALAPPDATA\Tonearm\diary.txt"
 function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 1 }
-function Kept($file, $what) { [bool](Select-String -Quiet -Path $file -SimpleMatch $what -ErrorAction SilentlyContinue) }
+function Kept($file, $what) { (Test-Path $file) -and (Select-String -Quiet -Path $file -SimpleMatch $what) }
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
 Remove-Item $notes, $diary -ErrorAction SilentlyContinue
 $env:TONEARM_HURRY = '44' # a side takes half a minute

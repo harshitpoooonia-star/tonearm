@@ -26,6 +26,7 @@ jobs:
       - run: packaging\tour.ps1
       - run: packaging\mine.ps1
       - run: packaging\wall.ps1
+      - run: packaging\wishes.ps1
       - run: packaging\survive.ps1
       - run: packaging\budget.ps1
       - uses: actions/upload-artifact@v4
@@ -53,6 +54,8 @@ jobs:
         timeout-minutes: 6
       - run: packaging/wall.sh
         timeout-minutes: 5
+      - run: packaging/wishes.sh
+        timeout-minutes: 4
       - run: packaging/budget.sh
         timeout-minutes: 8
       - run: packaging/music.sh
