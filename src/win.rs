@@ -38,6 +38,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 use windows_numerics::{Matrix3x2, Matrix4x4};
 
+#[path = "win_snow.rs"]
+mod snow;
+
 const MSG_TRAY: u32 = WM_APP;
 const MSG_MEDIA: u32 = WM_APP + 1;
 const MSG_WINDOWS: u32 = WM_APP + 2;
@@ -62,6 +65,7 @@ const TIMER_MEDIA: usize = 3;
 const TIMER_ROOM: usize = 4;
 const TIMER_CLOCK: usize = 5;
 const TIMER_COVER: usize = 6;
+const TIMER_SNOW: usize = 7;
 /// Missing from the library.
 const TBM_GETPOS: u32 = WM_USER;
 
@@ -1603,6 +1607,7 @@ struct App {
     deck: Deck,
     mine: Mine,
     screen: Screen,
+    snow: snow::Snow,
     media: Option<Media>,
     off: Vec<String>,
     /// The thread that listens for clicks.
@@ -1734,6 +1739,7 @@ impl App {
             self.arrange();
         }
         self.words();
+        self.weather();
         if row == DIARY && self.tour.is_none() {
             self.hear();
             if self.page == Page::Diary || value == 0 && self.mine.kept() {
@@ -1763,6 +1769,11 @@ impl App {
         }
     }
 
+    fn weather(&mut self) {
+        let playing = self.tour.is_none() && self.deck.track.playing;
+        self.snow.follow(&self.screen, self.deck.set[SNOW] == 1, playing);
+    }
+
     fn words(&mut self) {
         self.deck.lookup().into_iter().for_each(look_up);
     }
@@ -1786,6 +1797,7 @@ impl App {
     }
 
     fn rebuild(&mut self) {
+        self.snow.close(); // it was drawn with the old graphics
         self.screen.close(false);
         match Screen::new(&self.off, &self.deck.set, self.deck.set[DESKTOP] == 1 && self.tour.is_none(), app_window()) {
             Ok(s) => {
@@ -1823,6 +1835,7 @@ impl App {
         let covered = self.screen.covered();
         self.deck.cover(covered, clock(), &mut self.screen);
         self.words();
+        self.weather();
         // Watch the mouse only while the desktop itself has focus.
         let on_desktop = self.screen.displays.iter().any(|d| !d.stage) && unsafe { is_shell(GetForegroundWindow()) };
         match (on_desktop, self.clicks) {
@@ -1856,6 +1869,7 @@ impl App {
         self.hear();
         self.show();
         self.words();
+        self.weather();
         let spotify = || self.media.as_ref()?.session.as_ref()?.SourceAppUserModelId().ok().filter(|i| i.to_string_lossy().contains("Spotify"));
         if id != old && id != 0 && spotify().is_some() {
             sharpen(id, title);
@@ -2112,6 +2126,7 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     _ = a.screen.settle();
                 },
                 TIMER_CLOCK => a.show(),
+                TIMER_SNOW => a.snow.look(&a.screen),
                 TIMER_COVER => {
                     unsafe { _ = KillTimer(Some(h), TIMER_COVER) };
                     a.failed += 1;
@@ -2216,6 +2231,9 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         // a room window has gone, or there is a new wallpaper: look once Explorer has finished
         MSG_ROOM | WM_SETTINGCHANGE => {
+            if msg == WM_SETTINGCHANGE && w.0 as u32 == SPI_SETWORKAREA.0 {
+                with(m, App::weather); // the taskbar has moved
+            }
             if msg == MSG_ROOM || w.0 as u32 == SPI_SETDESKWALLPAPER.0 {
                 with(m, |a| unsafe {
                     if msg == WM_SETTINGCHANGE || a.lost() {
@@ -2315,6 +2333,10 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 static UPDATE: Mutex<Option<String>> = Mutex::new(None);
 
 /// A room window. Explorer takes the one on the desktop along when it renews the desktop.
+unsafe extern "system" fn on_snow(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+
 unsafe extern "system" fn on_room(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_NCDESTROY => post(MSG_ROOM, 0, 0),
@@ -2383,7 +2405,7 @@ fn start() -> Result<()> {
         log(&format!("Tonearm {} starts, {} displays, Windows {}", env!("CARGO_PKG_VERSION"), monitors().len(), read_machine(w!("CurrentBuildNumber"))));
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-        for (name, f) in [(w!("Tonearm"), on_message as unsafe extern "system" fn(_, _, _, _) -> _), (w!("TonearmRoom"), on_room), (w!("TonearmWindow"), on_window)] {
+        for (name, f) in [(w!("Tonearm"), on_message as unsafe extern "system" fn(_, _, _, _) -> _), (w!("TonearmRoom"), on_room), (w!("TonearmWindow"), on_window), (w!("TonearmSnow"), on_snow)] {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst, hIcon: LoadIconW(Some(inst), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: name, ..Default::default() });
         }
         // Loading this library is what gives the window today's buttons and slider.
@@ -2398,7 +2420,7 @@ fn start() -> Result<()> {
         let off: Vec<String> = read(KEY, w!("DisplaysOff")).unwrap_or_default().split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
         let screen = Screen::new(&off, &WHOLE, false, HWND::default())?;
         let media = Media::new().inspect_err(|e| log(&format!("no media controls: {:#x}", e.code().0))).ok();
-        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, media, off, clicks: None, sought: None, failed: 0, page: Page::Now, tour: None, signing: false, broke, update: None };
+        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, snow: Default::default(), media, off, clicks: None, sought: None, failed: 0, page: Page::Now, tour: None, signing: false, broke, update: None };
         tray(NIM_ADD, "");
         app.open()?; // however Tonearm was started, at login too
         if read(KEY, &HSTRING::from(TOURED)).is_none() {

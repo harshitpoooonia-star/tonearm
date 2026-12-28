@@ -20,6 +20,8 @@ pub mod scene;
 pub mod settings;
 pub mod side;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod snow;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod spotify;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tour;

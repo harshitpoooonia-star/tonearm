@@ -21,6 +21,9 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::time::Duration;
 
+#[path = "mac_snow.rs"]
+mod snow;
+
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
 
@@ -942,6 +945,7 @@ impl Controller {
                 a.deck.refresh(clock(), &mut a.screen);
             }
             words = a.deck.lookup();
+            snow::follow(a.deck.set[SNOW] == 1, a.tour.is_none() && a.deck.track.playing, self.mtm());
         }
         self.refresh();
         if let Some(url) = words {

@@ -59,6 +59,8 @@ Both of these are off until you switch them on:
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
 - **Three rooms:** night, morning and a listening bar. On the desktop you can also keep
   your own wallpaper behind the turntable.
+- **Snow**, if you like. It falls while music plays and settles on the taskbar, or around the Dock. Brush it away with the
+  pointer. Off by default, because it keeps the screen moving.
 - **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
@@ -144,12 +146,13 @@ Measured by CI on build machines with a small display and a test track playing:
 | `src/deck.rs` | When to wake, tested with a fake player |
 | `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
 | `src/mine.rs`, `src/panels.rs` | Sleeve notes, loved records, words for the wall and the diary; their pages |
+| `src/snow.rs` | The flakes, and a drift that grows and can be brushed away |
 | `src/photo.rs` | The frame on the wall and the light on it |
 | `src/side.rs`, `src/wear.rs` | Time set aside for music; how a sleeve ages |
 | `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |
 | `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and a few commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
-| `src/win.rs`, `src/mac.rs` | The two native apps |
+| `src/win.rs`, `src/mac.rs` | The two native apps; `win_snow.rs` and `mac_snow.rs` belong to them |
 | `src/log.rs` | The log file |
 | `packaging/` | Installers, and the checks CI runs on real desktops |
 | `preview/` | The same core compiled for the browser |

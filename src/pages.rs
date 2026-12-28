@@ -500,7 +500,7 @@ fn settings(l: &mut List, f: &Facts) {
     let displays = (f.displays)();
     // shortcut: room for six displays, make this a list if someone has more
     let several = if displays.len() > 1 { displays.len().min(6) } else { 0 };
-    c.group(l, 2 + several.div_ceil(2) as i32);
+    c.group(l, 3 + several.div_ceil(2) as i32);
     c.flip(l, DESKTOP, f);
     c.flip(l, OWN, f).live = on;
     for pair in displays[..several].chunks(2).enumerate() {
@@ -509,6 +509,10 @@ fn settings(l: &mut List, f: &Facts) {
             let half = w / 2 - 6;
             l.add(DISPLAY + pair.0 * 2 + j, Kind::Check, [x + j as i32 * (half + 12), y, half, h], name.clone(), *shown as usize).live = on;
         }
+    }
+    c.flip(l, SNOW, f);
+    if several < 5 {
+        c.note(l, 1, ROWS[SNOW].note); // the window is no taller
     }
     let left = c.y;
     let mut c = Column { x: 560, y: 116, w: 436 };
@@ -543,7 +547,7 @@ fn settings(l: &mut List, f: &Facts) {
         l.add(DIARY_PAGE, Kind::Button, [x + w - 110, y, 110, 28], "Open Diary", 0);
     }
     c.note(l, 2, ROWS[DIARY].note);
-    let y = left.max(c.y) + 24;
+    let y = left.max(c.y) + 15;
     for (id, x, w, text) in [(TOUR, 84, 160, "Show Introduction"), (LOGS, 252, 148, "Open Log Folder"), (RESET, 700, 156, "Reset to Defaults"), (QUIT, 864, 132, "Quit Tonearm")] {
         l.add(id, Kind::Button, [x, y, w, 32], text, 0);
     }

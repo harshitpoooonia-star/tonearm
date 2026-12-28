@@ -39,5 +39,8 @@ start; pick "View of the room" Close-up; shut; screencapture -x dist/wall-close-
 need "the view is saved" is "$(defaults read $id Framing)" 2
 start; press Settings; press "Keep my wallpaper behind it"; press Rooms; pick "Size on the desktop" Small; shut; screencapture -x dist/wall-small.png
 need "the small turntable stands on the desktop" on_desktop
+start; press Settings; press "Snow around the Dock"; shut; sleep 3; screencapture -x dist/snow.png
+$desk sweep; sleep 1; screencapture -x dist/snow-swept.png
+need "the snow is saved" is "$(defaults read $id Snow)" 1
 quit; kill $player 2> /dev/null || true
 if grep CRASH ~/Library/Logs/Tonearm/log.txt; then exit 1; fi

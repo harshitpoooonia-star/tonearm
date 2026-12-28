@@ -31,6 +31,11 @@ case "display": // at least so many points, the smallest there is
         CGBeginDisplayConfiguration(&c); CGConfigureDisplayWithDisplayMode(c, CGMainDisplayID(), m, nil)
         print("now \(m.width)x\(m.height)", CGCompleteDisplayConfiguration(c, .forSession) == .success)
     }
+case "sweep": // along the bottom of the screen
+    let b = CGDisplayBounds(CGMainDisplayID())
+    for x in stride(from: b.width * 0.08, to: b.width * 0.2, by: 8) {
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: b.maxY - 6), mouseButton: .left)!.post(tap: .cghidEventTap); usleep(45_000)
+    }
 case "window": print(window.map { "\($0.id)" } ?? "")
 case "on-desktop": print(ours.contains { $0.layer < 0 } ? "yes" : "no")
 case "allow": // the button on the right of macOS's question about permission
