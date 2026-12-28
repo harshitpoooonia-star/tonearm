@@ -2422,10 +2422,10 @@ fn start() -> Result<()> {
         let media = Media::new().inspect_err(|e| log(&format!("no media controls: {:#x}", e.code().0))).ok();
         let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, snow: Default::default(), media, off, clicks: None, sought: None, failed: 0, page: Page::Now, tour: None, signing: false, broke, update: None };
         tray(NIM_ADD, "");
-        app.open()?; // however Tonearm was started, at login too
         if read(KEY, &HSTRING::from(TOURED)).is_none() {
-            app.begin_tour();
+            app.begin_tour(); // before there is a window, so that it is the first thing in it
         }
+        app.open()?; // however Tonearm was started, at login too
         app.media_changed();
         if at_login() {
             set_at_login(true); // the program may have moved since

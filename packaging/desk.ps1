@@ -28,7 +28,8 @@ $key = 'HKCU:\Software\Tonearm'
 New-Item -ItemType Directory -Force dist | Out-Null
 
 # Windows on ARM translates the program at its very first start, which has taken from 5 to over 8 seconds there
-function Open-Tonearm { $script:app = Start-Process dist\Tonearm.exe -PassThru; foreach ($i in 1..30) { if ((App) -ne $none) { break }; Start-Sleep 1 }; Start-Sleep 5; & "$PSScriptRoot\clear.ps1" }
+function Starts { @(Select-String -Path "$env:LOCALAPPDATA\Tonearm\log.txt" -Pattern ' running$' -ErrorAction SilentlyContinue).Count }
+function Open-Tonearm { $n = Starts; $script:app = Start-Process dist\Tonearm.exe -PassThru; foreach ($i in 1..40) { if ((Starts) -gt $n) { break }; Start-Sleep 1 }; "started after $i s" | Out-Host; Start-Sleep 3; & "$PSScriptRoot\clear.ps1" }
 function Quit-Tonearm { Tell 0x111 8 0; if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' } }
 function App { [W.U]::FindWindow('TonearmWindow', $any) }
 function Running { @(Get-Process Tonearm -ErrorAction SilentlyContinue).Count }

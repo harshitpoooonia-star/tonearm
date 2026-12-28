@@ -1630,11 +1630,13 @@ impl Controller {
         }
 
         self.menus();
+        let toured = d.boolForKey(&NSString::from_str(TOURED));
+        if !toured {
+            self.begin_tour(); // before there is a window, so that it is the first thing in it
+        }
         self.open(); // however Tonearm was started, at login too
-        if d.boolForKey(&NSString::from_str(TOURED)) {
-            self.listen();
-        } else {
-            self.begin_tour(); // and only then does macOS ask about the players, with the reason next to it
+        if toured {
+            self.listen(); // otherwise macOS asks about the players in the introduction, with the reason next to it
         }
         self.with(|a| a.save());
         if set[UPDATES] == 1 {

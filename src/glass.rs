@@ -194,7 +194,7 @@ pub fn pane(behind: &Backdrop, at: [i32; 4], radius: i32, k: f64, style: Style, 
     let bevel = r.min(20.0);
     let flat = rgb(if style == Style::Prominent { wish.gold } else { wish.panel });
     let (soft, crisp) = (&behind.soft, &behind.crisp);
-    for (i, out) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    let point = |i: usize, out: &mut [u8; 4]| {
         let (px, py) = (i % pw, i / pw);
         let (x, y) = ((px as f32 + 0.5) / k - m, (py as f32 + 0.5) / k - m);
         let (d, nx, ny) = shape(x, y, w, h, r);
@@ -230,7 +230,15 @@ pub fn pane(behind: &Backdrop, at: [i32; 4], radius: i32, k: f64, style: Style, 
         let byte = |v: f32| (v * cover * 255.0 + n * cover + 0.5).clamp(0.0, 255.0) as u8;
         let a = ((cover + shade * (1.0 - cover)) * 255.0 + 0.5) as u8;
         *out = [byte(c[2]).min(a), byte(c[1]).min(a), byte(c[0]).min(a), a];
-    }
+    };
+    let point = &point;
+    // all of the computer for a moment, so that a page opens at once
+    let part = pw * ph.div_ceil(std::thread::available_parallelism().map_or(1, |n| n.get().min(8)));
+    std::thread::scope(|s| {
+        for (n, rows) in bgra.chunks_mut(part * 4).enumerate() {
+            s.spawn(move || rows.as_chunks_mut::<4>().0.iter_mut().enumerate().for_each(|(i, out)| point(n * part + i, out)));
+        }
+    });
     Picture { w: pw, h: ph, bgra }
 }
 

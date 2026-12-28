@@ -69,9 +69,9 @@ pub fn notice(refused: bool, broke: bool, update: Option<&str>, silent: bool) ->
     if refused {
         Some(("macOS isn't letting Tonearm see your player. Switch it on under Tonearm in Privacy & Security > Automation.".into(), "Privacy Settings"))
     } else if let Some(v) = update {
-        Some((format!("Tonearm {v} is available. You have {}.", env!("CARGO_PKG_VERSION")), "Download page"))
+        Some((format!("Tonearm {v} is available. You have {}.", env!("CARGO_PKG_VERSION")), "Download Page"))
     } else if broke {
-        Some(("Tonearm didn't close properly last time. If it keeps happening, send the log file.".into(), "Open log folder"))
+        Some(("Tonearm didn't close properly last time. If it keeps happening, send the log file.".into(), "Open Log Folder"))
     } else {
         silent.then(|| (if cfg!(windows) { "No music yet. Start a song in Spotify, Apple Music, a browser or any other player." } else { "No music yet. Start a song in Spotify or Apple Music." }.into(), "Open Spotify"))
     }

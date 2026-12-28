@@ -31,11 +31,9 @@ impl Write {
 
     unsafe fn try_draw(&self, words: &Words, w: usize, h: usize) -> Result<Vec<u8>> {
         unsafe {
-            let (family, weight) = match (words.symbol, words.bold) {
-                (true, _) => (w!("Tonearm Symbols"), DWRITE_FONT_WEIGHT_NORMAL),
-                (_, true) => (w!("Inter SemiBold"), DWRITE_FONT_WEIGHT_SEMI_BOLD),
-                _ => (w!("Inter"), DWRITE_FONT_WEIGHT_NORMAL),
-            };
+            // the semibold file is a weight of the same family here, whatever it calls itself
+            let family = if words.symbol { w!("Tonearm Symbols") } else { w!("Inter") };
+            let weight = if words.bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
             let format = self.make.CreateTextFormat(family, &self.fonts, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, words.size, w!(""))?;
             // how far the letters reach above and below their line, in both fonts
             let (up, down) = if words.symbol { (0.9375, 0.0625) } else { (0.96875, 0.2412) };
@@ -136,6 +134,12 @@ mod tests {
     #[test]
     fn words_and_symbols_come_out() {
         let write = Write::new().unwrap();
+        // a family it doesn't know would come from the system, without a word
+        let (mut at, mut known) = (0, Default::default());
+        unsafe { write.fonts.FindFamilyName(w!("Inter"), &mut at, &mut known) }.unwrap();
+        assert!(known.as_bool());
+        let bold = unsafe { write.fonts.GetFontFamily(at).unwrap().GetFirstMatchingFont(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).unwrap().GetWeight() };
+        assert_eq!(bold, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         let count = |text: &str, bold: bool, symbol: bool| {
             let words = Words { text, size: 20.0, line: 28.0, bold, time: false, symbol, side: 0.0, wrap: false };
             write.draw(&words, 120, 28).iter().map(|v| *v as usize).sum::<usize>() / 255
