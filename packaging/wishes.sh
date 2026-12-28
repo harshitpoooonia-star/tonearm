@@ -4,7 +4,6 @@
 . packaging/desk.sh
 id=app.tonearm.desktop
 defaults delete $id 2> /dev/null || true; defaults write $id Toured -bool true
-wish() { defaults write com.apple.universalaccess "$1" -bool "$2" || sudo defaults write com.apple.universalaccess "$1" -bool "$2" || echo "::warning::NOT CHECKED: this Mac doesn't let a script set $1"; }
 wish reduceTransparency true; open $app; sleep 5
 press Rooms; shot wish-solid; quit
 wish reduceTransparency false; wish increaseContrast true; open $app; sleep 5

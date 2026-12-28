@@ -962,7 +962,7 @@ impl Controller {
 
     /// `all` also corrects controls that were clicked without anything coming of it. Once a second that is too much work.
     fn bring_in_line(&self, all: bool) {
-        let mtm = self.mtm();
+        let (mtm, begun) = (self.mtm(), clock());
         let (mut items, h) = {
             let Ok(a) = self.ivars().app.try_borrow() else { return };
             let Some(a) = a.as_ref() else { return };
@@ -991,6 +991,7 @@ impl Controller {
             });
             (items, w.contentView())
         };
+        let known = clock().saturating_sub(begun).as_millis();
         let Some(view) = h else { return };
         let shown = &self.ivars().shown;
         let same = same_places(&shown.borrow().iter().map(|s| s.0.clone()).collect::<Vec<_>>(), &items);
@@ -1024,6 +1025,10 @@ impl Controller {
         stale.iter().for_each(|(v, i)| fill(v, i));
         drop(stale);
         shown.borrow_mut().iter_mut().zip(items).for_each(|(s, i)| s.0 = i);
+        let took = clock().saturating_sub(begun).as_millis();
+        if took > 250 {
+            log(&format!("the window took {took} ms, {known} of them to find out what to show"));
+        }
     }
 
     /// The time next to the slider, once a second and only while someone can see it.
@@ -1270,8 +1275,11 @@ impl Controller {
                 s.setBorderType(NSBorderType::NoBorder);
                 s.setDrawsBackground(false);
                 s.setAutohidesScrollers(true);
-                s.setWantsLayer(true);
-                if let Some(l) = s.layer() {
+                s.setAccessibilityLabel(Some(&label));
+                s.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+                let sheet = plate(s.frame(), mtm); // a scroll view has its own ideas about its layer
+                sheet.addSubview(&s);
+                if let Some(l) = sheet.layer() {
                     l.setCornerRadius(12.0);
                     l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.24).CGColor()));
                     l.setBorderColor(Some(&color(wish.ink).colorWithAlphaComponent(if wish.edges { 1.0 } else { 0.18 }).CGColor()));
@@ -1287,7 +1295,7 @@ impl Controller {
                     t.setAccessibilityLabel(Some(&label));
                     t.setDelegate(Some(ProtocolObject::from_ref(self)));
                 }
-                s.into_super()
+                sheet
             }
         };
         if let Some(c) = v.downcast_ref::<NSControl>() {
@@ -2053,6 +2061,7 @@ fn fill(v: &NSView, i: &Item) {
     let (v, words) = match i.kind {
         Kind::Image(_) => (parts.objectAtIndex(0), None),
         Kind::Check | Kind::Card(_) => (parts.objectAtIndex(0), parts.objectAtIndex(1).downcast::<NSTextField>().ok()),
+        Kind::Note => (parts.objectAtIndex(0), None),
         _ => (v.retain(), None),
     };
     if let Some(l) = words {
@@ -2083,7 +2092,9 @@ fn fill(v: &NSView, i: &Item) {
                 let label = NSString::from_str(i.label());
                 if let Some(sym) = i.sym.filter(|_| b.image().is_none() || b.toolTip().is_none_or(|t| t != label)) {
                     let size = if i.id == PLAY { 22.0 } else if sym == Sym::Close { 12.0 } else { 15.0 };
-                    b.setImage(symbol(sym, i.label(), size).as_deref());
+                    // a colour of its own, since AppKit greys a toggle that is off as if it couldn't be pressed
+                    let white = NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_retained_slice(&[color(wish().ink)]));
+                    b.setImage(symbol(sym, i.label(), size).and_then(|s| s.imageWithSymbolConfiguration(&s.symbolConfiguration().configurationByApplyingConfiguration(&white))).as_deref());
                     b.setToolTip(Some(&label));
                     b.setAccessibilityLabel(Some(&label));
                 }
@@ -2099,7 +2110,7 @@ fn fill(v: &NSView, i: &Item) {
                 centred.setAlignment(NSTextAlignment::Center);
                 let (size, _, bold) = i.kind.type_of();
                 let font = NSFont::systemFontOfSize_weight(size, unsafe { if bold { NSFontWeightSemibold } else { NSFontWeightRegular } });
-                let ink = color(if i.kind == Kind::Primary { look.on_gold } else { look.ink }).colorWithAlphaComponent(if i.live { 1.0 } else { 0.4 });
+                let ink = color(if i.kind == Kind::Primary { look.on_gold } else { look.ink });
                 let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName] };
                 let looks = NSDictionary::<NSString, AnyObject>::from_slices(&keys, &[font.as_ref(), ink.as_ref(), centred.as_ref()]);
                 let title = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(&i.text), &looks) };
@@ -2123,9 +2134,6 @@ fn fill(v: &NSView, i: &Item) {
     }
     if let Some(c) = v.downcast_ref::<NSControl>().filter(|c| i.id != 0 && c.isEnabled() != i.live) {
         c.setEnabled(i.live);
-        if let Some(b) = v.downcast_ref::<NSButton>().filter(|_| matches!(i.kind, Kind::Button | Kind::Primary)) {
-            b.setAlphaValue(if i.live { 1.0 } else { 0.5 });
-        }
     }
 }
 

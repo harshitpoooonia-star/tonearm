@@ -110,7 +110,7 @@ impl Sym {
     /// The SF Symbol, all of them on macOS 13.
     pub fn sf(self) -> &'static str {
         const NAMES: [&str; 33] = [
-            "play.fill", "pause.fill", "backward.fill", "forward.fill", "lamp.table.fill", "photo", "menubar.dock.rectangle", "gearshape", "xmark", "minus",
+            "play.fill", "pause.fill", "backward.fill", "forward.fill", "lamp.table.fill", "photo", "desktopcomputer", "gearshape", "xmark", "minus",
             "chevron.left", "chevron.right", "checkmark", "opticaldisc", "square.and.pencil", "heart.fill", "timer", "sun.and.horizon.fill", "moon.stars.fill",
             "quote.opening", "book.fill", "calendar", "clock.fill", "arrow.counterclockwise", "music.note", "music.mic", "speaker.wave.2.fill", "trash", "plus",
             "sofa.fill", "textformat", "shuffle", "repeat",
@@ -402,7 +402,12 @@ fn tour(l: &mut List, step: usize, f: &Facts) {
                     MISSING => (format!("{name} isn't installed"), true),
                     _ => (format!("Connect {name}"), true),
                 };
-                l.add(ALLOW + i, Kind::Button, [right, y + 16 + i as i32 * 40, 236, 32], text, 0).live = live;
+                let at = [right, y + 16 + i as i32 * 40, 236, 32];
+                if live {
+                    l.add(ALLOW + i, Kind::Button, at, text, 0);
+                } else {
+                    l.say(Kind::Heading, [at[0], at[1] + 7, at[2], 18], text); // nothing to press, but something to know
+                }
             }
             l.say(Kind::Small, [right, y + 98, 236, 32], hint);
         }
