@@ -50,6 +50,15 @@ Need ((Saved Lamp) -eq $was) 'a click on a window in front of the lamp leaves it
 $was = Saved Lamp; ClickDesk 2480 750
 Need ((Saved Lamp) -ne $was) 'the first click after a maximised window became small again switches the lamp'
 
+# and from a window that fills the whole screen, as a game does
+$b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+[W.U]::MoveWindow($w, -8, -8, $b.Width + 16, $b.Height + 16, $true) | Out-Null; [W.U]::ShowWindow($w, 6) | Out-Null; [W.U]::ShowWindow($w, 9) | Out-Null; Start-Sleep 2
+Need ([W.U]::GetForegroundWindow() -eq $w) 'a window fills the screen'; Shot 'click-full'
+[W.U]::ShowWindow($w, 6) | Out-Null; Start-Sleep 2
+$was = Saved Lamp; ClickDesk 2480 750
+Need ((Saved Lamp) -ne $was) 'the first click after it was put away switches the lamp'
+[W.U]::ShowWindow($w, 9) | Out-Null; [W.U]::MoveWindow($w, 0, 0, 200, 120, $true) | Out-Null; Start-Sleep 1
+
 # the app's window and the desktop's turntable at once: one click, one answer
 Tell 0x111 5 0
 $r = New-Object W.U+R; [W.U]::GetWindowRect((App), [ref]$r) | Out-Null
@@ -80,11 +89,11 @@ $picked = [int][W.U]::SendMessage($list, 0x1032, $none, $none)
 "$n icons, $picked selected" | Out-Host
 Need ($picked -eq 1) 'a click still selects the icon'
 Need ((Saved Lamp) -eq $was) 'and leaves the lamp below it alone'
-Mouse $x $y
-Need ((Saved Lamp) -eq $was) 'also with the desktop in front'
 [W.U]::mouse_event(8, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(16, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 3; Shot 'click-right'
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 Need ((Saved Lamp) -eq $was) 'so does a right-click'
+Mouse $x $y
+Need ((Saved Lamp) -eq $was) 'also with the desktop in front'
 Remove-Item $icon
 Tell 0x111 8 0
 if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' }

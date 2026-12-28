@@ -25,6 +25,7 @@ jobs:
           & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
       - run: packaging\tour.ps1
       - run: packaging\survive.ps1
+      - run: packaging\click.ps1
       - run: packaging\budget.ps1
       - uses: actions/upload-artifact@v4
         if: always()

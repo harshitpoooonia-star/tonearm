@@ -519,6 +519,17 @@ fn on_icon(p: POINT) -> bool {
     role.and_then(|r| i32::try_from(&r).ok()) == Some(ROLE_SYSTEM_LISTITEM as i32)
 }
 
+/// True while the window in front fills its whole display, as games and films do.
+fn full_screen() -> bool {
+    let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+    unsafe {
+        let w = GetForegroundWindow();
+        let known = GetWindowRect(w, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool();
+        let a = m.rcMonitor;
+        known && !is_shell(w) && !IsZoomed(w).as_bool() && r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom
+    }
+}
+
 /// Windows keeps suspended apps "visible" but cloaked.
 fn cloaked(w: HWND) -> bool {
     windows::core::link!("dwmapi.dll" "system" fn DwmGetWindowAttribute(w: HWND, a: u32, v: *mut u32, n: u32) -> HRESULT);
@@ -1489,9 +1500,10 @@ impl App {
         let covered = self.screen.covered();
         self.deck.cover(covered, clock(), &mut self.screen);
         self.words();
-        // Watch the mouse while the room on the desktop can be clicked. Waiting for the desktop to get the focus
-        // is too late: the click that gives it the focus is the click on the record.
-        let clickable = self.screen.displays.iter().any(|d| !d.stage) && (!covered || unsafe { is_shell(GetForegroundWindow()) });
+        // Watch the mouse while there is a room on the desktop. Waiting for the desktop to get the focus is too late:
+        // the click that gives it the focus is the click on the record. Nor does Windows tell when a maximised window
+        // becomes small again. Only games and films, which fill the screen, are left in peace.
+        let clickable = self.screen.displays.iter().any(|d| !d.stage) && !(covered && full_screen());
         match (clickable, self.clicks) {
             (true, None) => self.clicks = listen(),
             (false, Some(thread)) => {

@@ -43,7 +43,7 @@ Measure-Tonearm 'desktop'
 # the build machine's own notice about its paging file likes to sit on the record
 ClickDesk 1812 1128 # its OK button, bare turntable otherwise
 & "$PSScriptRoot\clear.ps1"
-ClickDesk 1400 1500; foreach ($i in 1..5) { ClickDesk 1412 1062; ClickDesk 1300 1000 } # bare desk to give the desktop the focus, late on the needle's path, the record
+foreach ($i in 1..5) { ClickDesk 1412 1062; ClickDesk 1300 1000 } # late on the needle's path, the record
 $heard = Get-Content dist\player.txt
 Stop-Process $player; Start-Sleep 6
 $a = Cpu $app; Start-Sleep 20; $rest = (Cpu $app) - $a

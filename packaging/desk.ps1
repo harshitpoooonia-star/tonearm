@@ -92,4 +92,4 @@ function Control($id) {
 function Has($id) { [W.U]::GetDlgItem((App), 3000 + $id) -ne $none }
 function Press($id) { $r = New-Object W.U+R; [W.U]::GetWindowRect((Control $id), [ref]$r) | Out-Null; Click (($r.L + $r.R_) / 2) (($r.T + $r.B) / 2) }
 function Checked($id) { [W.U]::SendMessage((Control $id), 0xF0, $none, $none) -eq [IntPtr]1 }
-function Need($ok, $what) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" | Tee-Object dist\checks.txt -Append | Out-Host; if (-not $ok -and $env:PROBE) { return }; if (-not $ok) { Shot 'failed'; Get-Content "$env:LOCALAPPDATA\Tonearm\log.txt" -ErrorAction SilentlyContinue | Out-Host; throw $what } }
+function Need($ok, $what) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" | Tee-Object dist\checks.txt -Append | Out-Host; if (-not $ok) { Shot 'failed'; Get-Content "$env:LOCALAPPDATA\Tonearm\log.txt" -ErrorAction SilentlyContinue | Out-Host; throw $what } }
