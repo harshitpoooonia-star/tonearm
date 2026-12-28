@@ -31,6 +31,9 @@ Need (-not (Room)) 'after the introduction the desktop is still untouched'
 Shot 'main-silent' (App)
 Press 17; Start-Sleep 1; Shot 'settings' (App); Press 18; Start-Sleep 1
 foreach ($p in @(21, 'rooms'), @(40, 'listen'), @(42, 'diary')) { if (Has $p[0]) { Press $p[0]; Start-Sleep 1; Shot $p[1] (App); Press 18; Start-Sleep 1 } }
+Press 29; Start-Sleep 1
+foreach ($i in 1..5 + 0) { Press (1110 + $i); Start-Sleep 2; Shot "player-$i" (App); Need ((Saved Player) -eq "$i" -and (Checked (1110 + $i))) "record player $i can be picked" }
+Press 18; Start-Sleep 1
 Press 6; Start-Sleep 3
 Need (Room) 'the button at the top puts the turntable on the desktop'
 CloseApp; Start-Sleep 2; Shot 'desktop'

@@ -1,5 +1,6 @@
 //! Mixes the baked light layers into finished pictures. Runs once per track, then the app sleeps.
 use crate::light::{Art, Glow, Rgb, srgb_to_linear};
+use crate::pics::Pic;
 use crate::scene::*;
 use crate::side::DARK;
 use std::sync::OnceLock;
@@ -15,8 +16,8 @@ pub struct Picture {
 /// A record player: its rooms, its moving arm, and where to click. All of it is baked.
 pub struct Machine {
     /// The rooms with it standing there: it shades and colours all of them.
-    pub lights: [[&'static [u8]; LIGHTS_N]; SCENES],
-    pub masks: [&'static [u8]; SCENES],
+    pub lights: [[Pic; LIGHTS_N]; SCENES],
+    pub masks: [Pic; SCENES],
     /// Its arm patches are cut out along the arm. The first deck's are whole pictures of the room around it.
     pub cut: bool,
     /// What the brightest code of each light stands for.
@@ -25,7 +26,7 @@ pub struct Machine {
     /// The frame with the needle in the first groove.
     pub lead_in: usize,
     pub poses: usize,
-    pub arms: [&'static [&'static [u8]]; SCENES],
+    pub arms: [&'static [Pic]; SCENES],
     pub label: Quad,
     pub record: Quad,
     /// Where the needle travels, and where else the arm can be held, in the record's own square.
@@ -408,8 +409,8 @@ fn label(art: Option<&Art>, lit: Rgb) -> Picture {
 /// A baked patch: summed light, then two channels: coverage, and for a cut-out arm what the
 /// patch really changes. Strip layout, top to bottom: lamp, room, channels, then the six coloured lights at half size in
 /// pairs.
-fn patch(jpeg: &[u8], peak: &[f32; LIGHTS_N], mix: &Mix, crop: [usize; 4]) -> (Vec<u16>, Vec<[u8; 2]>) {
-    let l = decode(jpeg);
+fn patch(pic: &Pic, peak: &[f32; LIGHTS_N], mix: &Mix, crop: [usize; 4]) -> (Vec<u16>, Vec<[u8; 2]>) {
+    let l = decode(&pic.read());
     let (w, h) = (l.w, crop[3] - crop[1]);
     let part = |i: usize| &l.rgb[i * w * h * 3..][..w * h * 3];
     let mut sum = vec![0u16; w * h * 3];
@@ -441,7 +442,7 @@ fn cut(sum: &[u16], r: [usize; 4]) -> Vec<u16> {
 fn lay_pile(sum: &mut [u16], pile: &[&Art], scene: usize, mix: &Mix, bare: Option<&[u16]>) -> Vec<[u8; 2]> {
     let [x0, y0, x1, y1] = PILE_CROP;
     let (w, h) = (x1 - x0, y1 - y0);
-    let (light, cover) = patch(PILES[scene][pile.len() - 1], &MACHINES[0].peak[scene], mix, PILE_CROP);
+    let (light, cover) = patch(&PILES[scene][pile.len() - 1], &MACHINES[0].peak[scene], mix, PILE_CROP);
     for (i, s) in light.as_chunks::<3>().0.iter().enumerate() {
         let a = feather(i % w, i / w, w, h) as i64;
         let d = &mut sum[((y0 + i / w) * W + x0 + i % w) * 3..][..3];
@@ -496,7 +497,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
     let lit = |p: &Machine| {
         let mut sum = vec![0u16; W * H * 3];
         for (i, w) in mix.iter().enumerate().filter(|(_, w)| w.iter().any(|v| *v > 0.0)) {
-            let l = decode(p.lights[look.scene][i]);
+            let l = decode(&p.lights[look.scene][i].read());
             let t = tables(p.peak[look.scene][i], *w);
             if l.w == W { add_full(&mut sum, &l.rgb, &t) } else { add_half(&mut sum, &l, &t) }
         }
@@ -525,7 +526,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         (0..3).for_each(|k| lit[k] += sum[at + k] as f32 / UNIT / 16.0 / LABEL_ALBEDO);
     }
     let mask = look.cutout.then(|| {
-        let mut m = decode(p.masks[look.scene]);
+        let mut m = decode(&p.masks[look.scene].read());
         let [x0, y0, x1, _] = PILE_CROP;
         for (i, [c, _]) in pile_cover.iter().flatten().enumerate() {
             let solid = &mut m.rgb[((y0 + i / (x1 - x0)) * W + x0 + i % (x1 - x0)) * 3];
@@ -585,7 +586,7 @@ pub fn letter(cover: &[u8], ink: [u8; 3], halo: bool) -> Picture {
 /// The tonearm over its patch of the room. It lies above the label, so it leaves that out.
 pub fn render_arm(pose: usize, mix: &Mix, look: Look) -> Picture {
     let p = &MACHINES[look.player];
-    let (sum, cover) = patch(p.arms[look.scene][pose.min(p.poses - 1)], &p.peak[look.scene], mix, p.crop);
+    let (sum, cover) = patch(&p.arms[look.scene][pose.min(p.poses - 1)], &p.peak[look.scene], mix, p.crop);
     let (w, h) = (p.crop[2] - p.crop[0], p.crop[3] - p.crop[1]);
     let label = invert(&square_to_quad(&p.label));
     let (top, bottom) = (p.label[0].1 as usize - 8, p.label[2].1 as usize + 8);

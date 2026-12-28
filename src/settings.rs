@@ -45,7 +45,7 @@ pub const ROWS: [Row; 12] = [
     Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
     Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first when a song has them." },
     Row { key: "Diary", label: "Keep a listening diary", options: ON_OFF, default: 0, note: "Writes down what you play and when, on this computer only. While it's off, nothing is written down." },
-    Row { key: "Player", label: "Record player", options: &["Classic", "Horn", "Glass", "Upright"], default: 0, note: "" },
+    Row { key: "Player", label: "Record player", options: &["Classic", "Horn", "Glass", "Upright", "Club", "Suitcase"], default: 0, note: "" },
 ];
 
 /// Saved once the introduction has been finished or skipped.

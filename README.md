@@ -57,6 +57,8 @@ Both of these are off until you switch them on:
 ## What it does
 
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
+- **Six record players:** the classic one, a gramophone with a horn and a crank, a glass one with a motor of its own, one that
+  stands upright, a DJ deck and a suitcase from the sixties. Each starts and stops in its own way, by the part made for it.
 - **Three rooms:** night, morning and a listening bar. On the desktop you can also keep
   your own wallpaper behind the turntable.
 - **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and

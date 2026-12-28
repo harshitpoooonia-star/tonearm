@@ -51,7 +51,7 @@ jobs:
       - run: packaging/mine.sh
         timeout-minutes: 6
       - run: packaging/budget.sh
-        timeout-minutes: 8
+        timeout-minutes: 11
       - run: packaging/music.sh
         timeout-minutes: 10
         if: matrix.os == 'macos-15' # knows where that system's dialogs appear

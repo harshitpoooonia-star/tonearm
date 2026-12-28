@@ -472,11 +472,13 @@ fn rooms(l: &mut List, f: &Facts) {
 }
 
 /// What each one does besides turning, in the order of the setting.
-const TOUCH: [&str; 4] = [
+const TOUCH: [&str; 6] = [
     "Click the record to play or pause. Click the needle's path to jump.",
     "Click the crank to wind it up or stop it. The needle's path works too.",
     "Click the motor beside it to start or stop the belt. The needle's path works too.",
     "Click a key, or the record. The arm slides: click its rail or the groove to jump.",
+    "Click the square button to start or stop. Its row of lights counts through the song.",
+    "Click the big knob to switch it on or off. The needle's path works too.",
 ];
 
 fn players(l: &mut List, f: &Facts) {
@@ -571,6 +573,8 @@ pub static CARDS: &[&[u8]] = &[
     include_bytes!("../assets/night/horn/card.jpg"),
     include_bytes!("../assets/night/glass/card.jpg"),
     include_bytes!("../assets/night/upright/card.jpg"),
+    include_bytes!("../assets/night/club/card.jpg"),
+    include_bytes!("../assets/night/suitcase/card.jpg"),
 ];
 pub const CARD: (usize, usize) = (256, 160);
 const _: () = assert!(CARDS.len() == SCENES + MACHINES.len() && TOUCH.len() == MACHINES.len() && ROWS[PLAYER].options.len() == MACHINES.len());

@@ -1,4 +1,4 @@
-//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [horn|glass|upright] [at=0.3] [paused] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [worn] [pile=COVER,COVER]
+//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [horn|glass|upright|club|suitcase] [at=0.3] [paused] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [worn] [pile=COVER,COVER]
 use tonearm::{light::*, room::*, scene::*, wear};
 
 fn main() {
@@ -11,7 +11,7 @@ fn main() {
     let number = |k: &str| a.iter().find_map(|x| x.strip_prefix(k)?.parse().ok()).unwrap_or(0);
     let art = load(&a[0]);
     let pile: Vec<Art> = a.iter().filter_map(|x| x.strip_prefix("pile=")).flat_map(|x| x.split(',')).map(load).collect();
-    let player = ["classic", "horn", "glass", "upright"].iter().position(|n| has(n)).unwrap_or(0);
+    let player = ["classic", "horn", "glass", "upright", "club", "suitcase"].iter().position(|n| has(n)).unwrap_or(0);
     let p = &MACHINES[player];
     let at = a.iter().find_map(|x| x.strip_prefix("at=")?.parse().ok()).unwrap_or(0.3);
     let look = Look { player, scene: has("morning") as usize + 2 * has("bar") as usize, lamp: !has("nolamp"), glow: if has("noalbum") { 0 } else { 2 + has("vivid") as u8 }, playing: !has("paused"), cutout: has("cutout"), day: number("day="), dim: number("dim=") };

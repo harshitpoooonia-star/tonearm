@@ -7,7 +7,7 @@ ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 defaults delete app.tonearm.desktop 2> /dev/null || true; defaults write app.tonearm.desktop Toured -bool true
 open $app; sleep 5
-target/release/examples/fake_player tests/covers/sun.png 240 & player=$!
+target/release/examples/fake_player tests/covers/sun.png 330 & player=$!
 sleep 10
 over=0
 # once WHAT LIMIT: the clock and the slider in an open window cost AppKit more than the whole room does
@@ -26,6 +26,9 @@ pid=$(pgrep -x tonearm)
 shot main; measure window 0.2
 press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2
 shut; screencapture -x dist/playing.png; measure desktop 0.1
+# the player with the most to draw, with its lights that count
+open $app; sleep 2; press "Record Players"; press Club; press Close; $desk room 1532 1101; shut; sleep 3
+screencapture -x dist/playing-club.png; measure "desktop, Club" 0.1
 wait $player; sleep 6
 r0=$(secs "$pid"); sleep 20; r1=$(secs "$pid")
 screencapture -x dist/stopped.png
