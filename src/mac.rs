@@ -1066,6 +1066,18 @@ impl Controller {
         let mtm = self.mtm();
         let (tag, wish) = (i.id as isize, wish());
         let label = NSString::from_str(i.label());
+        // where people write: a hollow in the glass, since the system's own field is an opaque box
+        let hollow = |inner: &NSView, radius: f64| {
+            let sheet = plate(frame(i.at, 0), mtm); // a scroll view has its own ideas about its layer
+            sheet.addSubview(inner);
+            if let Some(l) = sheet.layer() {
+                l.setCornerRadius(radius);
+                l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.24).CGColor()));
+                l.setBorderColor(Some(&color(wish.ink).colorWithAlphaComponent(if wish.edges { 1.0 } else { 0.18 }).CGColor()));
+                l.setBorderWidth(1.0);
+            }
+            sheet
+        };
         let v: Retained<NSView> = match i.kind {
             // the glass itself is made by `lay_glass`
             Kind::Pane | Kind::Panel => {
@@ -1180,12 +1192,30 @@ impl Controller {
             }
             Kind::Edit => {
                 let t = NSTextField::textFieldWithString(&NSString::from_str(&i.text), mtm);
-                t.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
-                t.setControlSize(NSControlSize::Large);
+                t.setBezeled(false);
+                t.setDrawsBackground(false);
+                t.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+                t.setTextColor(Some(&color(wish.ink)));
+                t.setPlaceholderString(Some(&label));
+                t.setTag(tag);
+                t.setAccessibilityLabel(Some(&label));
                 if i.id != CLIENT {
                     unsafe { t.setDelegate(Some(ProtocolObject::from_ref(self))) };
                 }
-                t.into_super().into_super()
+                let (w, h, tall) = (i.at[2] as f64, i.at[3] as f64, t.intrinsicContentSize().height);
+                t.setFrame(rect(10.0, ((h - tall) / 2.0).round(), w - 20.0, tall));
+                let sheet = hollow(&t, h / 2.0);
+                // the field is only as tall as its words; a click next to them counts too
+                let around = NSButton::initWithFrame(NSButton::alloc(mtm), sheet.bounds());
+                around.setTransparent(true);
+                around.setRefusesFirstResponder(true);
+                around.setAccessibilityElement(false);
+                unsafe {
+                    around.setTarget(Some(&t));
+                    around.setAction(Some(sel!(selectText:)));
+                }
+                sheet.addSubview_positioned_relativeTo(&around, NSWindowOrderingMode::Below, Some(&t));
+                sheet
             }
             Kind::Note => {
                 let s = NSTextView::scrollableTextView(mtm);
@@ -1193,15 +1223,7 @@ impl Controller {
                 s.setDrawsBackground(false);
                 s.setAutohidesScrollers(true);
                 s.setAccessibilityLabel(Some(&label));
-                s.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-                let sheet = plate(s.frame(), mtm); // a scroll view has its own ideas about its layer
-                sheet.addSubview(&s);
-                if let Some(l) = sheet.layer() {
-                    l.setCornerRadius(12.0);
-                    l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.24).CGColor()));
-                    l.setBorderColor(Some(&color(wish.ink).colorWithAlphaComponent(if wish.edges { 1.0 } else { 0.18 }).CGColor()));
-                    l.setBorderWidth(1.0);
-                }
+                s.setFrame(rect(0.0, 0.0, i.at[2] as f64, i.at[3] as f64));
                 if let Some(t) = s.documentView().and_then(|d| d.downcast::<NSTextView>().ok()) {
                     t.setRichText(false);
                     t.setDrawsBackground(false);
@@ -1212,17 +1234,15 @@ impl Controller {
                     t.setAccessibilityLabel(Some(&label));
                     t.setDelegate(Some(ProtocolObject::from_ref(self)));
                 }
-                sheet
+                hollow(&s, 12.0)
             }
         };
         if let Some(c) = v.downcast_ref::<NSControl>() {
             c.setTag(tag);
             c.setAccessibilityLabel(Some(&label));
-            if i.kind != Kind::Edit {
-                unsafe {
-                    c.setTarget(Some(self));
-                    c.setAction(Some(sel!(pressed:)));
-                }
+            unsafe {
+                c.setTarget(Some(self));
+                c.setAction(Some(sel!(pressed:)));
             }
         }
         v.setFrame(frame(i.at, 0));
@@ -1721,7 +1741,7 @@ impl Controller {
 
     fn connect(&self) {
         let field = self.ivars().shown.borrow().iter().find(|s| s.0.id == CLIENT).map(|s| s.1.clone());
-        let client = field.and_then(|v| v.downcast::<NSTextField>().ok()).map(|t| t.stringValue().to_string()).unwrap_or_default();
+        let client = field.and_then(|v| v.subviews().lastObject()?.downcast::<NSTextField>().ok()).map(|t| t.stringValue().to_string()).unwrap_or_default();
         self.with(|a| a.signing = true);
         self.on_the_side(sel!(signedIn:), move || _ = SPOTIFY.connect(&client, Duration::from_secs(300)));
     }
@@ -1930,6 +1950,7 @@ fn fill(v: &NSView, i: &Item) {
     let (v, words) = match i.kind {
         Kind::Check | Kind::Card(_) => (parts.objectAtIndex(0), parts.objectAtIndex(1).downcast::<NSTextField>().ok()),
         Kind::Note => (parts.objectAtIndex(0), None),
+        Kind::Edit => (parts.objectAtIndex(1), None),
         _ => (v.retain(), None),
     };
     if let Some(l) = words {
