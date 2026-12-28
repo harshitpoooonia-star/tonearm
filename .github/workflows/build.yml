@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup target add x86_64-pc-windows-msvc
       - run: cargo test --release --target x86_64-pc-windows-msvc
-      - run: cargo build --release --target x86_64-pc-windows-msvc --bin tonearm --example fake_player
+      - run: cargo build --release --target x86_64-pc-windows-msvc --bin tonearm --example fake_player --example seed
       - run: mkdir dist; copy target\x86_64-pc-windows-msvc\release\tonearm.exe dist\Tonearm.exe
       - run: if (Select-String -Quiet -Path dist\Tonearm.exe -Pattern 'VCRUNTIME|api-ms-win-crt') { throw 'needs a runtime that a clean Windows may not have' }
       - run: |
@@ -26,6 +26,7 @@ jobs:
       - run: packaging\tour.ps1
       - run: packaging\mine.ps1
       - run: packaging\wall.ps1
+      - run: packaging\crate.ps1
       - run: packaging\wishes.ps1
       - run: packaging\survive.ps1
       - run: packaging\budget.ps1
@@ -43,7 +44,7 @@ jobs:
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version; xcrun --show-sdk-version # with an older SDK, macOS 26 shows the old controls
       - run: cargo test --release
-      - run: cargo build --release --example fake_player
+      - run: cargo build --release --example fake_player --example seed
       - run: packaging/mac.sh
       - run: codesign --verify --deep --strict --verbose=2 dist/Tonearm.app; lipo -archs dist/Tonearm.app/Contents/MacOS/tonearm; otool -L dist/Tonearm.app/Contents/MacOS/tonearm | head -20
       - run: packaging/gate.sh
@@ -53,6 +54,8 @@ jobs:
       - run: packaging/mine.sh
         timeout-minutes: 6
       - run: packaging/wall.sh
+        timeout-minutes: 5
+      - run: packaging/crate.sh
         timeout-minutes: 5
       - run: packaging/wishes.sh
         timeout-minutes: 4

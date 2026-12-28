@@ -1,14 +1,18 @@
 //! What the user made their own: notes on sleeves, records they love, words for the wall and, only if they switch it on,
 //! a diary. It all stays in a few small files on this computer.
-use crate::deck::{Deck, Stage, Track};
+use crate::deck::{Deck, Out, Stage, Track};
+use crate::light::Art;
 use crate::log::civil;
-use crate::wear::key;
+use crate::wear::{LOVED, Wear, key};
 use crate::pages::Page;
 use crate::photo::Photo;
 use crate::settings::*;
+use crate::shelf::{self, Disc};
 use crate::side::Side;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +37,15 @@ pub const DAY_LINE: usize = 54;
 /// Asks for a picture file. Each system has its own way of asking.
 pub const PHOTO: usize = 55;
 pub const NO_PHOTO: usize = 56;
+/// Looks for the chosen record in a player.
+pub const FIND_SPOTIFY: usize = 57;
+pub const FIND_APPLE: usize = 58;
+/// Plus the number of a month from 0: opens its letter.
+pub const MONTH: usize = 300;
+/// Plus the place of a cover on the page: puts that record on the stand, or back.
+pub const TAKE: usize = 320;
+/// Covers on a page of the crate.
+pub const NINE: usize = 9;
 
 /// The most letters that fit each text box.
 pub fn room_for(id: usize) -> usize {
@@ -85,7 +98,8 @@ impl Play {
         Some(Play { at: at.parse().ok()?, seconds: seconds.parse().ok()?, title: title.into(), artist: artist.into(), album: album.into() })
     }
 
-    fn line(&self) -> String {
+    /// The play as a line of the file.
+    pub fn line(&self) -> String {
         let flat = |s: &str| s.replace(char::is_control, " ");
         format!("{}\t{}\t{}\t{}\t{}\n", self.at, self.seconds, flat(&self.title), flat(&self.artist), flat(&self.album))
     }
@@ -98,6 +112,8 @@ impl Play {
 /// The song on now, on its way into the diary.
 struct Song {
     play: Play,
+    /// A small copy of the cover that shows, and which one that is.
+    art: (u64, Option<Art>),
     heard: Duration,
     /// Playing since.
     since: Option<Duration>,
@@ -133,11 +149,27 @@ pub struct Mine {
     saved: String,
     pub back: Option<Back>,
     song: Option<Song>,
+    /// The records in the diary, while it is on.
+    pub discs: Option<Vec<Disc>>,
+    /// The record that was on a year ago, and the day for which that is known.
+    memory: Option<(u64, Option<(String, u64)>)>,
+    /// The record that has been taken out of the crate.
+    pub chosen: Option<u64>,
+    /// The open page of the crate, and in which order that was.
+    leaf: (u8, usize),
+    /// What takes a while to work out, for as long as nothing changes.
+    known: Known,
     /// Read when the diary is opened, dropped when it is closed.
     pub plays: Option<Vec<Play>>,
     pub day: u64,
     /// A button that deletes has been pressed once.
     pub sure: usize,
+}
+
+#[derive(Default)]
+struct Known {
+    colours: OnceCell<BTreeMap<u64, [u8; 3]>>,
+    letter: OnceCell<(Vec<Disc>, Vec<String>)>,
 }
 
 fn escape(s: &str) -> String {
@@ -153,7 +185,7 @@ fn plain(s: &str) -> String {
 }
 
 /// All of the file or none of it, also when the computer goes off in the middle.
-fn replace(path: &Path, text: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace(path: &Path, text: &[u8]) -> std::io::Result<()> {
     let new = path.with_extension("new");
     std::fs::create_dir_all(path.parent().unwrap_or(path))?;
     let mut f = std::fs::File::create(&new)?;
@@ -177,6 +209,11 @@ impl Mine {
             saved: String::new(),
             back: None,
             song: None,
+            discs: None,
+            memory: None,
+            chosen: None,
+            leaf: (0, 0),
+            known: Known::default(),
             plays: None,
             day: 0,
             sure: 0,
@@ -212,6 +249,10 @@ impl Mine {
 
     fn diary(&self) -> PathBuf {
         self.dir.join("diary.txt")
+    }
+
+    fn covers(&self) -> PathBuf {
+        self.dir.join("covers")
     }
 
     fn frame(&self) -> PathBuf {
@@ -264,16 +305,27 @@ impl Mine {
                 PURPOSE => self.purpose = text,
                 WORDS => self.words = text,
                 NOTE => if let Some(b) = &self.back { self.records.entry(b.key).or_default().text = text },
-                DAY_LINE => _ = self.days.insert(self.day, text),
+                DAY_LINE => {
+                    self.days.insert(self.day, text);
+                    self.known = Known::default();
+                }
                 _ => {}
             }
         }
         self.save();
     }
 
-    /// The seed of a loved record's marks.
-    pub fn loved(&self, t: &Track) -> Option<u64> {
-        record(t).filter(|k| self.records.get(k).is_some_and(|n| n.loved))
+    /// How worn a record is: well worn if the user loves it, else by the days it has been on, as far as the diary knows.
+    pub fn wear(&self, t: &Track) -> Option<Wear> {
+        self.marks(record(t)?)
+    }
+
+    fn marks(&self, k: u64) -> Option<Wear> {
+        if self.records.get(&k).is_some_and(|n| n.loved) {
+            return Some((LOVED, k));
+        }
+        let days = self.discs.iter().flatten().find(|d| d.key == k)?.days;
+        Some((shelf::handled(days), k)).filter(|w| w.0 > 0)
     }
 
     pub fn has_note(&self, t: &Track) -> bool {
@@ -293,13 +345,18 @@ impl Mine {
 
     /// Hears about the player. Writes nothing down unless the diary is on.
     pub fn follow(&mut self, on: bool, t: &Track, now: Duration, local: u64) {
+        if on {
+            self.remember(local / 86400);
+        } else {
+            (self.discs, self.memory) = (None, None);
+        }
         let same = self.song.as_ref().is_some_and(|s| (&s.play.title, &s.play.artist) == (&t.title, &t.artist));
         if !same || !on {
             if on {
                 self.put_down(now);
             }
             let play = || Play { at: local, seconds: 0, title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone() };
-            self.song = (on && !t.title.is_empty()).then(|| Song { play: play(), heard: Duration::ZERO, since: None });
+            self.song = (on && !t.title.is_empty()).then(|| Song { play: play(), art: (0, None), heard: Duration::ZERO, since: None });
         }
         if let Some(s) = &mut self.song {
             s.heard += s.since.take().map_or(Duration::ZERO, |then| now.saturating_sub(then));
@@ -308,6 +365,9 @@ impl Mine {
                 if s.heard.is_zero() {
                     s.play.at = local;
                 }
+            }
+            if s.art.0 != t.art_id {
+                s.art = (t.art_id, t.art.as_ref().map(|a| a.small(shelf::KEPT)));
             }
             if s.play.album.is_empty() {
                 s.play.album.clone_from(&t.album); // some players say it a moment later
@@ -330,8 +390,36 @@ impl Mine {
         if let Err(e) = add() {
             crate::log::log(&format!("the diary can't be written: {:?}", e.kind()));
         }
+        let covers = self.covers();
+        if let Some(d) = &mut self.discs
+            && let Some(key) = shelf::put(d, &s.play)
+        {
+            if let Some(Err(e)) = s.art.1.map(|a| shelf::keep(&covers, key, &a)) {
+                crate::log::log(&format!("a cover can't be kept: {:?}", e.kind()));
+            }
+            d[0].colour = shelf::colour_of(&covers, key);
+        }
         if let Some(p) = &mut self.plays {
             p.push(s.play);
+        }
+        self.known = Known::default();
+    }
+
+    fn written_down(&self) -> Vec<Play> {
+        let text = std::fs::read(self.diary()).unwrap_or_default();
+        String::from_utf8_lossy(&text).lines().filter_map(Play::parse).collect()
+    }
+
+    /// Finds out once a day which records there are, and which one was on a year ago.
+    fn remember(&mut self, today: u64) {
+        if self.memory.as_ref().is_some_and(|m| m.0 == today) {
+            return;
+        }
+        let plays = self.written_down();
+        let covers = self.covers();
+        self.memory = Some((today, shelf::memory(&plays, today, |k| shelf::file(&covers, k).exists())));
+        if self.plays.is_none() {
+            self.discs = Some(shelf::discs(&plays)); // else they are there, with their colours
         }
     }
 
@@ -341,15 +429,83 @@ impl Mine {
     }
 
     fn read(&mut self, today: u64) {
-        let text = std::fs::read(self.diary()).unwrap_or_default();
-        self.plays = Some(String::from_utf8_lossy(&text).lines().filter_map(Play::parse).collect());
-        self.day = today;
+        let plays = self.written_down();
+        let mut discs = shelf::discs(&plays);
+        // shortcut: opens every cover for a few bytes, keep the colours in one file when someone has many thousand records
+        discs.iter_mut().for_each(|d| d.colour = shelf::colour_of(&self.covers(), d.key));
+        (self.plays, self.discs, self.known, self.day) = (Some(plays), Some(discs), Known::default(), today);
     }
 
-    /// The nearest day with something on it, before or after the open one. Today always counts.
-    pub fn next_day(&self, later: bool, today: u64) -> Option<u64> {
+    /// The days that this part of the diary shows at once.
+    pub fn span(&self, book: u8) -> Range<u64> {
+        let (y, m, _) = civil(self.day);
+        match book {
+            YEAR => shelf::day_of(y, 1, 1)..shelf::day_of(y + 1, 1, 1),
+            LETTER => shelf::month(y, m),
+            _ => self.day..self.day + 1,
+        }
+    }
+
+    /// The nearest day with something on it, before or after those. Today always counts.
+    pub fn next_day(&self, later: bool, book: u8, today: u64) -> Option<u64> {
+        let open = self.span(book);
         let days = self.plays.iter().flatten().map(Play::day).chain(self.days.iter().filter(|d| !d.1.trim().is_empty()).map(|d| *d.0)).chain([today]);
-        if later { days.filter(|d| *d > self.day).min() } else { days.filter(|d| *d < self.day).max() }
+        if later { days.filter(|d| *d >= open.end).min() } else { days.filter(|d| *d < open.start).max() }
+    }
+
+    /// The crate in this order, and which page of it is open.
+    pub fn sorted(&self, order: u8, today: u64) -> (Vec<&Disc>, usize) {
+        let all = shelf::sorted(self.discs.as_deref().unwrap_or_default(), order, today);
+        let leaf = if self.leaf.0 == order { self.leaf.1 } else { 0 };
+        let last = all.len().saturating_sub(1) / NINE;
+        (all, leaf.min(last))
+    }
+
+    /// The colour of every day.
+    pub fn colours(&self) -> &BTreeMap<u64, [u8; 3]> {
+        self.known.colours.get_or_init(|| shelf::colours(self.plays.as_deref().unwrap_or_default(), self.discs.as_deref().unwrap_or_default()))
+    }
+
+    /// The letter about the open month, and its three records.
+    pub fn letter(&self, today: u64) -> &(Vec<Disc>, Vec<String>) {
+        self.known.letter.get_or_init(|| {
+            let (plays, all, days) = (self.plays.as_deref().unwrap_or_default(), self.discs.as_deref().unwrap_or_default(), self.span(LETTER));
+            (shelf::top(plays, all, &days).into_iter().take(3).map(|d| d.0.clone()).collect(), shelf::letter(plays, all, &self.days, days, today))
+        })
+    }
+
+    /// The covers on the open page.
+    pub fn on_show(&self, set: &Values, today: u64) -> Vec<u64> {
+        match set[BOOK] {
+            CRATE => {
+                let (all, leaf) = self.sorted(set[ORDER], today);
+                all.iter().skip(leaf * NINE).take(NINE).map(|d| d.key).collect()
+            }
+            LETTER => self.letter(today).0.iter().map(|d| d.key).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Has the pictures ready that these items need.
+    pub fn picture(&self, key: u64) {
+        shelf::show(&self.covers(), key);
+    }
+
+    /// The chosen record.
+    pub fn out(&self) -> Option<&Disc> {
+        self.discs.iter().flatten().find(|d| Some(d.key) == self.chosen)
+    }
+
+    /// Where a player looks for the chosen record: in its app, and on the web.
+    pub fn find(&self, id: usize) -> Option<(String, String)> {
+        let d = self.out()?;
+        let what = crate::lyrics::enc(&format!("{} {}", d.artist, d.name));
+        Some(if id == FIND_SPOTIFY {
+            (format!("spotify:search:{what}"), format!("https://open.spotify.com/search/{what}"))
+        } else {
+            let link = format!("https://music.apple.com/search?term={what}");
+            (link.clone(), link)
+        })
     }
 
     fn forget(&mut self, day: Option<u64>) {
@@ -364,6 +520,15 @@ impl Mine {
         if let Err(e) = done {
             return crate::log::log(&format!("the diary can't be deleted: {:?}", e.kind()));
         }
+        // covers go with the last mention of their record
+        let discs = shelf::discs(&left.lines().filter_map(Play::parse).collect::<Vec<_>>());
+        shelf::tidy(&self.covers(), &discs);
+        if let Some(old) = self.discs.replace(discs).map(|old| old.into_iter().map(|d| (d.key, d.colour)).collect::<BTreeMap<_, _>>()) {
+            self.discs.iter_mut().flatten().for_each(|d| d.colour = old.get(&d.key).copied().flatten());
+        } else {
+            self.discs = None; // the diary is off
+        }
+        (self.memory, self.chosen, self.known) = (None, None, Known::default());
         self.days.retain(|d, _| day.is_some_and(|day| day != *d));
         if let Some(p) = &mut self.plays {
             p.retain(|p| day.is_some_and(|day| day != p.day()));
@@ -383,6 +548,16 @@ impl Mine {
             deck.words.clone_from(&self.words);
             deck.photo.clone_from(&self.photo);
         }
+        // a record from the crate, or from a year ago while nothing plays
+        let past = || self.memory.as_ref()?.1.as_ref().map(|(words, k)| (*k, words.as_str()));
+        let want = self.chosen.map(|k| (k, "")).filter(|_| matches!(deck.set[BOOK], CRATE | LETTER)).or_else(|| past().filter(|_| deck.set[DIARY] == 1 && deck.track.title.is_empty()));
+        let same = same && want == deck.out.as_ref().map(|o| (o.key, o.words.as_str()));
+        if want != deck.out.as_ref().map(|o| (o.key, o.words.as_str())) {
+            deck.out = want.map(|(k, words)| {
+                let art = shelf::cover(&self.covers(), k).unwrap_or_else(shelf::blank);
+                Out::new(k, &art, self.marks(k), words)
+            });
+        }
         !same
     }
 
@@ -393,14 +568,14 @@ impl Mine {
             self.back = None;
         }
         if to != Page::Diary {
-            self.plays = None;
+            (self.plays, self.chosen, self.known) = (None, None, Known::default());
         }
     }
 
     /// Does what is ours to do, and says which page to turn to.
     pub fn command(&mut self, id: usize, deck: &mut Deck, now: Duration, stage: &mut impl Stage) -> Option<Page> {
         self.absorb();
-        let today = stage.local() / 86400;
+        let (today, book) = (stage.local() / 86400, deck.set[BOOK]);
         let sure = std::mem::take(&mut self.sure) == id;
         match id {
             LISTEN => return Some(Page::Listen),
@@ -427,11 +602,28 @@ impl Mine {
                     let n = self.records.entry(b.key).or_default();
                     n.loved = !n.loved;
                     self.save();
-                    deck.track.loved = self.loved(&deck.track);
+                    deck.track.wear = self.wear(&deck.track);
                     deck.refresh(now, stage);
                 }
             }
-            EARLIER | LATER => self.day = self.next_day(id == LATER, today).unwrap_or(self.day),
+            EARLIER | LATER if book == CRATE => {
+                let (all, leaf) = self.sorted(deck.set[ORDER], today);
+                let last = all.len().saturating_sub(1) / NINE;
+                self.leaf = (deck.set[ORDER], if id == LATER { (leaf + 1).min(last) } else { leaf.saturating_sub(1) });
+            }
+            EARLIER | LATER => {
+                self.day = self.next_day(id == LATER, book, today).unwrap_or(self.day);
+                (self.chosen, self.known.letter) = (None, OnceCell::new());
+            }
+            MONTH..TAKE => {
+                let days = shelf::month(civil(self.day).0, (id - MONTH) as u64 % 12 + 1);
+                (self.day, self.chosen, self.known.letter) = ((days.end - 1).min(today), None, OnceCell::new());
+                deck.set[BOOK] = LETTER;
+            }
+            _ if (TAKE..TAKE + NINE).contains(&id) => {
+                let key = self.on_show(&deck.set, today).get(id - TAKE).copied();
+                self.chosen = key.filter(|_| key != self.chosen);
+            }
             FORGET_DAY | FORGET_ALL if !sure => self.sure = id,
             FORGET_DAY => self.forget(Some(self.day)),
             FORGET_ALL => self.forget(None),
@@ -523,12 +715,12 @@ mod tests {
         typed(NOTE, "first line\r\nC:\\new\tend ");
         m.command(LOVE, &mut d, NOW, &mut s);
         assert_eq!(m.written(), ("first line\nC:\\new\tend ", true), "as typed, or the letters would jump");
-        assert_eq!(d.track.loved, m.loved(&d.track));
+        assert_eq!(d.track.wear, m.wear(&d.track));
         // another song starts while the sleeve is open
         d.track = song("Two", "Nobody", "Red Album");
         typed(NOTE, "changed");
         m.absorb();
-        assert!(!m.has_note(&d.track) && m.loved(&d.track).is_none());
+        assert!(!m.has_note(&d.track) && m.wear(&d.track).is_none());
         typed(WORDS, "Be here");
         m.absorb();
 
@@ -536,7 +728,7 @@ mod tests {
         assert!(!["Somebody", "Blue", "One"].iter().any(|w| file.contains(w)), "{file}");
         let m = Mine::open(dir.clone());
         let other = song("Three", "somebody", "blue album ");
-        assert!(m.has_note(&other) && m.loved(&other).is_some() && m.words == "Be here", "found by another song of it");
+        assert!(m.has_note(&other) && m.wear(&other).is_some() && m.words == "Be here", "found by another song of it");
         assert!(!dir.join("diary.txt").exists(), "a note is not a diary");
         _ = std::fs::remove_dir_all(dir);
     }
@@ -586,7 +778,7 @@ mod tests {
         assert_eq!(p.iter().map(|p| (&*p.title, p.seconds)).collect::<Vec<_>>(), [("Long", 120), ("Other", 160), ("Late", 100)]);
         assert_eq!(rows(&p, 20_815), [("00:01".to_string(), "X (2 songs), A".to_string())]);
 
-        assert_eq!((m.day, m.next_day(true, 20_816)), (20_816, None));
+        assert_eq!((m.day, m.next_day(true, 0, 20_816)), (20_816, None));
         m.command(EARLIER, &mut d, NOW, &mut q);
         typed(DAY_LINE, "rain");
         m.command(LATER, &mut d, NOW, &mut q);
@@ -604,6 +796,68 @@ mod tests {
         assert!(m.kept(), "another button in between takes it back");
         m.command(FORGET_ALL, &mut d, NOW, &mut q);
         assert!(!m.kept() && !dir.join("diary.txt").exists());
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn records_come_back_from_the_diary_and_leave_with_it() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, s, today) = (folder("crate"), Duration::from_secs, shelf::day_of(2026, 12, 28));
+        let with = |name: &str, id: u64| Track { art_id: id, art: Some(Art { size: 64, rgb: [200, id as u8, 20].repeat(64 * 64) }), ..song(name, "A", name) };
+        let mut m = Mine::open(dir.clone());
+        let (year, before) = (shelf::day_of(2025, 12, 28), today - 90);
+        for (i, (name, day)) in [("Old", year), ("Often", before), ("Often", before + 1), ("Often", before + 2), ("Often", before + 3), ("New", today)].into_iter().enumerate() {
+            let now = s(i as u64 * 100);
+            // the player shows the last cover for a moment
+            let t = |id| Track { title: format!("Song {i}"), ..with(name, id) };
+            m.follow(true, &t(9), now, day * 86400 + 100);
+            m.follow(true, &t(name.len() as u64), now + s(1), day * 86400 + 101);
+        }
+        m.put_down(s(900));
+        assert_eq!(std::fs::read_dir(dir.join("covers")).unwrap().count(), 3);
+        assert_eq!(m.wear(&song("x", "A", "Often")).map(|w| w.0), Some(shelf::handled(4)));
+        assert_eq!(m.wear(&song("x", "A", "New")), None);
+
+        // the next morning nothing plays yet
+        let (mut d, mut q) = (Deck::new(load(|_| None)), Quiet(today * 86400 + 50_000));
+        let mut m = Mine::open(dir.clone());
+        d.set[DIARY] = 1;
+        m.follow(true, &Track::default(), NOW, q.0);
+        assert!(m.lend(&mut d) && !m.lend(&mut d));
+        assert_eq!(d.out.as_ref().map(|o| (o.key, &*o.words)), Some((record(&song("x", "A", "Old")).unwrap(), "A year ago today")));
+        d.play(with("New", 3), NOW, &mut q);
+        assert!(d.out.is_none() && !m.lend(&mut d), "the present comes first");
+
+        // one from the crate stands there while another plays
+        m.command(DIARY_PAGE, &mut d, NOW, &mut q);
+        (d.set[BOOK], d.set[ORDER]) = (CRATE, shelf::DUSTY);
+        assert_eq!(m.on_show(&d.set, today).len(), 1);
+        m.command(TAKE, &mut d, NOW, &mut q);
+        assert_eq!(m.out().map(|d| (&*d.name, d.days)), Some(("Often", 4)));
+        assert!(m.find(FIND_SPOTIFY).unwrap().0.ends_with("A%20Often"));
+        assert!(m.lend(&mut d) && d.out.is_some());
+        m.command(EARLIER, &mut d, NOW, &mut q);
+        m.command(TAKE, &mut d, NOW, &mut q);
+        assert!(m.lend(&mut d) && d.out.is_none(), "and goes back");
+        m.command(MONTH + 8, &mut d, NOW, &mut q);
+        assert_eq!((d.set[BOOK], m.letter(today).0.len()), (LETTER, 1));
+        m.command(TAKE, &mut d, NOW, &mut q);
+        m.lend(&mut d);
+        m.turned(Page::Now);
+        assert!(m.lend(&mut d) && d.out.is_none(), "closing the page puts it away");
+
+        // covers go with the last day of their record
+        m.command(DIARY_PAGE, &mut d, NOW, &mut q);
+        d.set[BOOK] = 0;
+        m.command(FORGET_DAY, &mut d, NOW, &mut q);
+        m.command(FORGET_DAY, &mut d, NOW, &mut q);
+        assert_eq!((m.discs.as_ref().unwrap().len(), std::fs::read_dir(dir.join("covers")).unwrap().count()), (2, 2));
+        m.follow(false, &with("New", 3), NOW, q.0);
+        d.track = Track::default();
+        assert!(!m.lend(&mut d) && m.wear(&song("x", "A", "Often")).is_none(), "off is off");
+        m.command(FORGET_ALL, &mut d, NOW, &mut q);
+        m.command(FORGET_ALL, &mut d, NOW, &mut q);
+        assert_eq!(std::fs::read_dir(dir.join("covers")).unwrap().count(), 0);
         _ = std::fs::remove_dir_all(dir);
     }
 

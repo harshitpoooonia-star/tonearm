@@ -785,7 +785,7 @@ impl Media {
         let position = position.unwrap_or(if same { old.position } else { Duration::ZERO });
         // Players often announce the title first and the picture a moment later: keep the old sleeve until then.
         let (art, art_id) = if art.is_none() && same { (old.art.clone(), old.art_id) } else { (art, art_id) };
-        Some(Track { title, artist, album, words: String::new(), art_id, art, playing: self.playing(), position, length, loved: None })
+        Some(Track { title, artist, album, words: String::new(), art_id, art, playing: self.playing(), position, length, wear: None })
     }
 }
 
@@ -1281,7 +1281,7 @@ fn fill(c: HWND, i: &Item) {
             _ => {
                 if text_of(c) != i.text {
                     _ = SetWindowTextW(c, &HSTRING::from(i.text.replace('\n', "\r\n")));
-                    if i.kind == Kind::Symbol {
+                    if matches!(i.kind, Kind::Symbol | Kind::Image(_)) {
                         tip(app_window(), c, &i.text, TTM_UPDATETIPTEXTW);
                     }
                 }
@@ -1310,6 +1310,11 @@ fn make(h: HWND, n: usize, i: &Item) -> Result<()> {
     match i.kind {
         // only to look at
         Kind::Pane | Kind::Panel | Kind::Group => {}
+        // the words are for a screen reader, and for a sleeve without a cover
+        Kind::Image(_) => unsafe {
+            let c = add(w!("BUTTON"), &i.text, tab | group, i.at, id)?;
+            tip(h, c, &i.text, TTM_ADDTOOLW);
+        },
         // a switch between two looks, so that a screen reader says which one it is
         Kind::Symbol => unsafe {
             let c = add(w!("BUTTON"), &i.text, tab | group, i.at, id)?;
@@ -1491,7 +1496,7 @@ unsafe extern "system" fn on_window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             WM_COMMAND => {
                 if id == IDOK.0 as usize {
                     let f = GetFocus();
-                    let press = item_of(f).filter(|i| matches!(i.kind, Kind::Button | Kind::Primary | Kind::Symbol)).map(|_| f);
+                    let press = item_of(f).filter(|i| matches!(i.kind, Kind::Button | Kind::Primary | Kind::Symbol | Kind::Image(_))).map(|_| f);
                     let main = || SHOWN.with_borrow(|s| main_item(&s.items)).and_then(control_of);
                     if let Some(b) = press.or_else(main) {
                         send(b, BM_CLICK, 0, 0);
@@ -1764,8 +1769,7 @@ impl App {
             self.show();
         } else {
             // the app if it is there, else the web player, which Tonearm sees just as well
-            let app = unsafe { RegGetValueW(HKEY_CLASSES_ROOT, w!("spotify"), w!("URL Protocol"), RRF_RT_ANY, None, None, None).is_ok() };
-            Native.browse(if app { "spotify:" } else { "https://open.spotify.com" });
+            Native.browse(if has_spotify() { "spotify:" } else { "https://open.spotify.com" });
         }
     }
 
@@ -1858,7 +1862,7 @@ impl App {
             self.rebuild();
         }
         let (old, id, title) = (self.deck.track.art_id, t.art_id, t.title.clone());
-        t.loved = self.mine.loved(&t);
+        t.wear = self.mine.wear(&t);
         if (&t.title, &t.artist) != (&self.deck.track.title, &self.deck.track.artist) || t.art_id != 0 {
             self.failed = 0;
         }
@@ -1944,6 +1948,11 @@ impl App {
             }
             PHOTO => ask_for_photo(),
             HELP => self.help(),
+            FIND_SPOTIFY | FIND_APPLE => {
+                if let Some((app, web)) = self.mine.find(id) {
+                    Native.browse(if id == FIND_SPOTIFY && !has_spotify() { &web } else { &app });
+                }
+            }
             MINIMIZE => unsafe { _ = ShowWindow(app_window(), SW_MINIMIZE) },
             CLOSE => unsafe { _ = PostMessageW(Some(app_window()), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             SETTINGS | ROOMS | NOW => {
@@ -1986,6 +1995,11 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Something on this computer opens links to Spotify's app.
+fn has_spotify() -> bool {
+    unsafe { RegGetValueW(HKEY_CLASSES_ROOT, w!("spotify"), w!("URL Protocol"), RRF_RT_ANY, None, None, None).is_ok() }
 }
 
 /// Runs with the app borrowed; a message that arrives in the middle of another one waits its turn.

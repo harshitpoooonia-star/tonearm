@@ -8,7 +8,7 @@ impl Stage for Quiet {
         assert_eq!(r.back.bgra.len(), r.back.w * r.back.h * 4);
     }
     fn arm(&mut self, _: &Picture, _: bool) {}
-    fn letters(&mut self, _: &str, _: &str, _: f64) -> Vec<u8> {
+    fn letters(&mut self, _: &str, _: &str, _: f64, _: u8) -> Vec<u8> {
         vec![255; LYRIC_SIZE.0 * LYRIC_SIZE.1]
     }
     fn lyric(&mut self, _: Option<&Picture>) {}
@@ -18,7 +18,7 @@ impl Stage for Quiet {
 
 #[test]
 fn nothing_a_player_says_can_stop_the_app() {
-    let mut d = Deck::new([0, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0]);
+    let mut d = Deck::new(tonearm::settings::load(|k| match k { "AlbumLight" => Some(3), "Lyrics" => Some(2), _ => None }));
     let lengths = [0, 1, 210_000, u64::MAX / 2_000_000, u64::MAX];
     for (i, size) in [1usize, 2, 3, 7, 16, 95, 159, 161, 233, 300, 640, 1000].into_iter().enumerate() {
         for (j, grey) in [0u8, 255, 90].into_iter().enumerate() {

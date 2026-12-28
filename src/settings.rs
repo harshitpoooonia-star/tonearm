@@ -32,6 +32,13 @@ pub const FRAMING: usize = 12;
 pub const THEIR_SIZE: usize = 13;
 /// Snow in front of everything, down to the taskbar or the Dock.
 pub const SNOW: usize = 14;
+/// What the diary is open at.
+pub const BOOK: usize = 15;
+pub const CRATE: u8 = 1;
+pub const YEAR: u8 = 2;
+pub const LETTER: u8 = 3;
+/// How the crate is sorted. `shelf` has the options.
+pub const ORDER: usize = 16;
 /// The options of `LETTERING` that the drawing knows more about than a typeface.
 pub const HANDWRITTEN: u8 = 1;
 pub const NEON: u8 = 2;
@@ -42,7 +49,7 @@ pub const QUESTIONS: u8 = 2;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 15] = [
+pub const ROWS: [Row; 17] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "To find lyrics, sends title, artist and length of each track to lrclib.net, unless the player has them itself." },
@@ -59,6 +66,8 @@ pub const ROWS: [Row; 15] = [
     Row { key: "Framing", label: "View of the room", options: &["Whole room", "Closer", "Close-up"], default: 0, note: "" },
     Row { key: "Size", label: "Size on the desktop", options: &["Full", "Medium", "Small"], default: 0, note: "" },
     Row { key: "Snow", label: if cfg!(target_os = "macos") { "Snow around the Dock" } else { "Snow on the taskbar" }, options: ON_OFF, default: 0, note: "Falls while music plays and settles. Brush it away with the pointer." },
+    Row { key: "Book", label: "What to look at", options: &["Days", "Crate", "Year", "Letter"], default: 0, note: "" },
+    Row { key: "Order", label: "Sort the crate by", options: &["Latest", "Often", "Colour", "Dusty"], default: 0, note: "" },
 ];
 
 /// Saved once the introduction has been finished or skipped.
@@ -101,7 +110,7 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

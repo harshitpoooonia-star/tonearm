@@ -1,4 +1,6 @@
-//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|listen|side|over|evening|sleeve|diary|nodiary|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
+//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
+#[path = "seed.rs"]
+mod seed;
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 use std::time::Duration;
 use tonearm::{deck::Track, face::*, glass, light::*, mine::*, pages::*, side::Side, wear, room::*, scene::*, settings::*};
@@ -84,7 +86,7 @@ fn main() {
         "settings" => Page::Settings,
         "listen" | "side" | "over" | "evening" => Page::Listen,
         "sleeve" => Page::Sleeve,
-        "diary" | "nodiary" => Page::Diary,
+        "diary" | "crate" | "year" | "letter" | "nodiary" => Page::Diary,
         t if t.starts_with("tour") => Page::Tour(t[4..].parse().unwrap()),
         _ => Page::Now,
     };
@@ -97,7 +99,7 @@ fn main() {
     if name == "over" {
         side.as_mut().unwrap().over = Some(minute(23));
     }
-    (set[DIARY], set[WALL]) = ((name == "diary") as u8, (name == "listen") as u8);
+    (set[DIARY], set[WALL]) = ((matches!(name, "diary" | "crate" | "year" | "letter")) as u8, (name == "listen") as u8);
     let mut mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
     mine.day = 20_815;
     mine.back = Back::of(&track);
@@ -105,6 +107,19 @@ fn main() {
     mine.photo = has("photo").then(|| std::sync::Arc::new(tonearm::photo::Photo { w: 1, h: 1, rgb: vec![0; 3] }));
     let songs = [("Harvest Moon", "Neil Young", 3, 300), ("So What", "Miles Davis", 1, 540), ("Pink Moon", "Nick Drake", 5, 180), ("Clair de Lune", "Claude Debussy", 1, 310)];
     mine.plays = Some(songs.iter().enumerate().flat_map(|(i, &(t, a, n, seconds))| (0..n).map(move |j| Play { at: 20_815 * 86400 + 30_000 + i as u64 * 9_000 + j * 300, seconds, title: t.into(), artist: a.into(), album: t.into() })).collect());
+    if matches!(name, "crate" | "year" | "letter") {
+        // a year with every cover there is next to the first one
+        set[BOOK] = match name { "crate" => CRATE, "year" => YEAR, _ => LETTER };
+        set[ORDER] = num("order=");
+        let dir = std::env::temp_dir().join(format!("tonearm-shelf-{}", std::process::id()));
+        let plays = seed::year(&dir, 20_815);
+        let mut discs = tonearm::shelf::discs(&plays);
+        discs.iter_mut().for_each(|d| d.colour = tonearm::shelf::colour_of(&dir.join("covers"), d.key));
+        mine = Mine::open(dir);
+        mine.day = 20_815 - num("back=") as u64;
+        mine.chosen = Some(discs[1].key).filter(|_| has("out"));
+        (mine.plays, mine.discs) = (Some(plays), Some(discs));
+    }
     let items = page(p, &Facts {
         mac: has("mac"), set: &set, track: &track, at: std::time::Duration::from_secs(91),
         notice: has("notice").then(|| ("Press play in Spotify, Apple Music or any other player.".into(), "Open Spotify")),

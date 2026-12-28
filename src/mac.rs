@@ -648,11 +648,11 @@ static UPDATE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 impl App {
     fn play(&mut self, mut t: Track) {
-        t.loved = self.mine.loved(&t);
+        t.wear = self.mine.wear(&t);
         self.put_on(t);
     }
 
-    /// `loved` is about the sleeve that shows, which may still be the last one.
+    /// `wear` is about the sleeve that shows, which may still be the last one.
     fn put_on(&mut self, t: Track) {
         self.deck.play(t, clock(), &mut self.screen);
         self.hear();
@@ -1220,6 +1220,36 @@ impl Controller {
                 tile.addSubview(&l);
                 return tile;
             }
+            Kind::Image(key) => {
+                let (tile, b) = (NSView::initWithFrame(NSView::alloc(mtm), frame(i.at, PAD)), NSButton::new(mtm));
+                let picture = |value: usize| {
+                    let p = face(&Item { value, ..i.clone() }, Look::default(), &Mute, &[], 2.0, wish, false)?;
+                    Some(NSImage::initWithCGImage_size(NSImage::alloc(), &*image(&p)?, CGSize::new(p.w as f64 / 2.0, p.h as f64 / 2.0)))
+                };
+                b.setButtonType(NSButtonType::Toggle);
+                b.setBordered(false);
+                b.setImagePosition(NSCellImagePosition::ImageOnly);
+                b.setImage(picture(if i.value == PLAIN { PLAIN } else { 0 }).as_deref());
+                b.setAlternateImage(picture(if i.value == PLAIN { PLAIN } else { 1 }).as_deref());
+                b.setFrame(tile.bounds());
+                b.setTag(tag);
+                unsafe {
+                    b.setTarget(Some(self));
+                    b.setAction(Some(sel!(pressed:)));
+                }
+                tile.addSubview(&b);
+                if tonearm::shelf::picture(key).is_none() {
+                    // the name on a sleeve without a cover
+                    let l = NSTextField::wrappingLabelWithString(&NSString::from_str(&i.text), mtm);
+                    l.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+                    l.setTextColor(Some(&color(wish.ink)));
+                    l.setAlignment(NSTextAlignment::Center);
+                    l.setAccessibilityElement(false);
+                    l.setFrame(rect(PAD as f64 + 6.0, PAD as f64 + 8.0, i.at[2] as f64 - 12.0, i.at[3] as f64 - 16.0));
+                    tile.addSubview(&l);
+                }
+                return tile;
+            }
             Kind::Slider => {
                 let s = unsafe { NSSlider::sliderWithValue_minValue_maxValue_target_action(0.0, 0.0, NOTCHES as f64, Some(self), Some(sel!(pressed:)), mtm) };
                 s.setContinuous(false); // moves the needle when it is let go
@@ -1448,10 +1478,11 @@ impl Controller {
                 self.ivars().player.set(Some(p));
                 self.show(t, c);
                 if playing {
-                    break;
+                    return;
                 }
             }
         }
+        self.with(App::hear); // a silent player says nothing, and the diary has something to show then
     }
 
     /// The menus every Mac app has, and everything the window's symbols do. Without Edit, not even Command-V works.
@@ -1522,6 +1553,14 @@ impl Controller {
             }
             PHOTO => self.ask_for_photo(),
             HELP => self.help(),
+            FIND_SPOTIFY | FIND_APPLE => {
+                let to = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.mine.find(id));
+                if let Some((app, web)) = to
+                    && !std::process::Command::new("/usr/bin/open").arg(app).status().is_ok_and(|s| s.success())
+                {
+                    Native.browse(&web);
+                }
+            }
             SETTINGS | NOW | ROOMS => {
                 if !self.touring() {
                     self.turn_to(match id { NOW => Page::Now, ROOMS => Page::Rooms, _ => Page::Settings });
@@ -1705,7 +1744,7 @@ impl Controller {
     /// Plays a track with the old sleeve still up, until the new one has arrived.
     fn keep_sleeve(&self, mut t: Track) {
         self.with(|a| {
-            (t.art_id, t.art, t.loved) = (a.deck.track.art_id, a.deck.track.art.clone(), a.deck.track.loved);
+            (t.art_id, t.art, t.wear) = (a.deck.track.art_id, a.deck.track.art.clone(), a.deck.track.wear);
             a.put_on(t);
         });
     }
@@ -2012,6 +2051,7 @@ fn fill(v: &NSView, i: &Item) {
     // a switch and a card have their words next to them
     let parts = v.subviews();
     let (v, words) = match i.kind {
+        Kind::Image(_) => (parts.objectAtIndex(0), None),
         Kind::Check | Kind::Card(_) => (parts.objectAtIndex(0), parts.objectAtIndex(1).downcast::<NSTextField>().ok()),
         _ => (v.retain(), None),
     };
@@ -2034,6 +2074,11 @@ fn fill(v: &NSView, i: &Item) {
     } else if let Some(b) = v.downcast_ref::<NSButton>() {
         match i.kind {
             Kind::Card(_) => b.setState(on),
+            Kind::Image(_) => {
+                b.setState(on);
+                b.setToolTip(Some(&NSString::from_str(&i.text)));
+                b.setAccessibilityLabel(Some(&NSString::from_str(&i.text)));
+            }
             Kind::Symbol => {
                 let label = NSString::from_str(i.label());
                 if let Some(sym) = i.sym.filter(|_| b.image().is_none() || b.toolTip().is_none_or(|t| t != label)) {

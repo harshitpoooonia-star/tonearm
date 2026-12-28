@@ -65,6 +65,8 @@ pub enum Kind {
     Choice(usize),
     /// Something to pick by its picture, a number in `CARDS`. Value 1: chosen.
     Card(usize),
+    /// A picture from `shelf`, by its number there. The words are for a screen reader. Value 1: chosen, `PLAIN`: only the picture.
+    Image(u64),
     /// Where the needle is, `0..=NOTCHES`.
     Slider,
     /// One line to type in.
@@ -82,7 +84,7 @@ impl Kind {
             Kind::Title => (22.0, 28.0, true),
             Kind::Track => (13.0, 18.0, true),
             Kind::Heading => (13.0, 18.0, true),
-            Kind::Small | Kind::Line | Kind::Time | Kind::Card(_) => (12.0, 16.0, false),
+            Kind::Small | Kind::Line | Kind::Time | Kind::Card(_) | Kind::Image(_) => (12.0, 16.0, false),
             Kind::Primary => (13.0, 18.0, true),
             _ => (13.0, 18.0, false),
         }
@@ -118,6 +120,8 @@ impl Sym {
 }
 
 pub const NOTCHES: usize = 1000;
+/// An image without the shape of a sleeve.
+pub const PLAIN: usize = 2;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
@@ -609,12 +613,19 @@ mod tests {
         for n in [0, 1, 25] {
             mine.day = 20_815;
             mine.back = Back::of(&song).filter(|_| n > 0);
-            mine.plays = (n > 0).then(|| (0..n).map(|i| Play { at: 20_815 * 86400 + i * 300, seconds: 290, title: format!("{} {i}", song.title), artist: song.artist.clone(), album: String::new() }).collect());
+            mine.plays = Some((0..n).map(|i| Play { at: 20_815 * 86400 + i * 300, seconds: 290, title: format!("{} {i}", song.title), artist: song.artist.clone(), album: if i % 2 == 0 { format!("An album with a name that goes on, {i}") } else { String::new() } }).collect());
+            mine.discs = mine.plays.as_deref().map(crate::shelf::discs);
+            mine.chosen = mine.discs.iter().flatten().next().map(|d| d.key);
             for sure in [0, FORGET_DAY, FORGET_ALL] {
                 mine.sure = sure;
                 for on in 0..3 {
                     let mut set = load(|_| None);
                     (set[WALL], set[DIARY]) = (on, on.min(1));
+                    for book in 0..4 {
+                        (set[BOOK], set[ORDER]) = (book, on);
+                        let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: None, now: s(0), today: 20_816 };
+                        check(&format!("Diary {book} sorted {on} plays {n}"), page(Page::Diary, &f));
+                    }
                     for side in &sides {
                         for now in [s(60), s(1319), s(9000)] {
                             let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: side.as_ref(), now, today: 20_816 };

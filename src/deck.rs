@@ -6,7 +6,7 @@ use crate::room::*;
 use crate::scene::*;
 use crate::settings::*;
 use crate::side::Side;
-use crate::wear::{self, aged};
+use crate::wear::{self, Wear, aged};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,8 +38,8 @@ pub struct Track {
     /// Identifies the picture, so the same cover is never mixed twice.
     pub art_id: u64,
     pub art: Option<Art>,
-    /// The user loves the record in the picture. What makes its marks its own.
-    pub loved: Option<u64>,
+    /// How worn the record in the picture is.
+    pub wear: Option<Wear>,
     pub playing: bool,
     pub position: Duration,
     pub length: Duration,
@@ -143,7 +143,7 @@ pub fn wall((s, _, y): (f64, f64, f64)) -> [(f32, f32); 4] {
 }
 
 /// What a room was drawn from: the look, the cover, which picture of it, the pile.
-type Drawn = (Look, u64, (bool, Option<u64>, Option<usize>), Vec<u64>);
+type Drawn = (Look, u64, (bool, Option<Wear>, Option<usize>, Option<u64>), Vec<u64>);
 
 /// How long a player may take to do what it's asked.
 const SLOW: Duration = Duration::from_secs(5);
@@ -152,6 +152,21 @@ const HALF_HOUR: u64 = 1800;
 /// Pixels across a cover on the pile.
 const PILED: usize = 160;
 const SWING: Duration = Duration::from_millis(60);
+
+/// A record that stands on the stand without playing.
+pub struct Out {
+    pub key: u64,
+    /// For the wall, while nothing plays.
+    pub words: String,
+    art: Art,
+    glow: Glow,
+}
+
+impl Out {
+    pub fn new(key: u64, art: &Art, wear: Option<Wear>, words: &str) -> Out {
+        Out { key, words: words.into(), glow: glow(art), art: wear.map_or_else(|| art.clone(), |w| aged(art, w)) }
+    }
+}
 
 pub struct Deck {
     pub set: Values,
@@ -176,13 +191,14 @@ pub struct Deck {
     covered: bool,
     spinning: bool,
     /// The sleeve with its marks, and which one it is.
-    worn: Option<(Art, u64, bool)>,
+    worn: Option<(Art, Wear, bool)>,
     /// Time set aside, while it runs and until the music goes on.
     pub side: Option<Side>,
     /// The user's own words for the wall.
     pub words: String,
     /// The user's photo for the frame, if there is one.
     pub photo: Option<Arc<Photo>>,
+    pub out: Option<Out>,
     /// The question about lyrics is still out.
     waiting: bool,
     day: u8,
@@ -246,6 +262,7 @@ impl Deck {
             side: None,
             words: String::new(),
             photo: None,
+            out: None,
             waiting: false,
             day: 0,
             dim: 0,
@@ -310,6 +327,9 @@ impl Deck {
             self.played = false;
             self.sharp = None;
         }
+        if !track.title.is_empty() {
+            self.out.take_if(|o| !o.words.is_empty()); // the present comes first
+        }
         self.played |= track.playing;
         self.track = track;
         self.seen = now;
@@ -341,11 +361,13 @@ impl Deck {
         self.look_at_the_clock(now, stage);
         self.wear();
         let pile = if self.shown()[PILE_ON] == 1 { &self.pile[..] } else { &[] };
-        let want = (self.look(), self.track.art_id, (self.sharp.is_some(), self.track.loved, self.photo.as_ref().map(|p| Arc::as_ptr(p) as usize)), pile.iter().map(|p| p.0).collect());
+        let want = (self.look(), self.track.art_id, (self.sharp.is_some(), self.track.wear, self.photo.as_ref().map(|p| Arc::as_ptr(p) as usize), self.out.as_ref().map(|o| o.key)), pile.iter().map(|p| p.0).collect());
         if self.drawn.as_ref() != Some(&want) {
             let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
-            let sleeve = self.worn.as_ref().map(|w| &w.0).or(self.sharp.as_ref());
-            let room = render_room(self.track.art.as_ref(), sleeve, self.glow.as_ref(), want.0, &covers, self.photo.as_deref());
+            let out = self.out.as_ref();
+            let sleeve = out.map(|o| &o.art).or(self.worn.as_ref().map(|w| &w.0)).or(self.sharp.as_ref());
+            let glow = out.map(|o| &o.glow).or(self.glow.as_ref());
+            let room = render_room(self.track.art.as_ref().or(out.map(|o| &o.art)), sleeve, glow, want.0, &covers, self.photo.as_deref());
             stage.room(&room);
             (self.mix, self.ink) = (room.mix, room.ink);
             self.drawn = Some(want);
@@ -354,11 +376,11 @@ impl Deck {
         self.tick(now, stage);
     }
 
-    /// Gives a loved record its marks, once.
+    /// Gives a worn record its marks, once.
     fn wear(&mut self) {
-        let Some(seed) = self.track.loved else { return self.worn = None };
-        if self.worn.as_ref().is_none_or(|w| (w.1, w.2) != (seed, self.sharp.is_some())) {
-            self.worn = self.sharp.as_ref().or(self.track.art.as_ref()).map(|a| (aged(a, (wear::LOVED, seed)), seed, self.sharp.is_some()));
+        let Some(wear) = self.track.wear else { return self.worn = None };
+        if self.worn.as_ref().is_none_or(|w| (w.1, w.2) != (wear, self.sharp.is_some())) {
+            self.worn = self.sharp.as_ref().or(self.track.art.as_ref()).map(|a| (aged(a, wear), wear, self.sharp.is_some()));
         }
     }
 
@@ -468,6 +490,7 @@ impl Deck {
         let (line, next, until) = match &self.side {
             Some(s) if s.over.is_none() && !s.purpose.trim().is_empty() => (s.purpose.trim(), "", None),
             Some(Side { over: Some(_), letter: Some(l), .. }) => (&*format!("Side {l} is over"), "", None),
+            _ if self.track.title.is_empty() && self.out.as_ref().is_some_and(|o| !o.words.is_empty()) => (self.out.as_ref().map_or("", |o| &o.words), "", None),
             _ if mode > 0 && !self.lines.is_empty() => lyrics::at(&self.lines, t),
             _ if mode > 0 && self.waiting => ("", "", None), // or they would flash by before the lyrics
             _ => match self.shown()[WALL] {
@@ -583,7 +606,7 @@ mod tests {
         }
     }
 
-    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {
@@ -593,7 +616,7 @@ mod tests {
             words: String::new(),
             art_id: id,
             art: Some(Art { size: 32, rgb: [200, 40, 60].repeat(32 * 32) }),
-            loved: None,
+            wear: None,
             playing: true,
             position: Duration::ZERO,
             length: Duration::from_secs(210),
@@ -845,11 +868,11 @@ mod tests {
     #[test]
     fn a_loved_record_keeps_its_marks_on_the_pile() {
         let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
-        d.play(Track { loved: Some(5), ..song(1) }, now, &mut s);
+        d.play(Track { wear: Some((wear::LOVED, 5)), ..song(1) }, now, &mut s);
         d.play(song(2), now, &mut s);
         assert!(d.pile[0].1.rgb != song(1).art.unwrap().rgb && d.worn.is_none());
         let rooms = s.rooms;
-        d.track.loved = Some(6);
+        d.track.wear = Some((wear::LOVED, 6));
         d.refresh(now, &mut s);
         assert!(d.worn.is_some() && s.rooms == rooms + 1);
     }

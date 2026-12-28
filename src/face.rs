@@ -81,14 +81,14 @@ impl Canvas {
         let [x, y, w, h] = b;
         for py in y as usize..((y + h) as usize).min(self.h) {
             for px in x as usize..((x + w) as usize).min(self.w) {
-                let mut sum = [0f32; 3];
+                let mut sum = [0f32; 4];
                 for s in 0..9 {
                     let at = |o: usize, from: f32, size: f32, n: usize, s: i32| (((o as f32 + (s as f32 + 0.5) / 3.0 - from) / size * n as f32) as usize).min(n - 1);
                     let i = at(py, y, h, p.h, s / 3) * p.w + at(px, x, w, p.w, s % 3);
-                    (0..3).for_each(|c| sum[c] += p.bgra[i * 4 + 2 - c] as f32 / 2295.0);
+                    (0..4).for_each(|c| sum[c] += p.bgra[i * 4 + [2, 1, 0, 3][c]] as f32 / 2295.0);
                 }
                 let a = (0.5 - edge(b, r, px as f32 + 0.5, py as f32 + 0.5)).clamp(0.0, 1.0);
-                self.px[py * self.w + px] = [sum[0] * a, sum[1] * a, sum[2] * a, a];
+                self.px[py * self.w + px] = sum.map(|v| v * a);
             }
         }
     }
@@ -234,6 +234,26 @@ pub fn face(i: &Item, state: State, l: &impl Letters, cards: &[Picture], k: f64,
             c.words(l, [pad, pad + h - name + 2.0 * k, w, name - 2.0 * k], &Words { side: 0.5, bold: on, ..words }, ink, 1.0, false);
             if state.focus.is_some() {
                 ring(&mut c, b, 12.0 * k);
+            }
+        }
+        Kind::Image(key) => {
+            let r = if i.value == PLAIN { 0.0 } else { 3.0 * k };
+            if let Some(p) = crate::shelf::picture(key) {
+                c.picture(&p, all, r);
+            } else {
+                c.round(all, r, 0xA89274, 0.55, None);
+                c.words(l, inset(all, 6.0 * k), &Words { side: 0.5, wrap: true, ..words }, ink, 1.0, true);
+            }
+            if lift(0) > 0.0 {
+                c.round(all, r.max(4.0 * k), 0xFFFFFF, lift(0), None);
+            }
+            if on {
+                ring(&mut c, all, r);
+            } else if wish.edges {
+                rim(&mut c, all, r);
+            }
+            if state.focus.is_some() {
+                c.round(inset(all, -3.0 * k), r + 3.0 * k, ink, 1.0, Some(2.0 * k));
             }
         }
         Kind::Slider => {

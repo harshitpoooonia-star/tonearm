@@ -2,6 +2,7 @@
 use crate::mine::*;
 use crate::pages::*;
 use crate::settings::*;
+use crate::shelf::{self, hours};
 
 const X: i32 = PANEL_IN[0];
 const Y: i32 = PANEL_IN[1];
@@ -88,8 +89,8 @@ pub fn diary(l: &mut List, f: &Facts) {
     let m = f.mine;
     let sure = |id: usize, text: &'static str| if m.sure == id { "Yes, Delete" } else { text };
     if f.set[DIARY] == 0 {
-        l.say(Kind::Body, [X, Y, W, 72], "It's off, so nothing you play is written down. Switched on, it keeps what you played and when, and a line about each day.");
-        l.say(Kind::Small, [X, 196, W, 48], "It stays in one file on this computer. Anyone who uses your account here could open it.");
+        l.say(Kind::Body, [X, Y, W, 72], "It's off, so nothing you play is written down. Switched on, it keeps what you played and when, small copies of the covers, and a line about each day.");
+        l.say(Kind::Small, [X, 196, W, 48], "It stays in one folder on this computer. Anyone who uses your account here could open it.");
         l.add(FLIP + DIARY, Kind::Primary, [X, 248, W, 32], "Switch the Diary On", 0);
         if m.kept() {
             l.say(Kind::Heading, [X, 328, W, 18], "From before");
@@ -98,30 +99,143 @@ pub fn diary(l: &mut List, f: &Facts) {
         }
         return;
     }
+    l.add(choice(BOOK, 0), Kind::Choice(BOOK), [X, Y, W, 30], ROWS[BOOK].label, f.set[BOOK] as usize);
+    match f.set[BOOK] {
+        CRATE => return records(l, f),
+        YEAR => return year(l, f),
+        LETTER => return letter(l, f),
+        _ => {}
+    }
     let plays = m.plays.as_deref().unwrap_or_default();
     let (songs, seconds) = plays.iter().filter(|p| p.day() == m.day).fold((0, 0), |(n, s), p| (n + 1, s + p.seconds));
-    l.say(Kind::Heading, [X, Y, W - 80, 18], date(m.day));
-    let time = if seconds < 5400 { plural(seconds.div_ceil(60), "minute") } else { format!("{:.1} hours", seconds as f64 / 3600.0) };
-    l.say(Kind::Small, [X, 136, W - 80, 16], if songs == 0 { "Nothing written down".into() } else { format!("{}, {time}", plural(songs, "song")) });
-    for (id, sym, text, x) in [(EARLIER, Sym::Back, "Earlier Day", X + W - 68), (LATER, Sym::Forward, "Later Day", X + W - 32)] {
-        l.symbol(id, sym, [x, 118, 32, 32], text, false).live = m.next_day(id == LATER, f.today).is_some();
-    }
+    head(l, f, date(m.day), if songs == 0 { "Nothing written down".into() } else { format!("{}, {}", plural(songs, "song"), hours(seconds)) }, ["Earlier Day", "Later Day"]);
     let rows = rows(plays, m.day);
-    // shortcut: the last twelve of a day, a list that scrolls when someone misses the rest
-    let hidden = rows.len().saturating_sub(12);
+    // shortcut: the last ten of a day, a list that scrolls when someone misses the rest
+    let hidden = rows.len().saturating_sub(10);
     for (i, (time, what)) in rows[hidden..].iter().enumerate() {
-        let y = 168 + i as i32 * 23;
+        let y = 210 + i as i32 * 23;
         l.say(Kind::Small, [X, y, 40, 16], time.clone());
         l.say(Kind::Line, [X + 46, y, W - 46, 16], what.clone());
     }
     if songs == 0 {
-        l.say(Kind::Small, [X, 168, W, 32], "A song counts once it has played for half a minute.");
+        l.say(Kind::Small, [X, 210, W, 32], "A song counts once it has played for half a minute.");
     } else if hidden > 0 {
-        l.say(Kind::Small, [X, 446, W, 16], format!("and {} before that", plural(hidden as u64, "record")));
+        l.say(Kind::Small, [X, 444, W, 16], format!("and {} before that", plural(hidden as u64, "record")));
     }
     l.say(Kind::Heading, [X, 474, W, 18], "A line about this day");
     l.add(DAY_LINE, Kind::Note, [X, 498, W, 88], m.line(), 0).name = "A line about this day";
     let some = songs > 0 || !m.line().trim().is_empty();
     l.add(FORGET_DAY, Kind::Button, [X, 600, 136, 32], sure(FORGET_DAY, "Delete This Day"), 0).live = some;
     l.add(FORGET_ALL, Kind::Button, [X + 144, 600, 136, 32], sure(FORGET_ALL, "Delete All"), 0).live = m.kept();
+}
+
+/// What the open part of the diary is about, and the way to the one before and after it.
+fn head(l: &mut List, f: &Facts, title: String, about: String, turn: [&str; 2]) {
+    l.say(Kind::Heading, [X, 158, W - 80, 18], title);
+    l.say(Kind::Small, [X, 178, W - 80, 16], about);
+    arrows(l, 160, turn, [false, true].map(|later| f.mine.next_day(later, f.set[BOOK], f.today).is_some()));
+}
+
+fn arrows(l: &mut List, y: i32, turn: [&str; 2], live: [bool; 2]) {
+    l.symbol(EARLIER, Sym::Back, [X + W - 68, y, 32, 32], turn[0], false).live = live[0];
+    l.symbol(LATER, Sym::Forward, [X + W - 32, y, 32, 32], turn[1], false).live = live[1];
+}
+
+fn short(day: u64) -> String {
+    let d = date(day);
+    format!("{} {}", d.split_once(", ").map_or(&*d, |d| d.1), crate::log::civil(day).0)
+}
+
+fn cover(l: &mut List, f: &Facts, n: usize, at: [i32; 4], d: &shelf::Disc) {
+    f.mine.picture(d.key);
+    let text = if d.artist.is_empty() { d.name.clone() } else { format!("{}, {}", d.name, d.artist) };
+    l.add(TAKE + n, Kind::Image(d.key), at, text, (f.mine.chosen == Some(d.key)) as usize);
+}
+
+fn records(l: &mut List, f: &Facts) {
+    let m = f.mine;
+    l.add(choice(ORDER, 0), Kind::Choice(ORDER), [X, 154, W, 28], ROWS[ORDER].label, f.set[ORDER] as usize);
+    let (all, leaf) = m.sorted(f.set[ORDER], f.today);
+    if all.is_empty() {
+        let why = if m.discs.as_ref().is_some_and(|d| !d.is_empty()) {
+            "Nothing has gathered dust. A record you played on three days or more turns up here after two months without it."
+        } else {
+            "The crate is still empty. A record arrives once one of its songs has played for half a minute."
+        };
+        return l.say(Kind::Body, [X, 206, W, 72], why);
+    }
+    for (i, d) in all.iter().skip(leaf * NINE).take(NINE).enumerate() {
+        let n = i as i32;
+        cover(l, f, i, [X + n % 3 * 96, 196 + n / 3 * 96, 88, 88], d);
+    }
+    let from = leaf * NINE + 1;
+    l.say(Kind::Small, [X, 490, W - 80, 16], if all.len() <= NINE { plural(all.len() as u64, "record") } else { format!("{from} to {} of {} records", (from + NINE - 1).min(all.len()), all.len()) });
+    arrows(l, 482, ["Previous Page", "Next Page"], [leaf > 0, (leaf + 1) * NINE < all.len()]);
+    let Some(d) = m.out() else {
+        return l.say(Kind::Small, [X, 526, W, 48], "Take one out. It stands in the room in its own light, and whatever is playing plays on.");
+    };
+    l.say(Kind::Track, [X, 520, W, 18], d.name.clone());
+    l.say(Kind::Line, [X, 539, W, 16], d.artist.clone());
+    l.say(Kind::Line, [X, 558, W, 16], if d.days == 1 { format!("Once, on {}", short(d.last)) } else { format!("On {} days, last on {}", d.days, short(d.last)) });
+    l.say(Kind::Small, [X, 582, W, 16], "Look for it in");
+    l.add(FIND_SPOTIFY, Kind::Button, [X, 602, 136, 32], "Spotify", 0).name = "Look for it in Spotify";
+    l.add(FIND_APPLE, Kind::Button, [X + 144, 602, 136, 32], "Apple Music", 0).name = "Look for it in Apple Music";
+}
+
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+fn year(l: &mut List, f: &Facts) {
+    let (m, y) = (f.mine, crate::log::civil(f.mine.day).0);
+    let colours = m.colours();
+    head(l, f, y.to_string(), format!("{} with music", plural(colours.range(m.span(YEAR)).count() as u64, "day")), ["Earlier Year", "Later Year"]);
+    for (i, name) in MONTHS.iter().enumerate() {
+        let days = shelf::month(y, i as u64 + 1);
+        let (n, w) = (i as i32, shelf::MONTH.0);
+        let (left, top) = (X + n % 3 * (w + 14), 206 + n / 3 * 99);
+        l.say(Kind::Small, [left, top, w, 16], *name);
+        let songs = plural(colours.range(days.clone()).count() as u64, "day");
+        let picture = shelf::calendar(days.clone(), colours, f.today);
+        l.add(MONTH + i, Kind::Image(picture), [left, top + 18, w, shelf::MONTH.1], format!("{name}: {songs} with music"), PLAIN).live = days.start <= f.today;
+    }
+    l.say(Kind::Small, [X, 604, W, 32], "A day has the colour of the record that played longest. Open a month to read its letter.");
+}
+
+/// How many lines these words take, rather one too many: the list is made before anyone has drawn a letter.
+fn lines(text: &str, wide: f32) -> i32 {
+    let of = |c: char| match c {
+        'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | '.' | ',' | ':' | ' ' | '\'' | '(' | ')' => 4.6,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' | '…' => 13.0,
+        'A'..='Z' | '&' => 10.0,
+        c if c > '\u{2E80}' => 14.0,
+        _ => 8.1,
+    };
+    let (mut n, mut x) = (1, 0.0);
+    for word in text.split(' ') {
+        let w: f32 = word.chars().map(of).sum();
+        if x > 0.0 && x + w > wide {
+            (n, x) = (n + 1, 0.0);
+        }
+        n += (w / wide) as i32; // a word longer than a line
+        x += w + 4.6;
+    }
+    n
+}
+
+fn letter(l: &mut List, f: &Facts) {
+    let m = f.mine;
+    let (y, month, _) = crate::log::civil(m.day);
+    let (top, text) = m.letter(f.today);
+    head(l, f, format!("{} {y}", MONTHS[month as usize - 1]), "A letter from your diary".into(), ["Earlier Month", "Later Month"]);
+    for (i, d) in top.iter().enumerate() {
+        cover(l, f, i, [X + i as i32 * 96, 208, 88, 88], d);
+    }
+    let mut y = if top.is_empty() { 208 } else { 312 };
+    for t in text {
+        let h = lines(t, W as f32) * 18;
+        if y + h > Y + 527 {
+            break; // the most telling come first
+        }
+        l.say(Kind::Body, [X, y, W, h], t.clone());
+        y += h + 9;
+    }
 }

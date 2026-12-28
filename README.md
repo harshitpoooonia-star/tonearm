@@ -76,7 +76,13 @@ Both of these are off until you switch them on:
 - **Winding down.** Half an hour in which the room goes dark, and then the music stops.
 - **A room that follows your day**, from the first light to the last, if you like. By your computer's clock.
 - **Your own words on the wall**, or a quiet question for each song.
-- **A listening diary, off by default.** What you played on a day, and a line about it.
+- **A listening diary, off by default.** What you played on a day, and a line about it. Once it's on, it also gives you:
+  - **The crate.** Every record you have played. Sort them by colour, or see which ones gather dust. Take one out and it
+    stands in the room in its own light, with buttons that look for it in Spotify or Apple Music.
+  - **On this day.** While nothing plays, a record from a year ago today stands in the room, or one from a month or a week ago.
+  - **A year in colour.** Every day has the colour of the record that played longest.
+  - **A letter for each month,** written on your computer from nothing but the diary.
+  - **Records that wear.** The more days you play one, the more its sleeve shows it.
 - **Works with** any Windows player that shows up in the system media controls, and with Spotify and Apple Music on the Mac.
 
 | On macOS | On Windows |
@@ -85,9 +91,10 @@ Both of these are off until you switch them on:
 
 ## Privacy
 
-No account needed and no telemetry. Sleeve notes, your words and the diary stay in two files on your computer
+No account needed and no telemetry. Sleeve notes, your words and the diary stay in a few files on your computer
 (`%LOCALAPPDATA%\Tonearm` or `~/Library/Application Support/Tonearm`). The diary is off until you switch it on, nothing you
-play is written down while it is off, and switching it off offers to delete what it has. The notes carry no names of records.
+play is written down while it is off, and switching it off offers to delete what it has. The diary also keeps small copies
+of the covers, which go when the diary goes. The notes carry no names of records.
 
 Tonearm goes online only for:
 
@@ -146,6 +153,7 @@ Measured by CI on build machines with a small display and a test track playing:
 | `src/deck.rs` | When to wake, tested with a fake player |
 | `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
 | `src/mine.rs`, `src/panels.rs` | Sleeve notes, loved records, words for the wall and the diary; their pages |
+| `src/shelf.rs` | What a diary adds up to: records, kept covers, the year, the letter |
 | `src/snow.rs` | The flakes, and a drift that grows and can be brushed away |
 | `src/photo.rs` | The frame on the wall and the light on it |
 | `src/side.rs`, `src/wear.rs` | Time set aside for music; how a sleeve ages |
