@@ -279,7 +279,7 @@ def upright(k):
     link(tc.outputs["Object"], mp.inputs[0]); link(mp.outputs[0], no.inputs["Vector"]); link(no.outputs[0], bu.inputs["Height"]); link(bu.outputs[0], b.inputs["Normal"])
     shell = pick(k, k.wood("shell", (.05, .02, .009), (.26, .12, .05), 4., rough=.4, coat=.2), k.wood("shell", (.36, .215, .11), (.66, .47, .29), 4., rough=.5, coat=.1), mat("shell", (.012, .012, .013), .3, coat=.5))
     satin = mat("satin", (.62, .60, .57), .45, .5); smoke = mat("smoke", (.010, .010, .012), .10, coat=1.); steel = mat("steel", (.72, .71, .70), .18, 1.)
-    lit = k.emitter("dial", (1., .33, .05), 7.); beam = k.emitter("beam", (1., .46, .12), 90.)
+    lit = k.emitter("dial", (1., .33, .05), 2.); beam = k.emitter("beam", (1., .46, .12), 14.)
 
     WIDE, TALL, DEEP = .400, .372, .046
     root = group(k, Matrix.Translation((0, .030, .020)) @ Matrix.Rotation(math.radians(-11), 4, "X"))

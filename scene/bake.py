@@ -123,8 +123,9 @@ def bake_player(room, src, dst):
 
     body = clean(f"{src}/base.exr")
     frames = [clean(f"{src}/arm{i:02d}.exr") for i in range(geo["poses"])]
-    # what the brightest pixels are worth, so nothing clips but a lamp seen directly
-    peak = {g: float(min(4., max(np.percentile(l[g], 99.97) for l in [body] + frames))) for g in GROUPS}
+    # what the brightest pixels are worth, so nothing clips but a lamp seen directly. A light on the arm may clip too:
+    # one bright dot must not cost the whole room its fine tones.
+    peak = {g: float(min(4., np.percentile(body[g], 99.97))) for g in GROUPS}
     lights(body, peak, dst)
     save(objects(Image.fromarray((alpha(f"{src}/mask.exr") * 255).round().astype(np.uint8))), f"{dst}/mask", 90)
 

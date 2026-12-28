@@ -11,7 +11,7 @@ jobs:
       max-parallel: 9
       matrix:
         room: [night, morning, bar]
-        player: [horn, glass, upright]
+        player: [upright]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env: { S: "${{ matrix.room }}+${{ matrix.player }}" }
