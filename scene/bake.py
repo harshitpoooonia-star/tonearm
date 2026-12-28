@@ -120,13 +120,13 @@ def bake_player(room, src, dst):
 
     def changed(a, b):
         """Where the eye would see a against b: by how much of its own light a place gains or loses."""
-        soft = lambda x: blur(blur(x.mean(-1), 3), 3)
-        d = sum(np.abs(soft(a[g] - b[g])) for g in GROUPS) / (sum(soft(b[g]) for g in GROUPS) + .01)
+        soft = lambda x: blur(blur(x.mean(-1), 4), 4)
+        d = sum(np.abs(soft(a[g] - b[g])) for g in GROUPS) / (sum(soft(b[g]) for g in GROUPS) + .03)   # in the dark the denoiser differs more than the shadows do
         h, w = d.shape
         edge = np.minimum(np.minimum.outer(np.arange(h), np.arange(w)), np.minimum.outer(np.arange(h)[::-1], np.arange(w)[::-1]))
-        w = Image.fromarray(np.clip((d - .025) / .06, 0, 1).astype(np.float32))
+        w = Image.fromarray(np.clip((d - .03) / .06, 0, 1).astype(np.float32))
         w = np.asarray(w.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9)))   # no seam between a part and its shadow
-        return w * np.clip(edge / 16, 0, 1)   # and it fades out before the render's edge
+        return blur(w, 2) * np.clip(edge / 16, 0, 1)   # and it fades out before the render's edge
 
     body = clean(f"{src}/base.exr")
     frames = [clean(f"{src}/arm{i:02d}.exr") for i in range(geo["poses"])]
@@ -160,7 +160,7 @@ def bake_player(room, src, dst):
         near = np.asarray(Image.fromarray((keep > 0).astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(25)))[..., None] > 0
         light = {g: np.where(near, light[g], light[g][near[..., 0]].mean(0)) for g in GROUPS}   # nobody sees the rest, so it may cost nothing
         extra = (np.stack([np.where(near[..., 0], solid, 0), keep, np.zeros_like(keep)], -1) * 255).round().astype(np.uint8)
-        save(strip(light, extra, peak), f"{dst}/arm{i:02d}", 88)
+        save(strip(light, extra, peak), f"{dst}/arm{i:02d}", 86)
     tip(src, geo, f"{dst}/spindle.a8")
     note(dst, geo, peak)
 
