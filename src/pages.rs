@@ -454,7 +454,7 @@ fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
     let time = |t: Duration| if known { minutes(t) } else { String::new() };
     l.say(Kind::Time, [x + 352, 621, 48, 16], time(f.at.min(t.length)));
     let done = if known { (f.at.as_secs_f64() / t.length.as_secs_f64()).min(1.0) } else { 0.0 };
-    let s = l.add(SEEK, Kind::Slider, [x + 408, 617, 136, 24], "", (done * NOTCHES as f64) as usize);
+    let s = l.add(SEEK, Kind::Slider, [x + 408, 617, 136, 24], "", (done * NOTCHES as f64) as usize / 8 * 8); // a point at a time: drawing less than that costs and doesn't show
     (s.live, s.name) = (known, "Position in the track");
     l.say(Kind::Time, [x + 548, 621, 48, 16], time(t.length));
     l.symbol(if p == Page::Sleeve { NOW } else { SLEEVE }, Sym::Write, [x + 610, 611, 36, 36], "Sleeve Notes", p == Page::Sleeve || f.mine.has_note(t)).live = mine::record(t).is_some();
