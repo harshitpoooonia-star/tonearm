@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn arm_moves_from_lead_in_to_the_last_groove() {
-        for p in &MACHINES {
+        for p in MACHINES {
             assert_eq!((p.pose_at(-1.0), p.pose_at(1.0)), (p.lead_in, p.poses - 1));
             assert!(p.pose_at(f32::NAN) < p.poses && p.arms.iter().all(|a| a.len() == p.poses));
         }

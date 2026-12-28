@@ -20,7 +20,7 @@ pub static PILES: [[Pic; 5]; SCENES] = [
     [pic!("morning/pile00.jpg"), pic!("morning/pile01.jpg"), pic!("morning/pile02.jpg"), pic!("morning/pile03.jpg"), pic!("morning/pile04.jpg")],
     [pic!("bar/pile00.jpg"), pic!("bar/pile01.jpg"), pic!("bar/pile02.jpg"), pic!("bar/pile03.jpg"), pic!("bar/pile04.jpg")],
 ];
-pub static MACHINES: [Machine; 6] = [
+pub static MACHINES: &[Machine] = &[
     // classic
     Machine {
         lights: [
@@ -50,6 +50,7 @@ pub static MACHINES: [Machine; 6] = [
         spindle_a: include_bytes!("../assets/spindle.a8"),
     },
     // horn
+    #[cfg(not(target_arch = "wasm32"))]
     Machine {
         lights: [
     [pic!("night/horn/lamp.jpg"), pic!("night/horn/room.jpg"), pic!("night/horn/c0.jpg"), pic!("night/horn/c1.jpg"), pic!("night/horn/c2.jpg"), pic!("night/horn/c3.jpg"), pic!("night/horn/wl.jpg"), pic!("night/horn/wr.jpg")],
@@ -78,6 +79,7 @@ pub static MACHINES: [Machine; 6] = [
         spindle_a: include_bytes!("../assets/night/horn/spindle.a8"),
     },
     // glass
+    #[cfg(not(target_arch = "wasm32"))]
     Machine {
         lights: [
     [pic!("night/glass/lamp.jpg"), pic!("night/glass/room.jpg"), pic!("night/glass/c0.jpg"), pic!("night/glass/c1.jpg"), pic!("night/glass/c2.jpg"), pic!("night/glass/c3.jpg"), pic!("night/glass/wl.jpg"), pic!("night/glass/wr.jpg")],
@@ -106,6 +108,7 @@ pub static MACHINES: [Machine; 6] = [
         spindle_a: include_bytes!("../assets/night/glass/spindle.a8"),
     },
     // upright
+    #[cfg(not(target_arch = "wasm32"))]
     Machine {
         lights: [
     [pic!("night/upright/lamp.jpg"), pic!("night/upright/room.jpg"), pic!("night/upright/c0.jpg"), pic!("night/upright/c1.jpg"), pic!("night/upright/c2.jpg"), pic!("night/upright/c3.jpg"), pic!("night/upright/wl.jpg"), pic!("night/upright/wr.jpg")],
@@ -134,6 +137,7 @@ pub static MACHINES: [Machine; 6] = [
         spindle_a: include_bytes!("../assets/night/upright/spindle.a8"),
     },
     // club
+    #[cfg(not(target_arch = "wasm32"))]
     Machine {
         lights: [
     [pic!("night/club/lamp.jpg"), pic!("night/club/room.jpg"), pic!("night/club/c0.jpg"), pic!("night/club/c1.jpg"), pic!("night/club/c2.jpg"), pic!("night/club/c3.jpg"), pic!("night/club/wl.jpg"), pic!("night/club/wr.jpg")],
@@ -162,6 +166,7 @@ pub static MACHINES: [Machine; 6] = [
         spindle_a: include_bytes!("../assets/night/club/spindle.a8"),
     },
     // suitcase
+    #[cfg(not(target_arch = "wasm32"))]
     Machine {
         lights: [
     [pic!("night/suitcase/lamp.jpg"), pic!("night/suitcase/room.jpg"), pic!("night/suitcase/c0.jpg"), pic!("night/suitcase/c1.jpg"), pic!("night/suitcase/c2.jpg"), pic!("night/suitcase/c3.jpg"), pic!("night/suitcase/wl.jpg"), pic!("night/suitcase/wr.jpg")],

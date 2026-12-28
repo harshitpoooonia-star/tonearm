@@ -895,7 +895,7 @@ mod tests {
     fn clicks_land_on_the_right_things() {
         let mid = |q: [(f32, f32); 4]| project(&square_to_quad(&q), 0.5, 0.5);
         let s = mid(SLEEVE);
-        for p in &MACHINES {
+        for p in MACHINES {
             let r = mid(p.record);
             assert_eq!(touch(p, r.0, r.1), Some(Touch::PlayPause));
             assert_eq!(touch(p, s.0, s.1), Some(Touch::Next));

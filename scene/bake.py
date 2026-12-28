@@ -198,8 +198,9 @@ def write(assets, rs):
         g = baked("night", name)["geo"]
         first = name == "classic"
         at = lambda n: n if first else f"{n}/{name}"
+        # the page in the browser has only the classic one, so as not to load them all
         return f"""    // {name}
-    Machine {{
+{"" if first else '    #[cfg(not(target_arch = "wasm32"))]'+chr(10)}    Machine {{
         lights: {each(lambda n: arr(f"{at(n)}/{l}" for l in GROUPS))},
         masks: {arr(f"{at(n)}/mask" for n in ROOMS)},
         cut: {"false" if first else "true"},
@@ -239,7 +240,7 @@ pub const PILE_FOOT: [[(f32, f32); 4]; {piles}] = [{", ".join(map(q, geo["pile_f
 pub const LYRIC_SIZE: (usize, usize) = (1040, 460);
 pub const LAMP: [(f32, f32); 2] = {q(geo["hit_lamp"])};
 pub static PILES: [[Pic; {piles}]; SCENES] = {each(lambda n: arr(f"{n}/pile{i:02d}" for i in range(piles)))};
-pub static MACHINES: [Machine; {len(ready)}] = [
+pub static MACHINES: &[Machine] = &[
 {"".join(map(player, ready))}];
 """)
 
