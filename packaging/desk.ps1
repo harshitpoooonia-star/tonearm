@@ -15,6 +15,9 @@ Add-Type -Name U -Namespace W -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
 [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
+[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+[DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
@@ -88,4 +91,4 @@ function Control($id) {
 function Has($id) { [W.U]::GetDlgItem((App), 3000 + $id) -ne $none }
 function Press($id) { $r = New-Object W.U+R; [W.U]::GetWindowRect((Control $id), [ref]$r) | Out-Null; Click (($r.L + $r.R_) / 2) (($r.T + $r.B) / 2) }
 function Checked($id) { [W.U]::SendMessage((Control $id), 0xF0, $none, $none) -eq [IntPtr]1 }
-function Need($ok, $what) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" | Tee-Object dist\checks.txt -Append | Out-Host; if (-not $ok) { Shot 'failed'; Get-Content "$env:LOCALAPPDATA\Tonearm\log.txt" -ErrorAction SilentlyContinue | Out-Host; throw $what } }
+function Need($ok, $what) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" | Tee-Object dist\checks.txt -Append | Out-Host; if (-not $ok -and $env:PROBE) { return }; if (-not $ok) { Shot 'failed'; Get-Content "$env:LOCALAPPDATA\Tonearm\log.txt" -ErrorAction SilentlyContinue | Out-Host; throw $what } }

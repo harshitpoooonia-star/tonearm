@@ -18,6 +18,7 @@ fn main() -> windows::core::Result<()> {
     c.SetIsEnabled(true)?;
     c.SetIsPlayEnabled(true)?;
     c.SetIsPauseEnabled(true)?;
+    c.SetIsNextEnabled(true)?;
     c.ButtonPressed(&TypedEventHandler::new(|_, e: windows::core::Ref<windows::Media::SystemMediaTransportControlsButtonPressedEventArgs>| {
         println!("button {}", e.ok()?.Button()?.0);
         Ok(())
