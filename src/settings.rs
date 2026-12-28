@@ -53,9 +53,9 @@ pub const ROWS: [Row; 14] = [
     Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
     Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first when a song has them." },
     Row { key: "Diary", label: "Keep a listening diary", options: ON_OFF, default: 0, note: "Writes down what you play and when, on this computer only. While it's off, nothing is written down." },
-    Row { key: "Lettering", label: "Lettering", options: &["Clean", "Chalk", "Neon", "Print"], default: 0, note: "" },
-    Row { key: "Framing", label: "View", options: &["Whole room", "Closer", "Close-up"], default: 0, note: "" },
-    Row { key: "Size", label: "Size", options: &["Full", "Medium", "Small"], default: 0, note: "" },
+    Row { key: "Lettering", label: "Lettering on the wall", options: &["Clean", "Chalk", "Neon", "Print"], default: 0, note: "" },
+    Row { key: "Framing", label: "View of the room", options: &["Whole room", "Closer", "Close-up"], default: 0, note: "" },
+    Row { key: "Size", label: "Size on the desktop", options: &["Full", "Medium", "Small"], default: 0, note: "" },
 ];
 
 /// Saved once the introduction has been finished or skipped.

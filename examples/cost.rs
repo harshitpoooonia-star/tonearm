@@ -10,7 +10,7 @@ struct Count {
 impl Stage for Count {
     fn room(&mut self, _: &Room) {}
     fn arm(&mut self, _: &Picture, _: bool) {}
-    fn letters(&mut self, _: &str, _: &str, _: f64) -> Vec<u8> {
+    fn letters(&mut self, _: &str, _: &str, _: f64, _: u8) -> Vec<u8> {
         (0..LYRIC_SIZE.0 * LYRIC_SIZE.1).map(|i| if i % 8 == 0 { 200 } else { 0 }).collect()
     }
     fn lyric(&mut self, _: Option<&Picture>) {}
