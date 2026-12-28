@@ -70,12 +70,17 @@ Both of these are off until you switch them on:
 - **Synced lyrics on the wall**, if you turn them on in Settings. Plain, in chalk, in print, or as a neon sign filled
   with the colour of the cover.
 - **A photo of yours, in a frame** above the lamp, lit by the room it hangs in.
+- **Things of yours on the desk.** A plant, a mug, books or a camera, in three places, each lit by the lamp and the cover.
+- **Mixtapes.** Put up to ten songs you play in order, give the tape a title and say who it is for. Tonearm paints a sleeve from the
+  colours of their covers, in one of three designs, and saves it as a picture for you to send.
 - **Closer views.** The desktop can show the whole room, or move in on the sleeve and the turntable. Over your own
   wallpaper the turntable can stand smaller.
 - **Sleeve notes.** Turn the sleeve over and write on the back. The note is there again whenever that record plays.
 - **Loved records.** Their sleeves show the wear of being taken out often, and no two wear alike.
 - **One side.** Set aside 22 minutes, for reading or for nothing. The arm crosses the record once, the music stops with
   the song, and you can turn the record over.
+- **An album in the dark.** For one album everything but the record goes dark. The light comes back when the album is over.
+- **Chalk marks.** Mark a moment you want to find again. A chalk line stays on the record there, and a click brings the arm to it.
 - **Winding down.** Half an hour in which the room goes dark, and then the music stops.
 - **A room that follows your day**, from the first light to the last, if you like. By your computer's clock.
 - **Your own words on the wall**, or a quiet question for each song.
@@ -94,10 +99,11 @@ Both of these are off until you switch them on:
 
 ## Privacy
 
-No account needed and no telemetry. Sleeve notes, your words and the diary stay in a few files on your computer
+No account needed and no telemetry. Sleeve notes, chalk marks, mixtapes, your words and the diary stay in a few files on your computer
 (`%LOCALAPPDATA%\Tonearm` or `~/Library/Application Support/Tonearm`). The diary is off until you switch it on, nothing you
 play is written down while it is off, and switching it off offers to delete what it has. The diary also keeps small copies
-of the covers, which go when the diary goes. The notes carry no names of records.
+of the covers, which go when the diary goes. Notes and marks carry no names of records. A mixtape does,
+but only of the songs you put on it.
 
 Tonearm goes online only for:
 

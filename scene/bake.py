@@ -98,6 +98,11 @@ def things(dst, rs, scene, src):
             a = clean(f"{src}/thing{i:02d}.exr")
             change = sum(np.abs(a[g] - first[g]).max(-1) / peak[g] for g in GROUPS)
             w = np.clip((blur(blur(change, 3), 3) - .012) / .03, 0, 1)[..., None]
+            y, x = np.mgrid[y0:y1, x0:x1]          # a long shadow fades out before the patch ends; where the picture ends, it needn't
+            W, H = room["lamp"].shape[1], room["lamp"].shape[0]
+            edge = np.minimum(np.minimum(x - x0 if x0 else W, x1 - 1 - x if x1 < W else W), y1 - 1 - y if y1 < H else W)
+            t = np.clip(edge / 144, 0, 1)[..., None]
+            w = w * t * t * (3 - 2 * t)
             a = {g: room[g][y0:y1, x0:x1] * (1 - w) + a[g] * w for g in GROUPS}
             cov = np.repeat((alpha(f"{src}/thingmask{i:02d}.exr") * 255).round().astype(np.uint8)[..., None], 3, -1)
             strip(a, cov, peak).save(f"{dst}/thing{i:02d}.jpg", quality=86, subsampling=0, optimize=True)

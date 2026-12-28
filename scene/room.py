@@ -409,7 +409,7 @@ span = lambda ps: [max(snap(min(p[0] for p in ps), W), 0), snap(min(p[1] for p i
 geo = {
     "pile_crop": span(around), "pile": [flat(i, THICK) for i in range(PILE)], "pile_foot": [flat(i, 0) for i in range(PILE)],
     "lyric": [px((x, WALL_Y, z)) for x, z in ((-.285, .425), (.235, .425), (.235, .195), (-.285, .195))],
-    "spots": [span([px((x + dx, y + dy, z)) for dx, dy in ((-.095, -.085), (.112, -.085), (-.095, .085), (.112, .085)) for z in (0, .12)]) for x, y in things.SPOTS],
+    "spots": [[v * W // 2880 for v in r] for r in things.AROUND],
     "size": [W, H], "groups": GROUPS, "poses": POSES, "lead_in": 10, "crop": crop,
     "sleeve": [px(m @ Vector((sx * SZ / 2, -.0001, z * SZ))) for sx, z in ((-1, 1), (1, 1), (1, 0), (-1, 0))],
     "label": [px((RC.x + sx * S_, RC.y + sy * S_, LZ)) for sx, sy in ((-1, 1), (1, 1), (1, -1), (-1, -1))],

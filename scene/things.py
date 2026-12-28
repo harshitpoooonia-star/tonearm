@@ -5,6 +5,8 @@ from mathutils import Vector, Matrix, Euler
 NAMES = ["plant", "mug", "books", "camera"]
 # where a thing can stand: left, in front of the sleeve, in front of the player
 SPOTS = [(-.575, -.215), (-.335, -.265), (.0, -.375)]
+# the part of the picture that a thing there changes, at 2880 across: the sleeve throws its shadow far to the front
+AROUND = [(0, 1072, 528, 1696), (192, 1120, 1088, 1760), (1056, 1216, 2016, 1776)]
 
 
 def build(g, name):
