@@ -18,7 +18,7 @@ words "مرحبا بك  नमस्ते  สวัสดี  שלום  愛し
 target/release/examples/fake_player tests/covers/sun.png 300 & player=$!
 start; shot wall-scripts; quit
 words "There is a light that never goes out"
-start; press Rooms; shot wall-clean
+start; press "Your Things"; shot wall-clean
 for l in Chalk Print Neon; do pick "Lettering on the wall" $l; shot "wall-$(echo $l | tr '[:upper:]' '[:lower:]')"; done
 need "the lettering is saved" is "$(defaults read $id Lettering)" 2
 
@@ -27,14 +27,14 @@ photo wall-dialog
 need "the photo is kept as a copy" test -e "$files/photo.rgb"
 need "and stands upright" is "$(od -An -tu4 -N8 "$files/photo.rgb" | xargs)" "800 533"
 shot wall-photo
-quit; start; shot wall-photo-again; press Rooms
+quit; start; shot wall-photo-again; press "Your Things"
 press "Take Down"
 need "the photo can be taken down" not test -e "$files/photo.rgb"
 press "Choose a photo for the wall"; sleep 1; keys 'key code 53'
 need "and choosing none leaves the wall as it is" not test -e "$files/photo.rgb"
 photo
 
-press "Turntable on my desktop"; sleep 2; pick "View of the room" Closer; shut; screencapture -x dist/wall-closer.png
+press Rooms; press "Turntable on my desktop"; sleep 2; pick "View of the room" Closer; shut; screencapture -x dist/wall-closer.png
 start; pick "View of the room" Close-up; shut; screencapture -x dist/wall-close-up.png
 need "the view is saved" is "$(defaults read $id Framing)" 2
 start; press Settings; press "Keep my wallpaper behind it"; press Rooms; pick "Size on the desktop" Small; shut; screencapture -x dist/wall-small.png

@@ -10,7 +10,7 @@ use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_io_surface::*;
 use objc2_quartz_core::*;
-use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, KEPT, Photo}, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, KEPT, Photo}, room::*, scene::*, settings::*, spotify::*, tape::SHEET, tour::Tour};
 use std::alloc::{self, GlobalAlloc, Layout};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
@@ -536,6 +536,19 @@ fn photo(file: &NSData) -> Option<Photo> {
     }
 }
 
+fn jpeg(rgb: &[u8], w: usize) -> Option<Retained<NSData>> {
+    let h = rgb.len() / w / 3;
+    unsafe {
+        let r = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(), std::ptr::null_mut(), w as isize, h as isize, 8, 3, false, false, NSCalibratedRGBColorSpace, (w * 3) as isize, 24,
+        )?;
+        std::ptr::copy_nonoverlapping(rgb.as_ptr(), r.bitmapData(), rgb.len());
+        let r = r.bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace())?;
+        let quality = NSNumber::new_f64(0.93);
+        r.representationUsingType_properties(NSBitmapImageFileType::JPEG, &NSDictionary::<NSString, AnyObject>::from_slices(&[NSImageCompressionFactor], &[quality.as_ref()]))
+    }
+}
+
 // ---------------------------------------------------------------- Spotify on other devices
 
 struct Native;
@@ -914,6 +927,11 @@ define_class!(
             self.with(|a| a.signing = false);
         }
 
+        #[unsafe(method(rested:))]
+        fn rested(&self, _: Option<&AnyObject>) {
+            self.with(|_| {});
+        }
+
         /// A control in the window.
         #[unsafe(method(pressed:))]
         fn pressed(&self, c: &NSControl) {
@@ -941,7 +959,7 @@ impl Controller {
         {
             a.mine.absorb();
             f(a);
-            if a.tour.is_none() && a.mine.lend(&mut a.deck) {
+            if a.tour.is_none() && a.mine.lend(&mut a.deck, &mut a.screen) {
                 a.deck.refresh(clock(), &mut a.screen);
             }
             words = a.deck.lookup();
@@ -963,6 +981,10 @@ impl Controller {
     /// `all` also corrects controls that were clicked without anything coming of it. Once a second that is too much work.
     fn bring_in_line(&self, all: bool) {
         let (mtm, begun) = (self.mtm(), clock());
+        // or a box would get its old words back while someone types
+        if let Ok(mut a) = self.ivars().app.try_borrow_mut() && let Some(a) = a.as_mut() {
+            a.mine.absorb();
+        }
         let (mut items, h) = {
             let Ok(a) = self.ivars().app.try_borrow() else { return };
             let Some(a) = a.as_ref() else { return };
@@ -1111,7 +1133,11 @@ impl Controller {
     /// Somebody types. Written down at once, since the box may be gone before the app gets to it.
     fn typing(&self, id: usize, text: &NSString) {
         typed(id, &text.to_string());
-        self.with(|_| {});
+        // the room may follow, once the typing rests
+        unsafe {
+            let _: () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: self, selector: sel!(rested:), object: std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![self, performSelector: sel!(rested:), withObject: std::ptr::null::<AnyObject>(), afterDelay: 0.25f64];
+        }
     }
 
     /// `bare`: it lies on the room, not on glass.
@@ -1503,7 +1529,7 @@ impl Controller {
         let rows = [
             ("Tonearm", vec![system("About Tonearm", sel!(orderFrontStandardAboutPanel:), ""), line, own("Settings…", SETTINGS, ","), line, system("Hide Tonearm", sel!(hide:), "h"), system("Quit Tonearm", sel!(terminate:), "q")]),
             ("Edit", vec![system("Undo", sel!(undo:), "z"), line, system("Cut", sel!(cut:), "x"), system("Copy", sel!(copy:), "c"), system("Paste", sel!(paste:), "v"), system("Select All", sel!(selectAll:), "a")]),
-            ("View", vec![own("The Room", NOW, "1"), own("Rooms", ROOMS, "2"), own("Take Your Time", LISTEN, "3"), own("Sleeve Notes", tonearm::mine::SLEEVE, "4"), own("Listening Diary", DIARY_PAGE, "5"), own("Your Things", THINGS_PAGE, "6"), line, own("Turntable on the Desktop", ON_DESKTOP, "d")]),
+            ("View", vec![own("The Room", NOW, "1"), own("Rooms", ROOMS, "2"), own("Take Your Time", LISTEN, "3"), own("Sleeve Notes", tonearm::mine::SLEEVE, "4"), own("Listening Diary", DIARY_PAGE, "5"), own("Your Things", THINGS_PAGE, "6"), own("Mixtape", TAPE_PAGE, "7"), line, own("Turntable on the Desktop", ON_DESKTOP, "d")]),
             ("Controls", vec![own("Play or Pause", PLAY, "p"), own("Next", NEXT, "\u{f703}"), own("Previous", PREVIOUS, "\u{f702}"), line, own("Mark This Moment", MARK, "k"), own("Lamp", LAMP_SWITCH, "l")]),
             ("Window", vec![system("Minimize", sel!(performMiniaturize:), "m"), system("Close", sel!(performClose:), "w")]),
             ("Help", vec![own("Show Introduction", TOUR, "")]),
@@ -1561,6 +1587,7 @@ impl Controller {
                 });
             }
             PHOTO => self.ask_for_photo(),
+            SAVE_TAPE => self.save_tape(),
             HELP => self.help(),
             _ if (LINE..LINE + LINES).contains(&id) => {
                 let line = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref()?.deck.chalk.get(id - LINE).copied());
@@ -1827,6 +1854,27 @@ impl Controller {
                 a.setInformativeText(ns_string!("Try another one, or save it as a JPEG first."));
                 a.runModal();
             }
+        }
+    }
+
+    /// Asks where the picture of the mixtape should go, and paints it there.
+    fn save_tape(&self) {
+        let mtm = self.mtm();
+        let Some((tape, design)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.mine.tape.clone(), a.deck.set[DESIGN]))) else { return };
+        let ask = NSSavePanel::savePanel(mtm);
+        ask.setMessage(Some(ns_string!("Save the mixtape as a picture")));
+        ask.setNameFieldStringValue(&NSString::from_str(&tape.file()));
+        if ask.runModal() != NSModalResponseOK {
+            return;
+        }
+        let rgb = tape.sheet(design, &mut |t, size, style| letters(t, "", size, style).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1]));
+        let saved = ask.URL().zip(jpeg(&rgb, SHEET)).is_some_and(|(to, file)| file.writeToURL_atomically(&to, true));
+        if !saved {
+            log("the mixtape can't be saved as a picture");
+            let a = NSAlert::new(mtm);
+            a.setMessageText(ns_string!("Tonearm can't save the picture there."));
+            a.setInformativeText(ns_string!("Try another folder."));
+            a.runModal();
         }
     }
 

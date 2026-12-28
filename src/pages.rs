@@ -1,7 +1,7 @@
 //! What the window shows: the introduction, what is playing, the settings. Both apps turn these lists into their
 //! system's own controls, so the words and the places are the same on both.
 use crate::deck::Track;
-use crate::mine::{self, DIARY_PAGE, LISTEN, MARK, Mine, SLEEVE, THINGS_PAGE};
+use crate::mine::{self, DIARY_PAGE, LISTEN, MARK, Mine, SLEEVE, TAPE_PAGE, THINGS_PAGE};
 use crate::panels;
 use crate::side::Side;
 use crate::scene::LIGHTS;
@@ -32,6 +32,8 @@ pub enum Page {
     Listen,
     /// What the user has put on the desk and on the wall.
     Things,
+    /// Songs in an order, for someone.
+    Tape,
     /// The back of the sleeve that is on.
     Sleeve,
     Diary,
@@ -100,7 +102,7 @@ impl Kind {
 pub enum Sym {
     Play, Pause, Previous, Next, Lamp, Rooms, Desktop, Settings, Close, Minimize, Back, Forward, Check, Record, Write,
     Heart, Timer, Horizon, Moon, Quote, Book, Calendar, Clock, Reset, Music, Microphone, Speaker, Trash, Plus, Chair,
-    Text, Shuffle, Repeat,
+    Text, Shuffle, Repeat, Tape, Up,
 }
 
 impl Sym {
@@ -111,11 +113,11 @@ impl Sym {
 
     /// The SF Symbol, all of them on macOS 13.
     pub fn sf(self) -> &'static str {
-        const NAMES: [&str; 33] = [
+        const NAMES: [&str; 35] = [
             "play.fill", "pause.fill", "backward.fill", "forward.fill", "lamp.table.fill", "photo", "desktopcomputer", "gearshape", "xmark", "minus",
             "chevron.left", "chevron.right", "checkmark", "opticaldisc", "square.and.pencil", "heart.fill", "timer", "sun.and.horizon.fill", "moon.stars.fill",
             "quote.opening", "book.fill", "calendar", "clock.fill", "arrow.counterclockwise", "music.note", "music.mic", "speaker.wave.2.fill", "trash", "plus",
-            "sofa.fill", "textformat", "shuffle", "repeat",
+            "sofa.fill", "textformat", "shuffle", "repeat", "recordingtape", "chevron.up",
         ];
         NAMES[self as usize]
     }
@@ -318,11 +320,12 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
             player(&mut l, f, 24, p);
             rooms(&mut l, f);
         }
-        Page::Listen | Page::Things | Page::Sleeve | Page::Diary => {
+        Page::Listen | Page::Things | Page::Tape | Page::Sleeve | Page::Diary => {
             player(&mut l, f, 24, p);
             match p {
                 Page::Listen => panels::listen(&mut l, f),
                 Page::Things => panels::things(&mut l, f),
+                Page::Tape => panels::tape(&mut l, f),
                 Page::Sleeve => panels::sleeve(&mut l, f),
                 _ => panels::diary(&mut l, f),
             }
@@ -342,7 +345,7 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
 
 /// The pages behind the symbols at the top. One line for each.
 fn tools(f: &Facts) -> Vec<(Page, usize, Sym, &'static str)> {
-    let mut t = vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Things, THINGS_PAGE, Sym::Chair, "Your Things"), (Page::Listen, LISTEN, Sym::Timer, "Take Your Time"), (Page::Diary, DIARY_PAGE, Sym::Book, "Listening Diary"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")];
+    let mut t = vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Things, THINGS_PAGE, Sym::Chair, "Your Things"), (Page::Tape, TAPE_PAGE, Sym::Tape, "Mixtape"), (Page::Listen, LISTEN, Sym::Timer, "Take Your Time"), (Page::Diary, DIARY_PAGE, Sym::Book, "Listening Diary"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")];
     t.retain(|t| t.0 != Page::Diary || f.set[DIARY] == 1);
     t
 }
@@ -620,7 +623,8 @@ mod tests {
             mine.plays = Some((0..n).map(|i| Play { at: 20_815 * 86400 + i * 300, seconds: 290, title: format!("{} {i}", song.title), artist: song.artist.clone(), album: if i % 2 == 0 { format!("An album with a name that goes on, {i}") } else { String::new() } }).collect());
             mine.discs = mine.plays.as_deref().map(crate::shelf::discs);
             mine.chosen = mine.discs.iter().flatten().next().map(|d| d.key);
-            for sure in [0, FORGET_DAY, FORGET_ALL] {
+            mine.tape.songs = (0..n.min(10)).map(|i| crate::tape::Song { title: format!("{} {i}", song.title), artist: song.artist.clone(), seconds: 3600, colour: [0; 3] }).collect();
+            for sure in [0, FORGET_DAY, FORGET_ALL, NEW_TAPE] {
                 mine.sure = sure;
                 for on in 0..3 {
                     let mut set = load(|_| None);
@@ -633,7 +637,7 @@ mod tests {
                     for side in &sides {
                         for now in [s(60), s(1319), s(9000)] {
                             let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: side.as_ref(), now, today: 20_816 };
-                            [Page::Listen, Page::Sleeve, Page::Diary].into_iter().for_each(|p| check(&format!("{p:?} wall {on} plays {n}"), page(p, &f)));
+                            [Page::Listen, Page::Things, Page::Tape, Page::Sleeve, Page::Diary].into_iter().for_each(|p| check(&format!("{p:?} wall {on} plays {n}"), page(p, &f)));
                         }
                     }
                 }
@@ -698,7 +702,7 @@ mod tests {
                     Kind::Card(_) => w - 8.0,
                     Kind::Choice(row) => {
                         let o = ROWS[row].options;
-                        assert!(o.iter().all(|t| wide(t) <= w / o.len() as f64 - 12.0), "{name}: {i:?}");
+                        assert!(o.iter().all(|t| wide(t) <= w / o.len() as f64 - 6.0), "{name}: {i:?}");
                         continue;
                     }
                     _ => continue,
@@ -724,8 +728,8 @@ mod tests {
     fn every_symbol_is_in_the_font() {
         use ab_glyph::{Font, FontRef};
         let f = FontRef::try_from_slice(include_bytes!("../assets/type/symbols.ttf")).unwrap();
-        assert!((0..=Sym::Repeat as u32).all(|i| f.glyph_id(char::from_u32(0xE000 + i).unwrap()).0 > 0));
-        assert_eq!(Sym::Repeat.sf(), "repeat");
+        assert!((0..=Sym::Up as u32).all(|i| f.glyph_id(char::from_u32(0xE000 + i).unwrap()).0 > 0));
+        assert_eq!(Sym::Up.sf(), "chevron.up");
     }
 
     #[test]

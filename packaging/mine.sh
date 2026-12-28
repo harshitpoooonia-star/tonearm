@@ -23,10 +23,11 @@ need "the record is loved" kept notes loved
 press "Notes about this record"; keys 'key code 53'
 need "Esc goes from the note back to the room" not has "I love this record"
 
-press "Take Your Time"; shot mine-listen
+press "Your Things"
 pick "Words on the wall" "My words"; press "Your words for the wall"; keys 'keystroke "Be here now"'; shot mine-words
 need "words for the wall are saved" kept notes "Be here now"
 pick "Words on the wall" "A question"; shot mine-question
+press "Take Your Time"; shot mine-listen
 press "The room follows my day"; shot mine-daylight
 need "the choice of light is saved" is "$(defaults read $id DayLight)" 1
 press "The room follows my day"

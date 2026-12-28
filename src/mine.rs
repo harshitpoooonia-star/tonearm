@@ -9,6 +9,7 @@ use crate::photo::Photo;
 use crate::settings::*;
 use crate::shelf::{self, Disc};
 use crate::side::Side;
+use crate::tape::Tape;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -50,6 +51,17 @@ pub const THINGS_PAGE: usize = 61;
 pub const LINE: usize = 340;
 /// Lines that fit on a record.
 pub const LINES: usize = 8;
+/// The page for a mixtape, the song on now for it, its two text boxes, the picture of it, and an empty one.
+pub const TAPE_PAGE: usize = 62;
+pub const ADD_SONG: usize = 63;
+pub const TAPE_TITLE: usize = 64;
+pub const TAPE_FOR: usize = 65;
+pub const SAVE_TAPE: usize = 66;
+pub const NEW_TAPE: usize = 67;
+/// Plus the place of a song on the mixtape: takes it off.
+pub const DROP: usize = 360;
+/// Plus the place of a song on the mixtape: moves it up.
+pub const UP: usize = 380;
 /// Plus the number of a month from 0: opens its letter.
 pub const MONTH: usize = 300;
 /// Plus the place of a cover on the page: puts that record on the stand, or back.
@@ -63,6 +75,8 @@ pub fn room_for(id: usize) -> usize {
         PURPOSE => 80,
         WORDS => 120,
         DAY_LINE => 300,
+        TAPE_TITLE => 48,
+        TAPE_FOR => 30,
         _ => 1000,
     }
 }
@@ -157,11 +171,14 @@ pub struct Mine {
     chalk: BTreeMap<u64, Vec<u64>>,
     pub words: String,
     pub purpose: String,
+    pub tape: Tape,
+    /// The mixtape stands on the stand while its page is open.
+    taping: bool,
     /// For the frame on the wall.
     pub photo: Option<Arc<Photo>>,
     /// Lines from a later version, kept as they are.
     strange: Vec<String>,
-    /// The file is there but could not be read, so it must not be written over.
+    /// A file is there but could not be read, so none must be written over.
     unreadable: bool,
     saved: String,
     pub back: Option<Back>,
@@ -221,6 +238,8 @@ impl Mine {
             chalk: BTreeMap::new(),
             words: String::new(),
             purpose: String::new(),
+            tape: Tape::default(),
+            taping: false,
             photo: None,
             strange: vec![],
             unreadable: false,
@@ -240,6 +259,10 @@ impl Mine {
             m.unreadable = e.kind() != std::io::ErrorKind::NotFound;
             String::new()
         });
+        m.tape = Tape::load(&std::fs::read_to_string(m.mixtape()).unwrap_or_else(|e| {
+            m.unreadable |= e.kind() != std::io::ErrorKind::NotFound;
+            String::new()
+        }));
         if m.unreadable {
             crate::log::log("the notes can't be read");
         }
@@ -266,6 +289,10 @@ impl Mine {
 
     fn file(&self) -> PathBuf {
         self.dir.join("notes.txt")
+    }
+
+    fn mixtape(&self) -> PathBuf {
+        self.dir.join("mixtape.txt")
     }
 
     fn diary(&self) -> PathBuf {
@@ -322,6 +349,16 @@ impl Mine {
         }
     }
 
+    fn keep_tape(&self) {
+        if self.unreadable {
+            return;
+        }
+        let done = if self.tape == Tape::default() { std::fs::remove_file(self.mixtape()) } else { replace(&self.mixtape(), self.tape.text().as_bytes()) };
+        if let Err(e) = done.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            crate::log::log(&format!("the mixtape can't be saved: {:?}", e.kind()));
+        }
+    }
+
     /// Takes in what has been typed, and keeps it.
     pub fn absorb(&mut self) {
         for (id, text) in std::mem::take(&mut *TYPED.lock().unwrap()) {
@@ -332,6 +369,10 @@ impl Mine {
                 DAY_LINE => {
                     self.days.insert(self.day, text);
                     self.known = Known::default();
+                }
+                TAPE_TITLE | TAPE_FOR => {
+                    *(if id == TAPE_FOR { &mut self.tape.to } else { &mut self.tape.title }) = text;
+                    self.keep_tape();
                 }
                 _ => {}
             }
@@ -577,7 +618,7 @@ impl Mine {
     // ------------------------------------------------------------ commands
 
     /// Gives the deck the user's own words and photo, and says whether they are new to it.
-    pub fn lend(&self, deck: &mut Deck) -> bool {
+    pub fn lend(&self, deck: &mut Deck, stage: &mut impl Stage) -> bool {
         let same = deck.words == self.words && deck.photo.as_ref().map(Arc::as_ptr) == self.photo.as_ref().map(Arc::as_ptr);
         if !same {
             deck.words.clone_from(&self.words);
@@ -586,6 +627,9 @@ impl Mine {
         // a record from the crate, or from a year ago while nothing plays
         let past = || self.memory.as_ref()?.1.as_ref().map(|(words, k)| (*k, words.as_str()));
         let want = self.chosen.map(|k| (k, "")).filter(|_| matches!(deck.set[BOOK], CRATE | LETTER)).or_else(|| past().filter(|_| deck.set[DIARY] == 1 && deck.track.title.is_empty()));
+        // the mixtape comes before both, while somebody works on it
+        let tape = self.taping.then(|| (key(&format!("{}{}", self.tape.text(), deck.set[DESIGN])), ""));
+        let want = tape.or(want);
         let all = deck.track.length.as_millis() as f32;
         let chalk: Vec<f32> = self.lines(&deck.track).iter().map(|m| *m as f32 / all).filter(|m| *m < 1.0).collect();
         let same = same && chalk == deck.chalk;
@@ -593,6 +637,9 @@ impl Mine {
         let same = same && want == deck.out.as_ref().map(|o| (o.key, o.words.as_str()));
         if want != deck.out.as_ref().map(|o| (o.key, o.words.as_str())) {
             deck.out = want.map(|(k, words)| {
+                if tape.is_some() {
+                    return Out::new(k, &self.tape.sleeve(deck.set[DESIGN], 640, &mut |t, size, style| stage.letters(t, "", size, style)), None, words);
+                }
                 let art = shelf::cover(&self.covers(), k).unwrap_or_else(shelf::blank);
                 Out::new(k, &art, self.marks(k), words)
             });
@@ -603,6 +650,7 @@ impl Mine {
     /// Closes what the page before this one had open.
     pub fn turned(&mut self, to: Page) {
         self.sure = 0;
+        self.taping = to == Page::Tape;
         if to != Page::Sleeve {
             self.back = None;
         }
@@ -619,6 +667,7 @@ impl Mine {
         match id {
             LISTEN => return Some(Page::Listen),
             THINGS_PAGE => return Some(Page::Things),
+            TAPE_PAGE => return Some(Page::Tape),
             NO_PHOTO => self.hang(None),
             SLEEVE => {
                 self.back = Some(Back::of(&deck.track)?);
@@ -678,7 +727,23 @@ impl Mine {
                 let key = self.on_show(&deck.set, today).get(id - TAKE).copied();
                 self.chosen = key.filter(|_| key != self.chosen);
             }
-            FORGET_DAY | FORGET_ALL if !sure => self.sure = id,
+            FORGET_DAY | FORGET_ALL | NEW_TAPE if !sure => self.sure = id,
+            ADD_SONG => {
+                self.tape.add(&deck.track);
+                self.keep_tape();
+            }
+            NEW_TAPE => {
+                self.tape = Tape::default();
+                self.keep_tape();
+            }
+            _ if (DROP..DROP + self.tape.songs.len()).contains(&id) => {
+                self.tape.songs.remove(id - DROP);
+                self.keep_tape();
+            }
+            _ if (UP + 1..UP + self.tape.songs.len()).contains(&id) => {
+                self.tape.songs.swap(id - UP, id - UP - 1);
+                self.keep_tape();
+            }
             FORGET_DAY => self.forget(Some(self.day)),
             FORGET_ALL => self.forget(None),
             _ => {}
@@ -788,6 +853,38 @@ mod tests {
     }
 
     #[test]
+    fn a_mixtape_is_put_together_and_kept() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, mut q) = (folder("tape"), Quiet(0));
+        let (mut d, mut m) = (Deck::new(load(|_| None)), Mine::open(dir.clone()));
+        for t in ["One", "Two", "Three"] {
+            d.play(song(t, "A", ""), NOW, &mut q);
+            m.command(ADD_SONG, &mut d, NOW, &mut q);
+        }
+        assert!(!m.lend(&mut d, &mut q), "nothing stands there until its page is open");
+        assert_eq!(m.command(TAPE_PAGE, &mut d, NOW, &mut q), Some(Page::Tape));
+        m.turned(Page::Tape);
+        assert!(m.lend(&mut d, &mut q) && d.out.is_some() && !m.lend(&mut d, &mut q));
+        typed(TAPE_TITLE, "Sunday");
+        m.absorb();
+        d.set[DESIGN] = 2;
+        assert!(m.lend(&mut d, &mut q), "the sleeve follows");
+        m.command(UP + 2, &mut d, NOW, &mut q);
+        m.command(DROP, &mut d, NOW, &mut q);
+        m.command(UP, &mut d, NOW, &mut q);
+        m.command(DROP + 2, &mut d, NOW, &mut q);
+        m.turned(Page::Now);
+        assert!(m.lend(&mut d, &mut q) && d.out.is_none());
+        let mut m = Mine::open(dir.clone());
+        assert_eq!((&*m.tape.title, m.tape.songs.iter().map(|s| &*s.title).collect::<Vec<_>>()), ("Sunday", vec!["Three", "Two"]));
+        m.command(NEW_TAPE, &mut d, NOW, &mut q);
+        assert_eq!(m.tape.songs.len(), 2, "it asks once more");
+        m.command(NEW_TAPE, &mut d, NOW, &mut q);
+        assert!(m.tape == Tape::default() && !dir.join("mixtape.txt").exists());
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_moment_is_marked_and_found_again() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, s, mut q) = (folder("chalk"), Duration::from_secs, Quiet(0));
@@ -799,13 +896,13 @@ mod tests {
         m.command(MARK, &mut d, s(0), &mut q);
         m.command(MARK, &mut d, s(20), &mut q);
         assert_eq!(m.lines(&d.track), [99_500, 119_500]);
-        assert!(m.lend(&mut d) && !m.lend(&mut d));
+        assert!(m.lend(&mut d, &mut q) && !m.lend(&mut d, &mut q));
         assert_eq!(d.chalk, [0.4975, 0.5975]);
         assert!(m.line_at(&d.track, s(121)) == Some(1) && m.line_at(&d.track, s(130)).is_none());
         m.command(MARK, &mut d, s(21), &mut q);
         assert_eq!(m.lines(&d.track), [99_500], "pressed again, it is wiped off");
         d.play(on("Two", 5), s(30), &mut q);
-        assert!(m.lend(&mut d) && d.chalk.is_empty(), "another song has its own");
+        assert!(m.lend(&mut d, &mut q) && d.chalk.is_empty(), "another song has its own");
         let file = std::fs::read_to_string(dir.join("notes.txt")).unwrap();
         assert!(!["Somebody", "Blue", "One"].iter().any(|w| file.contains(w)), "{file}");
         let m = Mine::open(dir.clone());
@@ -903,10 +1000,10 @@ mod tests {
         let mut m = Mine::open(dir.clone());
         d.set[DIARY] = 1;
         m.follow(true, &Track::default(), NOW, q.0);
-        assert!(m.lend(&mut d) && !m.lend(&mut d));
+        assert!(m.lend(&mut d, &mut q) && !m.lend(&mut d, &mut q));
         assert_eq!(d.out.as_ref().map(|o| (o.key, &*o.words)), Some((record(&song("x", "A", "Old")).unwrap(), "A year ago today")));
         d.play(with("New", 3), NOW, &mut q);
-        assert!(d.out.is_none() && !m.lend(&mut d), "the present comes first");
+        assert!(d.out.is_none() && !m.lend(&mut d, &mut q), "the present comes first");
 
         // one from the crate stands there while another plays
         m.command(DIARY_PAGE, &mut d, NOW, &mut q);
@@ -915,16 +1012,16 @@ mod tests {
         m.command(TAKE, &mut d, NOW, &mut q);
         assert_eq!(m.out().map(|d| (&*d.name, d.days)), Some(("Often", 4)));
         assert!(m.find(FIND_SPOTIFY).unwrap().0.ends_with("A%20Often"));
-        assert!(m.lend(&mut d) && d.out.is_some());
+        assert!(m.lend(&mut d, &mut q) && d.out.is_some());
         m.command(EARLIER, &mut d, NOW, &mut q);
         m.command(TAKE, &mut d, NOW, &mut q);
-        assert!(m.lend(&mut d) && d.out.is_none(), "and goes back");
+        assert!(m.lend(&mut d, &mut q) && d.out.is_none(), "and goes back");
         m.command(MONTH + 8, &mut d, NOW, &mut q);
         assert_eq!((d.set[BOOK], m.letter(today).0.len()), (LETTER, 1));
         m.command(TAKE, &mut d, NOW, &mut q);
-        m.lend(&mut d);
+        m.lend(&mut d, &mut q);
         m.turned(Page::Now);
-        assert!(m.lend(&mut d) && d.out.is_none(), "closing the page puts it away");
+        assert!(m.lend(&mut d, &mut q) && d.out.is_none(), "closing the page puts it away");
 
         // covers go with the last day of their record
         m.command(DIARY_PAGE, &mut d, NOW, &mut q);
@@ -934,7 +1031,7 @@ mod tests {
         assert_eq!((m.discs.as_ref().unwrap().len(), std::fs::read_dir(dir.join("covers")).unwrap().count()), (2, 2));
         m.follow(false, &with("New", 3), NOW, q.0);
         d.track = Track::default();
-        assert!(!m.lend(&mut d) && m.wear(&song("x", "A", "Often")).is_none(), "off is off");
+        assert!(!m.lend(&mut d, &mut q) && m.wear(&song("x", "A", "Often")).is_none(), "off is off");
         m.command(FORGET_ALL, &mut d, NOW, &mut q);
         m.command(FORGET_ALL, &mut d, NOW, &mut q);
         assert_eq!(std::fs::read_dir(dir.join("covers")).unwrap().count(), 0);

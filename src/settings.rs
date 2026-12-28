@@ -44,6 +44,8 @@ pub const ORDER: usize = 16;
 /// What stands on the desk: on the left, in front of the sleeve, in front of the player. The options of all three are
 /// nothing and the things of `scene::THINGS`.
 pub const PLACES: [usize; 3] = [17, 18, 19];
+/// How the sleeve of a mixtape is painted. `tape` has the options.
+pub const DESIGN: usize = 20;
 /// The options of `LETTERING` that the drawing knows more about than a typeface.
 pub const HANDWRITTEN: u8 = 1;
 pub const NEON: u8 = 2;
@@ -54,7 +56,7 @@ pub const QUESTIONS: u8 = 2;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 20] = [
+pub const ROWS: [Row; 21] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "To find lyrics, sends title, artist and length of each track to lrclib.net, unless the player has them itself." },
@@ -76,6 +78,7 @@ pub const ROWS: [Row; 20] = [
     Row { key: "PlaceLeft", label: "Left on the desk", options: THINGS, default: 0, note: "" },
     Row { key: "PlaceMiddle", label: "In front of the sleeve", options: THINGS, default: 0, note: "" },
     Row { key: "PlaceFront", label: "In front of the player", options: THINGS, default: 0, note: "" },
+    Row { key: "Design", label: "Sleeve", options: &["Rings", "Brush", "Hills"], default: 0, note: "" },
 ];
 
 /// Saved once the introduction has been finished or skipped.
@@ -118,7 +121,7 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

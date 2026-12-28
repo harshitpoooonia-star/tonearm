@@ -1,16 +1,16 @@
 //! Windows: a DirectComposition tree behind the desktop icons. The system compositor turns the
 //! record; this process only wakes for a new track, a click, or the arm's next step.
 use crate::letters;
-use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, Photo, kept}, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, Photo, kept}, room::*, scene::*, settings::*, spotify::*, tape::{SHEET, Tape}, tour::Tour};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use windows::Foundation::{TypedEventHandler, Uri};
+use windows::Foundation::{PropertyType, PropertyValue, TypedEventHandler, Uri};
 use windows::Graphics::Imaging::*;
 use windows::Media::Control::*;
-use windows::Storage::Streams::{DataWriter, IRandomAccessStreamReference, InMemoryRandomAccessStream, RandomAccessStreamReference};
+use windows::Storage::Streams::{DataReader, DataWriter, IRandomAccessStreamReference, InMemoryRandomAccessStream, RandomAccessStreamReference};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -56,7 +56,6 @@ const MSG_SEEK: u32 = WM_APP + 11;
 const MSG_CLOSED: u32 = WM_APP + 12;
 const MSG_DRESSED: u32 = WM_APP + 13;
 const MSG_PLAYER: u32 = WM_APP + 14;
-const MSG_TYPED: u32 = WM_APP + 15;
 const MSG_FACE: u32 = WM_APP + 16;
 const MSG_PHOTO: u32 = WM_APP + 17;
 const TIMER_DECK: usize = 1;
@@ -66,6 +65,7 @@ const TIMER_ROOM: usize = 4;
 const TIMER_CLOCK: usize = 5;
 const TIMER_COVER: usize = 6;
 const TIMER_SNOW: usize = 7;
+const TIMER_TYPED: usize = 8;
 /// Missing from the library.
 const TBM_GETPOS: u32 = WM_USER;
 
@@ -841,9 +841,11 @@ fn sharpen(id: u64, title: String) {
 /// A photo for the wall that the user has just chosen.
 static PHOTOS: Mutex<Option<Photo>> = Mutex::new(None);
 
+/// One question at a time.
+static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Asks for a picture. On a thread of its own, since the question stays open for as long as the user likes.
 fn ask_for_photo() {
-    static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if ASKING.swap(true, Relaxed) {
         return;
     }
@@ -875,6 +877,55 @@ fn ask_for_photo() {
         }
         ASKING.store(false, Relaxed);
     });
+}
+
+/// Asks where the picture of a mixtape should go, and paints it there.
+fn save_tape(tape: Tape, design: u8) {
+    if ASKING.swap(true, Relaxed) {
+        return;
+    }
+    let owner = app_window().0 as isize;
+    std::thread::spawn(move || {
+        let save = || -> Result<()> {
+            unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+                let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+                d.SetTitle(w!("Save the mixtape as a picture"))?;
+                d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("JPEG picture"), pszSpec: w!("*.jpg") }])?;
+                d.SetDefaultExtension(w!("jpg"))?;
+                d.SetFileName(&HSTRING::from(tape.file()))?;
+                d.Show(Some(HWND(owner as _)))?;
+                let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path = name.to_string();
+                CoTaskMemFree(Some(name.0 as _));
+                let rgb = tape.sheet(design, &mut |t, size, style| letters(t, "", size, style).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1]));
+                std::fs::write(path?, jpeg(&rgb, SHEET)?).map_err(|_| E_FAIL.into())
+            }
+        };
+        match save() {
+            Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => {
+                log(&format!("the mixtape can't be saved as a picture: {:#x}", e.code().0));
+                unsafe { MessageBoxW(Some(HWND(owner as _)), w!("Tonearm can't save the picture there. Try another folder."), w!("Tonearm"), MB_ICONINFORMATION) };
+            }
+            _ => {}
+        }
+        ASKING.store(false, Relaxed);
+    });
+}
+
+fn jpeg(rgb: &[u8], w: usize) -> Result<Vec<u8>> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let how = BitmapPropertySet::new()?;
+    how.Insert(h!("ImageQuality"), &BitmapTypedValue::Create(&PropertyValue::CreateSingle(0.93)?, PropertyType::Single)?)?;
+    let e = BitmapEncoder::CreateWithEncodingOptionsAsync(BitmapEncoder::JpegEncoderId()?, &stream, &how)?.join()?;
+    let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+    e.SetPixelData(BitmapPixelFormat::Rgba8, BitmapAlphaMode::Ignore, w as u32, (rgb.len() / w / 3) as u32, 96.0, 96.0, &rgba)?;
+    e.FlushAsync()?.join()?;
+    let mut out = vec![0; stream.Size()? as usize];
+    let r = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+    r.LoadAsync(out.len() as u32)?.join()?;
+    r.ReadBytes(&mut out)?;
+    Ok(out)
 }
 
 /// Reads a picture file, the right way up.
@@ -1508,7 +1559,7 @@ unsafe extern "system" fn on_window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 } else if id > CONTROL && code == EN_CHANGE {
                     // written down at once, since the box may be gone when the app gets to it
                     typed(id - CONTROL, &text_of(HWND(l.0 as _)));
-                    post(MSG_TYPED, 0, 0);
+                    SetTimer(Some(main_window()), TIMER_TYPED, 250, None); // the room may follow, once the typing rests
                 } else if id > CONTROL && code == BN_CLICKED {
                     post(WM_COMMAND, id - CONTROL, 0);
                 }
@@ -1642,7 +1693,7 @@ impl App {
     /// Brings the window in line with everything else.
     fn show(&mut self) {
         self.mine.absorb();
-        if self.tour.is_none() && self.mine.lend(&mut self.deck) {
+        if self.tour.is_none() && self.mine.lend(&mut self.deck, &mut self.screen) {
             self.deck.refresh(clock(), &mut self.screen);
         }
         let h = app_window();
@@ -1951,6 +2002,7 @@ impl App {
                 self.show();
             }
             PHOTO => ask_for_photo(),
+            SAVE_TAPE => save_tape(self.mine.tape.clone(), self.deck.set[DESIGN]),
             HELP => self.help(),
             _ if (LINE..LINE + LINES).contains(&id) => {
                 if let Some(m) = self.deck.chalk.get(id - LINE) {
@@ -2150,6 +2202,10 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 },
                 TIMER_CLOCK => a.show(),
                 TIMER_SNOW => a.snow.look(&a.screen),
+                TIMER_TYPED => {
+                    unsafe { _ = KillTimer(Some(h), TIMER_TYPED) };
+                    a.show();
+                }
                 TIMER_COVER => {
                     unsafe { _ = KillTimer(Some(h), TIMER_COVER) };
                     a.failed += 1;
@@ -2191,10 +2247,6 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         MSG_SEEK => {
             with(m, |a| if a.tour.is_none() { a.act(Touch::Seek(w.0.min(NOTCHES) as f32 / NOTCHES as f32)) });
-            LRESULT(0)
-        }
-        MSG_TYPED => {
-            with(m, App::show);
             LRESULT(0)
         }
         MSG_PLAYER => {

@@ -1,6 +1,8 @@
-//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
+//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|things|album|mixtape|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
 #[path = "seed.rs"]
 mod seed;
+#[path = "tape.rs"]
+mod mixtape;
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 use std::time::Duration;
 use tonearm::{deck::Track, face::*, glass, light::*, mine::*, pages::*, side::Side, wear, room::*, scene::*, settings::*};
@@ -55,7 +57,12 @@ fn main() {
     let has = |s: &str| a.iter().any(|x| x == s);
     let k = a.iter().find_map(|x| x.strip_prefix("k=")).map_or(2.0, |v| v.parse().unwrap());
     let im = image::open(&a[0]).unwrap().to_rgb8();
-    let art = std::sync::Arc::new(Art { size: im.width().min(im.height()) as usize, rgb: im.into_raw() });
+    let songs = a.iter().find_map(|x| x.strip_prefix("songs=")).map_or(6, |v| v.parse().unwrap());
+    let art = std::sync::Arc::new(if a.get(2).is_some_and(|n| n == "mixtape") {
+        mixtape::sample(songs).sleeve(a.iter().find_map(|x| x.strip_prefix("design=")).map_or(0, |v| v.parse().unwrap()), 640, &mut mixtape::pen)
+    } else {
+        Art { size: im.width().min(im.height()) as usize, rgb: im.into_raw() }
+    });
     let mut set = load(|_| None);
     set[SCENE] = has("morning") as u8 + 2 * has("bar") as u8;
     let num = |s: &str| a.iter().find_map(|x| x.strip_prefix(s)).map_or(0, |v| v.parse().unwrap());
@@ -85,6 +92,7 @@ fn main() {
         "rooms" => Page::Rooms,
         "settings" => Page::Settings,
         "things" => Page::Things,
+        "mixtape" => Page::Tape,
         "listen" | "album" | "side" | "over" | "evening" => Page::Listen,
         "sleeve" => Page::Sleeve,
         "diary" | "crate" | "year" | "letter" | "nodiary" => Page::Diary,
@@ -113,6 +121,8 @@ fn main() {
     mine.day = 20_815;
     mine.back = Back::of(&track);
     mine.words = "Be here".into();
+    mine.tape = if name == "mixtape" { mixtape::sample(songs) } else { Default::default() };
+    set[DESIGN] = num("design=");
     mine.photo = has("photo").then(|| std::sync::Arc::new(tonearm::photo::Photo { w: 1, h: 1, rgb: vec![0; 3] }));
     let songs = [("Harvest Moon", "Neil Young", 3, 300), ("So What", "Miles Davis", 1, 540), ("Pink Moon", "Nick Drake", 5, 180), ("Clair de Lune", "Claude Debussy", 1, 310)];
     mine.plays = Some(songs.iter().enumerate().flat_map(|(i, &(t, a, n, seconds))| (0..n).map(move |j| Play { at: 20_815 * 86400 + 30_000 + i as u64 * 9_000 + j * 300, seconds, title: t.into(), artist: a.into(), album: t.into() })).collect());

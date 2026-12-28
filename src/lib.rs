@@ -26,5 +26,7 @@ pub mod snow;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod spotify;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod tape;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod tour;
 pub mod wear;

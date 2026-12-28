@@ -417,21 +417,31 @@ fn feather(x: usize, y: usize, w: usize, h: usize) -> u32 {
     (x.min(y).min(w - 1 - x).min(h - 1 - y).min(soft) * 255 / soft) as u32
 }
 
-/// Puts the user's things on the desk. Returns their coverage.
-fn lay_things(sum: &mut [u16], look: Look, mix: &Mix) -> Vec<([usize; 4], Vec<u8>)> {
-    let put = |(place, thing): (usize, u8)| {
+/// The light around each place that has something on it, before anything stood there.
+fn before(sum: &[u16], look: Look) -> Vec<Vec<u16>> {
+    let taken = PLACE_CROPS.iter().zip(look.things).filter(|t| t.1 > 0);
+    taken.map(|([x0, y0, x1, y1], _)| (*y0..*y1).flat_map(|y| &sum[(y * W + x0) * 3..(y * W + x1) * 3]).copied().collect()).collect()
+}
+
+/// Puts the user's things on the desk. `bare` is from `before`. Returns their coverage. Around a thing only the change
+/// it makes counts, since its shadow may fall on the next one or on the pile.
+fn lay_things(sum: &mut [u16], look: Look, mix: &Mix, bare: &[Vec<u16>]) -> Vec<([usize; 4], Vec<u8>)> {
+    let put = |((place, thing), bare): ((usize, u8), &Vec<u16>)| {
         let crop = PLACE_CROPS[place];
-        let [x0, y0, x1, y1] = crop;
-        let (w, h) = (x1 - x0, y1 - y0);
+        let [x0, y0, x1, _] = crop;
+        let w = x1 - x0;
         let (light, cover) = patch(THINGS[look.scene][(thing as usize - 1) * PLACE_CROPS.len() + place], look.scene, mix, crop);
-        for (i, s) in light.as_chunks::<3>().0.iter().enumerate() {
-            let a = feather(i % w, i / w, w, h);
+        for (i, ((s, b), c)) in light.as_chunks::<3>().0.iter().zip(bare.as_chunks::<3>().0).zip(&cover).enumerate() {
             let d = &mut sum[((y0 + i / w) * W + x0 + i % w) * 3..][..3];
-            (0..3).for_each(|k| d[k] = ((d[k] as u32 * (255 - a) + s[k] as u32 * a) / 255) as u16);
+            for k in 0..3 {
+                let (new, old, c) = (s[k] as u32, b[k].max(1) as u32, *c as u32);
+                let around = (d[k] as u32 * new / old).min(65535);
+                d[k] = ((around * (255 - c) + new * c) / 255) as u16;
+            }
         }
         (crop, cover)
     };
-    look.things.into_iter().enumerate().filter(|t| t.1 > 0).map(put).collect()
+    look.things.into_iter().enumerate().filter(|t| t.1 > 0).zip(bare).map(put).collect()
 }
 
 /// Leaves only the record in the light. `at` is where this part of the room begins.
@@ -565,7 +575,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         let t = tables(look.scene, i, *w);
         if l.w == W { add_full(&mut sum, &l.rgb, &t) } else { add_half(&mut sum, &l, &t) }
     }
-    let things = lay_things(&mut sum, look, &mix);
+    let bare = before(&sum, look);
     if let Some(p) = own.photo.filter(|_| !look.cutout) {
         photo::hang(&mut sum, p, look.scene);
     }
@@ -578,6 +588,8 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         dress(&mut sum, &SLEEVE, a, self_lit, |_, _| false);
     }
     let pile_cover = (!pile.is_empty()).then(|| lay_pile(&mut sum, pile, look.scene, &mix));
+    let things = lay_things(&mut sum, look, &mix, &bare);
+    drop(bare);
     if look.deep {
         darken(&mut sum, W, (0, 0));
     }

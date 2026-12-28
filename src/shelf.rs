@@ -112,7 +112,7 @@ pub fn file(dir: &Path, key: u64) -> PathBuf {
 }
 
 /// The colour a cover is remembered by.
-fn colour(art: &Art) -> [u8; 3] {
+pub(crate) fn colour(art: &Art) -> [u8; 3] {
     let g = glow(art);
     let mean: [f32; 3] = std::array::from_fn(|k| art.rgb.iter().skip(k).step_by(3).map(|v| srgb_to_linear(*v)).sum::<f32>() * 3.0 / art.rgb.len() as f32);
     let vivid = |c: &[f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);

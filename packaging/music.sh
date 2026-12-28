@@ -27,6 +27,14 @@ sleep 3; defaults write app.tonearm.desktop Toured -bool true; defaults write ap
 $desk display 1280 800; open --env TONEARM_HURRY=44 $app; sleep 10
 screencapture -x dist/music.png; shot music-window
 need "the window shows the song" has "Real Pressing"
+# a chalk mark, and back to it with the button on the back of the sleeve
+press "Mark This Moment"; sleep 8
+ms=$(sed -n 's/^chalk\t[0-9a-f]*\t//p' "$HOME/Library/Application Support/Tonearm/notes.txt")
+need "the moment is marked" test "${ms:-0}" -gt 0
+press "Sleeve Notes"; shot music-marked; before=$(music 'get player position')
+press "$((ms / 60000)):$(printf %02d $((ms / 1000 % 60)))"; sleep 1; back=$(music 'get player position'); shot music-again
+echo "marked at $ms ms, from $before back to $back"
+need "and the needle goes back to it" awk -v m="$ms" -v b="$back" 'BEGIN { exit !(b > m / 1000 - 2 && b < m / 1000 + 5) }'
 shut
 echo "length $(music 'get duration of current track')  before: $(music 'get player position') $(music 'get player state')"
 $desk desktop 1412 1062; sleep 2; at=$(music 'get player position'); len=$(music 'get duration of current track')

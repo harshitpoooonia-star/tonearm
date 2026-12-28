@@ -278,3 +278,31 @@ fn letter(l: &mut List, f: &Facts) {
         y += h + 9;
     }
 }
+
+/// Songs in an order, a title and someone to give them to. The sleeve stands in the room.
+pub fn tape(l: &mut List, f: &Facts) {
+    let t = &f.mine.tape;
+    l.panel("Mixtape");
+    l.say(Kind::Small, [X, Y, 160, 16], "Title");
+    l.add(TAPE_TITLE, Kind::Edit, [X, 134, 164, 28], t.title.clone(), 0).name = "Title of the mixtape";
+    l.say(Kind::Small, [X + 176, Y, 104, 16], "For");
+    l.add(TAPE_FOR, Kind::Edit, [X + 176, 134, 104, 28], t.to.clone(), 0).name = "Who it is for";
+    if t.songs.is_empty() {
+        l.say(Kind::Small, [X, 176, W, 64], "Play a song and add it, then the next one. Ten songs fit. The sleeve is painted from the colours of their covers.");
+    }
+    for (i, s) in t.songs.iter().enumerate() {
+        let y = 174 + i as i32 * 27;
+        l.say(Kind::Line, [X, y + 5, 212, 16], if s.artist.trim().is_empty() { s.title.clone() } else { format!("{}, {}", s.title, s.artist) });
+        if i > 0 {
+            l.symbol(UP + i, Sym::Up, [X + 220, y, 28, 26], "Move Up", false);
+        }
+        l.symbol(DROP + i, Sym::Close, [X + 252, y, 28, 26], "Take Off", false);
+    }
+    l.add(ADD_SONG, Kind::Primary, [X, 456, W, 32], "Add This Song", 0).live = t.takes(f.track);
+    let mut c = Column { x: X, y: 502, w: W };
+    c.wide(l, DESIGN, f);
+    l.say(Kind::Small, [X, 566, W, 16], if t.songs.is_empty() { "Saved on this computer only.".into() } else { format!("{}. Saved here only.", t.long()) });
+    let sure = f.mine.sure == NEW_TAPE;
+    l.add(SAVE_TAPE, Kind::Button, [X, 600, 164, 32], "Save as Picture…", 0).live = !t.songs.is_empty();
+    l.add(NEW_TAPE, Kind::Button, [X + 176, 600, 104, 32], if sure { "Yes, Clear" } else { "Start Over" }, 0).live = *t != Default::default();
+}

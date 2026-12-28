@@ -16,7 +16,7 @@ $scripts = @{ arabic = 0x645, 0x631, 0x62D, 0x628, 0x627, 0x20, 0x628, 0x643; hi
 Words (($scripts.Values | ForEach-Object { -join ($_ | ForEach-Object { [char]$_ }) }) -join '  ')
 Open-Tonearm; Shot 'wall-scripts' (App); Quit-Tonearm
 Words 'There is a light that never goes out'
-Open-Tonearm; Press 21; Shot 'wall-clean' (App)
+Open-Tonearm; Press 61; Shot 'wall-clean' (App)
 Press 1111; Start-Sleep 1; Shot 'wall-chalk' (App)
 Press 1113; Start-Sleep 1; Shot 'wall-print' (App)
 Press 1112; Start-Sleep 1; Shot 'wall-neon' (App)
@@ -28,13 +28,13 @@ Press 55; Start-Sleep 4; Shot 'wall-dialog'
 Need (Test-Path $photo) 'the photo is kept as a copy'
 $b = [IO.File]::ReadAllBytes($photo); Need ([BitConverter]::ToUInt32($b, 0) -eq 800 -and [BitConverter]::ToUInt32($b, 4) -eq 533) 'and stands upright'
 Shot 'wall-photo' (App)
-Quit-Tonearm; Open-Tonearm; Shot 'wall-photo-again' (App); Press 21
+Quit-Tonearm; Open-Tonearm; Shot 'wall-photo-again' (App); Press 61
 Press 56; Start-Sleep 1; Need (-not (Test-Path $photo) -and -not (Has 56)) 'the photo can be taken down'
 Press 55; Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2
 Need ((App) -ne $none -and -not (Test-Path $photo)) 'and choosing none leaves the wall as it is'
 Press 55; Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait("$PWD\tests\photo.jpg{ENTER}"); Start-Sleep 3
 
-Press 206; Start-Sleep 3; Press 1121; Start-Sleep 2; CloseApp; Shot 'wall-closer'
+Press 21; Press 206; Start-Sleep 3; Press 1121; Start-Sleep 2; CloseApp; Shot 'wall-closer'
 Tell 0x111 1122 0; Shot 'wall-close-up'
 if ($music) {
   $before = @((Get-Content dist\wall-player.txt) -match '^button').Count

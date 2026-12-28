@@ -1,4 +1,5 @@
-//! Pretends to be a music app for the tests on real machines: fake_player COVER SECONDS [live]
+//! Pretends to be a music app for the tests on real machines: fake_player COVER SECONDS [live | next=FILE]
+//! With `next` it plays from an album, and goes on to another one when that file appears.
 //! On Windows it prints what it is told to do, and what Windows says is playing.
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
@@ -35,12 +36,16 @@ fn main() -> windows::core::Result<()> {
     d.SetType(MediaPlaybackType::Music)?;
     d.MusicProperties()?.SetTitle(h!("Test Pressing"))?;
     d.MusicProperties()?.SetArtist(h!("Nobody"))?;
+    let next = a.get(3).and_then(|v| v.strip_prefix("next="));
+    if next.is_some() {
+        d.MusicProperties()?.SetAlbumTitle(h!("First Record"))?;
+    }
     d.SetThumbnail(&RandomAccessStreamReference::CreateFromStream(&stream)?)?;
     d.Update()?;
     c.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
     let t = SystemMediaTransportControlsTimelineProperties::new()?;
     // a live stream in a browser never ends
-    let end = TimeSpan { duration: if a.len() > 3 { i64::MAX } else { 200 * 10_000_000 } };
+    let end = TimeSpan { duration: if a.get(3).is_some_and(|v| v == "live") { i64::MAX } else { 200 * 10_000_000 } };
     t.SetEndTime(end)?;
     t.SetMaxSeekTime(end)?;
     c.UpdateTimelineProperties(&t)?;
@@ -50,18 +55,32 @@ fn main() -> windows::core::Result<()> {
         let p = s.TryGetMediaPropertiesAsync()?.join();
         println!("session {:?} title {:?} current {}", s.SourceAppUserModelId()?, p.and_then(|p| p.Title()), all.GetCurrentSession().is_ok());
     }
-    std::thread::sleep(std::time::Duration::from_secs(a[2].parse().unwrap()));
+    if wait(next, a[2].parse().unwrap()) {
+        d.MusicProperties()?.SetTitle(h!("Second Pressing"))?;
+        d.MusicProperties()?.SetAlbumTitle(h!("Another Record"))?;
+        d.Update()?;
+        wait(None, a[2].parse().unwrap());
+    }
     Ok(())
+}
+
+/// Until the file is there, which is true, or the time is up.
+#[cfg(any(windows, target_os = "macos"))]
+fn wait(file: Option<&str>, seconds: u64) -> bool {
+    (0..seconds * 4).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        file.is_some_and(|f| std::path::Path::new(f).exists())
+    })
 }
 
 #[cfg(target_os = "macos")]
 fn main() {
     use objc2_foundation::*;
-    let send = |state: &str| {
-        let (name, artist, state) = (NSString::from_str("Test Pressing"), NSString::from_str("Nobody"), NSString::from_str(state));
+    let send = |name: &str, album: &str, state: &str| {
+        let (name, album, artist, state) = (NSString::from_str(name), NSString::from_str(album), NSString::from_str("Nobody"), NSString::from_str(state));
         let length = NSNumber::new_f64(210_000.0);
-        let keys = [ns_string!("Name"), ns_string!("Artist"), ns_string!("Player State"), ns_string!("Duration")];
-        let info = NSDictionary::<NSString, NSObject>::from_slices(&keys, &[&**name, &**artist, &**state, &***length]);
+        let keys = [ns_string!("Name"), ns_string!("Artist"), ns_string!("Album"), ns_string!("Player State"), ns_string!("Duration")];
+        let info = NSDictionary::<NSString, NSObject>::from_slices(&keys, &[&**name, &**artist, &**album, &**state, &***length]);
         unsafe {
             NSDistributedNotificationCenter::defaultCenter().postNotificationName_object_userInfo_deliverImmediately(
                 ns_string!("com.spotify.client.PlaybackStateChanged"),
@@ -72,9 +91,13 @@ fn main() {
         };
     };
     let a: Vec<String> = std::env::args().collect();
-    send("Playing");
-    std::thread::sleep(std::time::Duration::from_secs(a[2].parse().unwrap()));
-    send("Paused");
+    let next = a.get(3).and_then(|v| v.strip_prefix("next="));
+    send("Test Pressing", if next.is_some() { "First Record" } else { "" }, "Playing");
+    if wait(next, a[2].parse().unwrap()) {
+        send("Second Pressing", "Another Record", "Playing");
+        wait(None, a[2].parse().unwrap());
+    }
+    send("Test Pressing", "", "Paused");
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

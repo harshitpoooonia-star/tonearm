@@ -5,7 +5,8 @@
 $NOTE = 53; $LOVE = 46; $DAYLIGHT = 208; $KEEP = 210; $FORGET = 50
 $notes = "$env:LOCALAPPDATA\Tonearm\notes.txt"; $diary = "$env:LOCALAPPDATA\Tonearm\diary.txt"
 function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 1 }
-function Kept($file, $what) { (Test-Path $file) -and (Select-String -Quiet -Path $file -SimpleMatch $what) }
+# slow machines are still typing when the keys are sent
+function Kept($file, $what) { foreach ($i in 1..10) { if ((Test-Path $file) -and (Select-String -Quiet -Path $file -SimpleMatch $what)) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
 Remove-Item $notes, $diary -ErrorAction SilentlyContinue
 $env:TONEARM_HURRY = '44' # a side takes half a minute
@@ -25,10 +26,10 @@ if ($music) {
   Need ((App) -ne $none -and -not (Has $NOTE)) 'Esc goes from the note back to the room'
 } else { '::warning::NOT CHECKED with music: this Windows shows no player to any app' | Out-Host }
 
-Press 40; Start-Sleep 1; Shot 'mine-listen' (App)
-Press 1091; Start-Sleep 1; Enter 52 'Be here now'; Shot 'mine-words' (App)
+Press 61; Press 1091; Start-Sleep 1; Enter 52 'Be here now'; Shot 'mine-words' (App)
 Need (Kept $notes 'Be here now') 'words for the wall are saved'
 Press 1092; Start-Sleep 1; Shot 'mine-question' (App)
+Press 40; Start-Sleep 1; Shot 'mine-listen' (App)
 Press $DAYLIGHT; Start-Sleep 1; Shot 'mine-daylight' (App)
 Need ((Saved DayLight) -eq '1' -and (Saved Wall) -eq '2') 'both choices are saved'
 Press $DAYLIGHT
