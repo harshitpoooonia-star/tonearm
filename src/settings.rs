@@ -24,13 +24,23 @@ pub const DAYLIGHT: usize = 8;
 pub const WALL: usize = 9;
 /// Whether what was played may be written down. Off until the user says so.
 pub const DIARY: usize = 10;
+/// How the words on the wall are written.
+pub const LETTERING: usize = 11;
+/// How near the desktop looks at the room.
+pub const FRAMING: usize = 12;
+/// How large the things stand over the user's own wallpaper.
+pub const THEIR_SIZE: usize = 13;
+/// The options of `LETTERING` that the drawing knows more about than a typeface.
+pub const HANDWRITTEN: u8 = 1;
+pub const NEON: u8 = 2;
+pub const PRINT: u8 = 3;
 /// The options of `WALL` that put something there.
 pub const OWN_WORDS: u8 = 1;
 pub const QUESTIONS: u8 = 2;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 11] = [
+pub const ROWS: [Row; 14] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "To find lyrics, sends title, artist and length of each track to lrclib.net, unless the player has them itself." },
@@ -43,6 +53,9 @@ pub const ROWS: [Row; 11] = [
     Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
     Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first when a song has them." },
     Row { key: "Diary", label: "Keep a listening diary", options: ON_OFF, default: 0, note: "Writes down what you play and when, on this computer only. While it's off, nothing is written down." },
+    Row { key: "Lettering", label: "Lettering", options: &["Clean", "Chalk", "Neon", "Print"], default: 0, note: "" },
+    Row { key: "Framing", label: "View", options: &["Whole room", "Closer", "Close-up"], default: 0, note: "" },
+    Row { key: "Size", label: "Size", options: &["Full", "Medium", "Small"], default: 0, note: "" },
 ];
 
 /// Saved once the introduction has been finished or skipped.
@@ -85,7 +98,7 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

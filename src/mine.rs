@@ -1,15 +1,16 @@
 //! What the user made their own: notes on sleeves, records they love, words for the wall and, only if they switch it on,
-//! a diary. It all stays in two small files on this computer.
+//! a diary. It all stays in a few small files on this computer.
 use crate::deck::{Deck, Stage, Track};
 use crate::log::civil;
 use crate::wear::key;
 use crate::pages::Page;
+use crate::photo::Photo;
 use crate::settings::*;
 use crate::side::Side;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 // Commands and text boxes. `pages` has the others.
@@ -29,6 +30,9 @@ pub const PURPOSE: usize = 51;
 pub const WORDS: usize = 52;
 pub const NOTE: usize = 53;
 pub const DAY_LINE: usize = 54;
+/// Asks for a picture file. Each system has its own way of asking.
+pub const PHOTO: usize = 55;
+pub const NO_PHOTO: usize = 56;
 
 /// The most letters that fit each text box.
 pub fn room_for(id: usize) -> usize {
@@ -120,6 +124,8 @@ pub struct Mine {
     days: BTreeMap<u64, String>,
     pub words: String,
     pub purpose: String,
+    /// For the frame on the wall.
+    pub photo: Option<Arc<Photo>>,
     /// Lines from a later version, kept as they are.
     strange: Vec<String>,
     /// The file is there but could not be read, so it must not be written over.
@@ -147,11 +153,11 @@ fn plain(s: &str) -> String {
 }
 
 /// All of the file or none of it, also when the computer goes off in the middle.
-fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+fn replace(path: &Path, text: &[u8]) -> std::io::Result<()> {
     let new = path.with_extension("new");
     std::fs::create_dir_all(path.parent().unwrap_or(path))?;
     let mut f = std::fs::File::create(&new)?;
-    f.write_all(text.as_bytes())?;
+    f.write_all(text)?;
     f.sync_all()?;
     drop(f);
     std::fs::rename(new, path)
@@ -165,6 +171,7 @@ impl Mine {
             days: BTreeMap::new(),
             words: String::new(),
             purpose: String::new(),
+            photo: None,
             strange: vec![],
             unreadable: false,
             saved: String::new(),
@@ -190,6 +197,7 @@ impl Mine {
             }
         }
         m.saved = m.text();
+        m.photo = std::fs::read(m.frame()).ok().and_then(|b| Photo::load(&b)).map(Arc::new);
         m
     }
 
@@ -204,6 +212,22 @@ impl Mine {
 
     fn diary(&self) -> PathBuf {
         self.dir.join("diary.txt")
+    }
+
+    fn frame(&self) -> PathBuf {
+        self.dir.join("photo.rgb")
+    }
+
+    /// Puts this photo in the frame, as a copy, or takes the frame down.
+    pub fn hang(&mut self, photo: Option<Photo>) {
+        let done = match &photo {
+            Some(p) => replace(&self.frame(), &p.save()),
+            None => std::fs::remove_file(self.frame()),
+        };
+        if let Err(e) = done {
+            crate::log::log(&format!("the photo can't be changed on disk: {:?}", e.kind()));
+        }
+        self.photo = photo.map(Arc::new);
     }
 
     fn text(&self) -> String {
@@ -227,7 +251,7 @@ impl Mine {
         if self.unreadable || text == self.saved {
             return;
         }
-        match replace(&self.file(), &text) {
+        match replace(&self.file(), text.as_bytes()) {
             Ok(()) => self.saved = text,
             Err(e) => crate::log::log(&format!("the notes can't be saved: {:?}", e.kind())),
         }
@@ -335,7 +359,7 @@ impl Mine {
         let done = if left.is_empty() {
             std::fs::remove_file(self.diary()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
         } else {
-            replace(&self.diary(), &left)
+            replace(&self.diary(), left.as_bytes())
         };
         if let Err(e) = done {
             return crate::log::log(&format!("the diary can't be deleted: {:?}", e.kind()));
@@ -352,13 +376,14 @@ impl Mine {
 
     // ------------------------------------------------------------ commands
 
-    /// Gives the deck the user's own words, and says whether they are new to it.
+    /// Gives the deck the user's own words and photo, and says whether they are new to it.
     pub fn lend(&self, deck: &mut Deck) -> bool {
-        let new = deck.words != self.words;
-        if new {
+        let same = deck.words == self.words && deck.photo.as_ref().map(Arc::as_ptr) == self.photo.as_ref().map(Arc::as_ptr);
+        if !same {
             deck.words.clone_from(&self.words);
+            deck.photo.clone_from(&self.photo);
         }
-        new
+        !same
     }
 
     /// Closes what the page before this one had open.
@@ -379,6 +404,7 @@ impl Mine {
         let sure = std::mem::take(&mut self.sure) == id;
         match id {
             LISTEN => return Some(Page::Listen),
+            NO_PHOTO => self.hang(None),
             SLEEVE => {
                 self.back = Some(Back::of(&deck.track)?);
                 return Some(Page::Sleeve);
@@ -459,7 +485,7 @@ mod tests {
     impl Stage for Quiet {
         fn room(&mut self, _: &Room) {}
         fn arm(&mut self, _: &Picture, _: bool) {}
-        fn letters(&mut self, _: &str, _: &str, _: f64) -> Vec<u8> {
+        fn letters(&mut self, _: &str, _: &str, _: f64, _: u8) -> Vec<u8> {
             vec![0; crate::scene::LYRIC_SIZE.0 * crate::scene::LYRIC_SIZE.1]
         }
         fn lyric(&mut self, _: Option<&Picture>) {}

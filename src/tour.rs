@@ -105,7 +105,7 @@ mod tests {
             self.rooms += 1;
         }
         fn arm(&mut self, _: &Picture, _: bool) {}
-        fn letters(&mut self, _: &str, _: &str, _: f64) -> Vec<u8> {
+        fn letters(&mut self, _: &str, _: &str, _: f64, _: u8) -> Vec<u8> {
             vec![255; LYRIC_SIZE.0 * LYRIC_SIZE.1]
         }
         fn lyric(&mut self, p: Option<&Picture>) {

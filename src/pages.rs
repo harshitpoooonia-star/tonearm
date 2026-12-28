@@ -1,7 +1,7 @@
 //! What the window shows: the introduction, what is playing, the settings. Both apps turn these lists into their
 //! system's own controls, so the words and the places are the same on both.
 use crate::deck::Track;
-use crate::mine::{self, DIARY_PAGE, LISTEN, Mine, SLEEVE};
+use crate::mine::{self, DIARY_PAGE, LISTEN, Mine, NO_PHOTO, PHOTO, SLEEVE};
 use crate::panels;
 use crate::side::Side;
 use crate::scene::LIGHTS;
@@ -283,10 +283,10 @@ impl Column {
     pub fn flip<'a>(&mut self, l: &'a mut List, row: usize, f: &Facts) -> &'a mut Item {
         l.flip(row, self.row(), f)
     }
-    fn pick(&mut self, l: &mut List, row: usize, f: &Facts) {
+    fn pick<'a>(&mut self, l: &'a mut List, row: usize, f: &Facts) -> &'a mut Item {
         let [x, y, w, h] = self.row();
         l.say(Kind::Body, [x, y + 5, 140, 18], ROWS[row].label);
-        l.add(choice(row, 0), Kind::Choice(row), [x + w - 260, y, 260, h], ROWS[row].label, f.set[row] as usize);
+        l.add(choice(row, 0), Kind::Choice(row), [x + w - 260, y, 260, h], ROWS[row].label, f.set[row] as usize)
     }
     pub fn note(&mut self, l: &mut List, lines: i32, text: impl Into<String>) {
         l.say(Kind::Small, [self.x, self.y + 6, self.w, lines * 16], text);
@@ -472,11 +472,18 @@ fn settings(l: &mut List, f: &Facts) {
     // the room on the left, the app on the right
     let mut c = Column { x: 84, y: 116, w: 436 };
     c.heading(l, "The room");
-    c.group(l, 4);
+    c.group(l, 6);
     c.pick(l, GLOW, f);
     c.pick(l, LYRICS, f);
+    c.pick(l, LETTERING, f);
     c.flip(l, LAMP_ON, f);
     c.flip(l, PILE_ON, f);
+    let [x, y, w, h] = c.row();
+    l.say(Kind::Body, [x, y + 5, 140, 18], "Photo on the wall");
+    if f.mine.photo.is_some() {
+        l.add(NO_PHOTO, Kind::Button, [x + w - 204, y, 88, h], "Take Down", 0);
+    }
+    l.add(PHOTO, Kind::Button, [x + w - 110, y, 110, h], "Choose…", 0).name = "Choose a photo for the wall";
     c.note(l, 2, ROWS[LYRICS].note);
     c.y += 14;
     c.heading(l, "On the desktop");
@@ -484,9 +491,10 @@ fn settings(l: &mut List, f: &Facts) {
     let displays = (f.displays)();
     // shortcut: room for six displays, make this a list if someone has more
     let several = if displays.len() > 1 { displays.len().min(6) } else { 0 };
-    c.group(l, 2 + several.div_ceil(2) as i32);
+    c.group(l, 3 + several.div_ceil(2) as i32);
     c.flip(l, DESKTOP, f);
     c.flip(l, OWN, f).live = on;
+    c.pick(l, if f.set[OWN] == 1 { THEIR_SIZE } else { FRAMING }, f).live = on;
     for pair in displays[..several].chunks(2).enumerate() {
         let [x, y, w, h] = c.row();
         for (j, (name, shown)) in pair.1.iter().enumerate() {

@@ -2,7 +2,9 @@
 use crate::light::{Art, Glow, Rgb, srgb_to_linear};
 use crate::photo::{self, Photo};
 use crate::scene::*;
+use crate::settings::{HANDWRITTEN, NEON};
 use crate::side::DARK;
+use crate::wear;
 use std::sync::OnceLock;
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
@@ -33,8 +35,16 @@ pub struct Room {
     pub label: Picture,
     pub spindle: Picture,
     pub mix: Mix,
-    /// A colour that reads on this wall in this light.
-    pub ink: [u8; 3],
+    pub ink: Ink,
+}
+
+/// Colours for lettering on the wall.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub struct Ink {
+    /// Reads on this wall in this light.
+    pub plain: [u8; 3],
+    /// A tube filled to go with the cover.
+    pub neon: [u8; 3],
 }
 
 /// How bright the baked lights run in each room.
@@ -434,6 +444,16 @@ fn ink(sum: &[u16], cutout: bool) -> [u8; 3] {
     if cutout || contrast(light, wall) >= contrast(dark, wall) { light } else { dark }
 }
 
+/// The strongest colour the cover throws on the wall, made pure, or the red every sign painter starts with.
+fn neon(glow: Option<&Glow>, dim: u8) -> [u8; 3] {
+    let pure = |c: Rgb| {
+        let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+        (hi - lo, c.map(|v| (v - lo * 0.8) / (hi - lo * 0.8).max(1e-4)))
+    };
+    let best = glow.into_iter().flat_map(|g| g.wall).map(pure).filter(|c| c.0 > 0.08).max_by(|a, b| a.0.total_cmp(&b.0));
+    best.map_or([1.0, 0.16, 0.08], |c| c.1).map(|v| ((v.max(0.03) * left(dim)).powf(1.0 / 2.4) * 255.0) as u8)
+}
+
 /// How well two colours read on each other, from 1 to 21, as WCAG defines it.
 fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
     let l = |c: [u8; 3]| {
@@ -496,36 +516,56 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         p[3] = *a;
     }
     let spindle = Picture { w: SPINDLE[2] - SPINDLE[0], h: SPINDLE[3] - SPINDLE[1], bgra: tip };
-    Room { back, label: label(art, lit), spindle, mix, ink: ink(&sum, look.cutout) }
+    Room { back, label: label(art, lit), spindle, mix, ink: Ink { plain: ink(&sum, look.cutout), neon: neon(glow, look.dim) } }
+}
+
+/// Box blur of a strip of lettering, `r` pixels each way.
+fn blur(cover: &[u8], r: usize) -> Vec<u8> {
+    let (w, h) = LYRIC_SIZE;
+    let (mut wide, mut soft) = (cover.to_vec(), vec![0u8; w * h]);
+    for (step, len, lines) in [(1, w, h), (w, h, w)] {
+        let across = if step == 1 { w } else { 1 };
+        for l in 0..lines {
+            let at = |i: usize| l * across + i * step;
+            let mut run: u32 = (0..r).map(|i| wide[at(i)] as u32).sum();
+            for i in 0..len {
+                run += if i + r < len { wide[at(i + r)] as u32 } else { 0 };
+                soft[at(i)] = (run / (2 * r as u32 + 1)) as u8;
+                run -= if i >= r { wide[at(i - r)] as u32 } else { 0 };
+            }
+        }
+        wide.copy_from_slice(&soft);
+    }
+    soft
 }
 
 /// Colours drawn lettering. Over the user's own wallpaper it gets a soft dark halo, so it reads on anything.
-pub fn letter(cover: &[u8], ink: [u8; 3], halo: bool) -> Picture {
+pub fn letter(cover: &[u8], ink: &Ink, style: u8, halo: bool) -> Picture {
     let (w, h) = LYRIC_SIZE;
-    let mut soft = vec![0u8; w * h];
-    if halo {
-        const R: usize = 7;
-        let mut wide = cover.to_vec();
-        for (step, len, lines) in [(1, w, h), (w, h, w)] {
-            let across = if step == 1 { w } else { 1 };
-            for l in 0..lines {
-                let at = |i: usize| l * across + i * step;
-                let mut run: u32 = (0..R).map(|i| wide[at(i)] as u32).sum();
-                for i in 0..len {
-                    run += if i + R < len { wide[at(i + R)] as u32 } else { 0 };
-                    soft[at(i)] = (run / (2 * R as u32 + 1)) as u8;
-                    run -= if i >= R { wide[at(i - R)] as u32 } else { 0 };
-                }
-            }
-            wide.copy_from_slice(&soft);
-        }
-    }
     let mut bgra = vec![0u8; w * h * 4];
-    for ((c, s), d) in cover.iter().zip(&soft).zip(bgra.as_chunks_mut::<4>().0) {
-        if *c | *s > 0 {
-            let a = *c as u32 * 235 / 255;
-            let under = (*s as u32 * 2).min(150) * (255 - a) / 255;
-            *d = [ink[2], ink[1], ink[0], 255].map(|v| (v as u32 * a / 255) as u8);
+    let soft = if halo { blur(cover, 7) } else { vec![0; w * h] };
+    if style == NEON {
+        // Glass tubes: nearly white inside, and light with no body around them, which the window system adds to the wall.
+        let (near, far) = (blur(&blur(cover, 3), 5), blur(&blur(cover, 18), 26));
+        let tube = ink.neon.map(|v| 255.0 - (255.0 - v as f32) * 0.28);
+        for (i, d) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (i % w, i / w);
+            let edge = (x.min(w - 1 - x).min(y).min(h - 1 - y) as f32 / 40.0).min(1.0);
+            let a = cover[i] as f32 / 255.0;
+            let light = (near[i] as f32 / 255.0 * 0.75 + far[i] as f32 / 255.0 * 1.1) * edge * (1.0 - a);
+            let c = |k: usize| (tube[k] * a + ink.neon[k] as f32 * light).min(255.0) as u8;
+            let under = (soft[i] as f32 * 2.0).min(150.0) * (1.0 - a);
+            *d = [c(2), c(1), c(0), (a * 255.0 + under) as u8];
+        }
+        return Picture { w, h, bgra };
+    }
+    for (i, d) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        if cover[i] | soft[i] > 0 {
+            // chalk leaves out the deeper pores of the wall
+            let pores = if style == HANDWRITTEN { (0.45 + 1.1 * wear::noise(7, (i % w) as f32, (i / w) as f32, 0.45)).min(1.0) } else { 1.0 };
+            let a = (cover[i] as f32 * pores) as u32 * 235 / 255;
+            let under = (soft[i] as u32 * 2).min(150) * (255 - a) / 255;
+            *d = [ink.plain[2], ink.plain[1], ink.plain[0], 255].map(|v| (v as u32 * a / 255) as u8);
             d[3] = (a + under) as u8;
         }
     }
@@ -665,8 +705,8 @@ mod tests {
                     let (x, y) = project(&m, u, v);
                     let p = (y as usize * W + x as usize) * 4;
                     let wall = [r.back.bgra[p + 2], r.back.bgra[p + 1], r.back.bgra[p]];
-                    let c = contrast(r.ink, wall);
-                    assert!(c > 3.0, "scene {scene} cover {rgb:?}: {:?} on {wall:?} is {c}", r.ink);
+                    let c = contrast(r.ink.plain, wall);
+                    assert!(c > 3.0, "scene {scene} cover {rgb:?}: {:?} on {wall:?} is {c}", r.ink.plain);
                 }
             }
         }
@@ -677,11 +717,16 @@ mod tests {
         let mut c = vec![0u8; LYRIC_SIZE.0 * LYRIC_SIZE.1];
         let mid = LYRIC_SIZE.0 * 100 + 200;
         c[mid - 20..mid + 20].fill(255);
-        for halo in [false, true] {
-            let p = letter(&c, [255, 200, 100], halo);
+        for (halo, style) in [(false, 0), (true, 0), (false, HANDWRITTEN), (true, HANDWRITTEN)] {
+            let p = letter(&c, &Ink { plain: [255, 200, 100], neon: [255, 0, 0] }, style, halo);
             assert!(p.bgra.as_chunks::<4>().0.iter().all(|c| c[..3].iter().all(|v| *v <= c[3])));
             assert_eq!(p.bgra[(mid - LYRIC_SIZE.0 * 3) * 4 + 3] > 0, halo);
         }
+        (0..8).for_each(|i| c[mid + LYRIC_SIZE.0 * i - 20..][..40].fill(255));
+        let tube = letter(&c, &Ink { plain: [0; 3], neon: [255, 0, 0] }, NEON, false).bgra;
+        let beside = &tube[(mid - LYRIC_SIZE.0 * 6) * 4..][..4];
+        assert!(beside[2] > 20 && beside[3] == 0, "light without a body, to be added to the wall: {beside:?}");
+        assert!(tube[..LYRIC_SIZE.0 * 4].iter().all(|v| *v == 0), "no edge to be seen");
     }
 
     #[test]

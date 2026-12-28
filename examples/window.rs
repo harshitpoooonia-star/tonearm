@@ -102,6 +102,7 @@ fn main() {
     mine.day = 20_815;
     mine.back = Back::of(&track);
     mine.words = "Be here".into();
+    mine.photo = has("photo").then(|| std::sync::Arc::new(tonearm::photo::Photo { w: 1, h: 1, rgb: vec![0; 3] }));
     let songs = [("Harvest Moon", "Neil Young", 3, 300), ("So What", "Miles Davis", 1, 540), ("Pink Moon", "Nick Drake", 5, 180), ("Clair de Lune", "Claude Debussy", 1, 310)];
     mine.plays = Some(songs.iter().enumerate().flat_map(|(i, &(t, a, n, seconds))| (0..n).map(move |j| Play { at: 20_815 * 86400 + 30_000 + i as u64 * 9_000 + j * 300, seconds, title: t.into(), artist: a.into(), album: t.into() })).collect());
     let items = page(p, &Facts {

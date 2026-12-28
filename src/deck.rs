@@ -7,6 +7,7 @@ use crate::scene::*;
 use crate::settings::*;
 use crate::side::Side;
 use crate::wear::{self, aged};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Time since the app started. The deck never reads a clock itself, so tests and the web preview bring their own.
@@ -55,8 +56,9 @@ pub trait Stage {
     fn room(&mut self, room: &Room);
     fn arm(&mut self, arm: &Picture, quick: bool);
     /// The system's own text drawing: `line` large, `next` smaller and greyer below it, centred, white on black,
-    /// `LYRIC_SIZE` pixels, one byte each. `size` is the height of the large letters.
-    fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8>;
+    /// `LYRIC_SIZE` pixels, one byte each. `size` is the height of the large letters,
+    /// `style` an option of `LETTERING`.
+    fn letters(&mut self, line: &str, next: &str, size: f64, style: u8) -> Vec<u8>;
     /// The lettering for the wall, or nothing.
     fn lyric(&mut self, p: Option<&Picture>);
     /// Handed to the system compositor, which turns the label without waking the app.
@@ -112,14 +114,33 @@ pub fn touch(x: f64, y: f64) -> Option<Touch> {
     }
 }
 
-/// Fills the screen with the room, cropping what doesn't fit: scale, left, top.
-pub fn fit(w: f64, h: f64) -> (f64, f64, f64) {
-    let s = (w / W as f64).max(h / H as f64);
-    (s, (w - W as f64 * s) / 2.0, (h - H as f64 * s) / 2.0)
+/// Scale and offset that lay the room over a display of this size. It always reaches every edge,
+/// unless the things stand smaller over the user's own wallpaper; then they stand at the bottom.
+pub fn fit(w: f64, h: f64, set: &Values) -> (f64, f64, f64) {
+    let whole = (w / W as f64).max(h / H as f64);
+    if set[OWN] == 1 && set[THEIR_SIZE] > 0 {
+        let s = whole * [1.0, 0.72, 0.5][set[THEIR_SIZE] as usize];
+        return (s, (w - W as f64 * s) / 2.0, h - H as f64 * s);
+    }
+    // what to look at: everything, all but the lamp, or the sleeve and the turntable
+    let (near, x, y) = [(1.0, W as f64 / 2.0, H as f64 / 2.0), (1.286, 1180.0, 870.0), (1.5, 1020.0, 850.0)][set[FRAMING] as usize];
+    // on a very wide display, never so near that the sleeve loses its top
+    let s = whole * f64::min(near, h / whole / 860.0).max(1.0);
+    let y = if near > 1.0 { y.min(320.0 + h / s / 2.0) } else { y };
+    (s, (w / 2.0 - x * s).clamp(w - W as f64 * s, 0.0), (h / 2.0 - y * s).clamp(h - H as f64 * s, 0.0))
+}
+
+/// Where the lettering hangs, for a display with this `fit`: as high as it can be seen, and clear of the turntable.
+pub fn wall((s, _, y): (f64, f64, f64)) -> [(f32, f32); 4] {
+    let (high, low) = (LYRIC[0].1 as f64, 345.0);
+    let top = (-y / s + 40.0).clamp(high, low);
+    let m = square_to_quad(&LYRIC);
+    let down = project(&invert(&m), LYRIC[0].0 as f64, top).1;
+    [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| project(&m, u, v + down)).map(|p| (p.0 as f32, p.1 as f32))
 }
 
 /// What a room was drawn from: the look, the cover, which picture of it, the pile.
-type Drawn = (Look, u64, (bool, Option<u64>), Vec<u64>);
+type Drawn = (Look, u64, (bool, Option<u64>, Option<usize>), Vec<u64>);
 
 /// How long a player may take to do what it's asked.
 const SLOW: Duration = Duration::from_secs(5);
@@ -140,13 +161,13 @@ pub struct Deck {
     /// A finer picture for the sleeve, when there is one.
     sharp: Option<Art>,
     mix: Mix,
-    ink: [u8; 3],
+    ink: Ink,
     /// Small copies of covers that have been played, newest last.
     pile: Vec<(u64, Art)>,
     played: bool,
     lines: Lines,
     asked: Option<String>,
-    sung: (String, String, [u8; 3]),
+    sung: (String, String, (Ink, u8)),
     pose: usize,
     arm_drawn: bool,
     covered: bool,
@@ -157,7 +178,8 @@ pub struct Deck {
     pub side: Option<Side>,
     /// The user's own words for the wall.
     pub words: String,
-    photo: Option<Photo>,
+    /// The user's photo for the frame, if there is one.
+    pub photo: Option<Arc<Photo>>,
     /// The question about lyrics is still out.
     waiting: bool,
     day: u8,
@@ -207,7 +229,7 @@ impl Deck {
             drawn: None,
             sharp: None,
             mix: Mix::default(),
-            ink: [0; 3],
+            ink: Ink::default(),
             pile: vec![],
             played: false,
             lines: vec![],
@@ -316,11 +338,11 @@ impl Deck {
         self.look_at_the_clock(now, stage);
         self.wear();
         let pile = if self.shown()[PILE_ON] == 1 { &self.pile[..] } else { &[] };
-        let want = (self.look(), self.track.art_id, (self.sharp.is_some(), self.track.loved), pile.iter().map(|p| p.0).collect());
+        let want = (self.look(), self.track.art_id, (self.sharp.is_some(), self.track.loved, self.photo.as_ref().map(|p| Arc::as_ptr(p) as usize)), pile.iter().map(|p| p.0).collect());
         if self.drawn.as_ref() != Some(&want) {
             let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
             let sleeve = self.worn.as_ref().map(|w| &w.0).or(self.sharp.as_ref());
-            let room = render_room(self.track.art.as_ref(), sleeve, self.glow.as_ref(), want.0, &covers, self.photo.as_ref());
+            let room = render_room(self.track.art.as_ref(), sleeve, self.glow.as_ref(), want.0, &covers, self.photo.as_deref());
             stage.room(&room);
             (self.mix, self.ink) = (room.mix, room.ink);
             self.drawn = Some(want);
@@ -395,12 +417,6 @@ impl Deck {
         }
     }
 
-    /// The user's photo for the wall, or none.
-    pub fn hang(&mut self, photo: Option<Photo>, now: Duration, stage: &mut impl Stage) {
-        (self.photo, self.drawn) = (photo, None);
-        self.refresh(now, stage);
-    }
-
     /// Corrects the clock, so jumping around in a track moves the arm at its next step.
     pub fn seek(&mut self, position: Duration, length: Duration, now: Duration) {
         (self.track.position, self.track.length, self.seen) = (position, length, now);
@@ -458,10 +474,11 @@ impl Deck {
             },
         };
         let next = if mode == 2 { next } else { "" };
+        let style = self.shown()[LETTERING];
         let shown = !(line.is_empty() && next.is_empty());
-        let want = (line.to_string(), next.to_string(), if shown { self.ink } else { [0; 3] });
+        let want = (line.to_string(), next.to_string(), if shown { (self.ink, style) } else { Default::default() });
         if want != self.sung {
-            let p = shown.then(|| letter(&stage.letters(line, next, lyrics::size(line)), self.ink, self.cutout()));
+            let p = shown.then(|| letter(&stage.letters(line, next, lyrics::size(line), style), &self.ink, style, self.cutout()));
             stage.lyric(p.as_ref());
             self.sung = want;
         }
@@ -540,7 +557,7 @@ mod tests {
         fn arm(&mut self, _: &Picture, _: bool) {
             self.arms += 1;
         }
-        fn letters(&mut self, line: &str, next: &str, _: f64) -> Vec<u8> {
+        fn letters(&mut self, line: &str, next: &str, _: f64, _: u8) -> Vec<u8> {
             self.words.push(format!("{line}|{next}"));
             vec![255; LYRIC_SIZE.0 * LYRIC_SIZE.1]
         }
@@ -563,7 +580,7 @@ mod tests {
         }
     }
 
-    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0];
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {
@@ -871,8 +888,34 @@ mod tests {
         assert_eq!(touch((LAMP[0].0 + LAMP[1].0) as f64 / 2.0, (LAMP[0].1 + LAMP[1].1) as f64 / 2.0), Some(Touch::Lamp));
         assert_eq!(touch(5.0, 5.0), None);
         for (w, h) in [(3840.0, 2160.0), (3440.0, 1440.0), (1080.0, 1920.0), (1512.0, 982.0)] {
-            let (k, x, y) = fit(w, h);
-            assert!(x <= 0.0 && y <= 0.0 && W as f64 * k + x >= w - 1e-6 && H as f64 * k + y >= h - 1e-6);
+            for view in 0..3 {
+                let mut set = load(|_| None);
+                set[FRAMING] = view;
+                let (k, x, y) = fit(w, h, &set);
+                assert!(x <= 0.0 && y <= 0.0 && W as f64 * k + x >= w - 1e-6 && H as f64 * k + y >= h - 1e-6);
+                (set[OWN], set[THEIR_SIZE]) = (1, view);
+                let (k, _, y) = fit(w, h, &set);
+                assert!((H as f64 * k + y - h).abs() < 1e-6 || view == 0, "they stand on the lower edge");
+            }
         }
+    }
+
+    #[test]
+    fn every_view_shows_the_sleeve_the_turntable_and_the_words() {
+        for (w, h) in [(2560.0, 1440.0), (1440.0, 900.0), (1512.0, 982.0), (3440.0, 1440.0)] {
+            for view in 0..3 {
+                let mut set = load(|_| None);
+                set[FRAMING] = view;
+                let at = fit(w, h, &set);
+                let on = |p: (f32, f32)| {
+                    let (x, y) = (p.0 as f64 * at.0 + at.1, p.1 as f64 * at.0 + at.2);
+                    (0.0..=w).contains(&x) && (0.0..=h).contains(&y)
+                };
+                let words = wall(at);
+                assert!(words.iter().chain(&RECORD).chain(&SLEEVE).all(|p| on(*p)), "{w}x{h} view {view} {words:?}");
+                assert!(words[2].1 < 795.0 && words[0].1 >= LYRIC[0].1 - 0.1, "clear of the arm: {words:?}");
+            }
+        }
+        assert!(wall(fit(1440.0, 900.0, &load(|_| None))).iter().zip(&LYRIC).all(|(a, b)| (a.0 - b.0).abs() < 0.1), "as before in the whole room");
     }
 }

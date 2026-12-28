@@ -13,7 +13,7 @@ pub const LEVELS: u8 = 16;
 pub const LOVED: u8 = 12;
 
 /// Smooth noise, `0..1`, about `n` lumps across the sleeve.
-fn noise(seed: u64, x: f32, y: f32, n: f32) -> f32 {
+pub(crate) fn noise(seed: u64, x: f32, y: f32, n: f32) -> f32 {
     let (x, y) = (x * n, y * n);
     let at = |i: f32, j: f32| {
         let mut h = seed ^ (i as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (j as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
