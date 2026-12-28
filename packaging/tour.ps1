@@ -3,7 +3,8 @@
 & "$PSScriptRoot\clear.ps1"
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $NEXT = 24; $SKIP = 26; $NIGHT = 1000; $MORNING = 1001; $DESKTOP = 206; $LOGIN = 7
-function Open-Tonearm { $script:app = Start-Process dist\Tonearm.exe -PassThru; Start-Sleep 6; & "$PSScriptRoot\clear.ps1" }
+# Windows on ARM translates the program at its very first start, which has taken from 5 to over 8 seconds there
+function Open-Tonearm { $script:app = Start-Process dist\Tonearm.exe -PassThru; foreach ($i in 1..30) { if ((App) -ne $none) { break }; Start-Sleep 1 }; Start-Sleep 5; & "$PSScriptRoot\clear.ps1" }
 function Quit-Tonearm { Tell 0x111 8 0; if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' } }
 
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue
