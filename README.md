@@ -45,8 +45,8 @@ needs to ask and lets you pick a room. You can skip it, and see it again from Se
 After that the room fills the window, and what you need floats on it as glass: the player at the bottom, the rooms and the
 settings at the top right. On macOS 26 that is Apple's own Liquid Glass. Older Macs and Windows get glass that Tonearm draws
 from the room behind it. If your system is set to less transparency or more contrast, the glass turns solid and gets clear edges.
-Close it and Tonearm stays
-by the clock (Windows) or in the menu bar (Mac), where you can also play, skip, open the window and quit.
+Close it and Tonearm stays by the clock (Windows) or in the menu bar (Mac), where you can also play, skip, open the window
+and quit.
 
 Both of these are off until you switch them on:
 
@@ -144,14 +144,17 @@ the arm is parked or the desktop is covered it does not wake at all. `cargo run 
 `-- lyrics`) measures the shared core on Linux: about 1 s of CPU per track, 0.45% of one core, with or without lyrics.
 Peak memory there is about 71 MB, over the 60 MB goal.
 
-Measured by CI on build machines with a small display and a test track playing:
+Measured by CI on build machines with a small display and a test track playing, added to what the system uses anyway:
 
 | | App CPU, on the desktop | App CPU, window open | Compositor CPU | Memory |
 |---|---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | 0.04% | 0.04 to 0.07% | up to 0.46% | 12 to 22 MB |
-| macOS 26, Apple silicon | 0.04 to 0.07% | 0.14 to 0.21% | up to 0.83% | 45 to 47 MB |
-| macOS 15, Apple silicon | 0.06% | 0.12 to 0.18% | up to 0.37% | 36 to 40 MB |
-| macOS 15, Intel | 0.03 to 0.05% | 0.08 to 0.16% | up to 0.35% | 34 to 37 MB |
+| Windows Server 2025 (the Windows 11 desktop) | 0.03 to 0.05% | 0.04 to 0.17% | up to 0.5% | 14 to 21 MB |
+| Windows 11, ARM, no graphics card | 0.08 to 0.14% | 0.10 to 0.26% | up to 2.7% | 31 to 36 MB |
+| macOS 15, Apple silicon | 0.04 to 0.06% | 0.11 to 0.14% | up to 2.5% | 43 to 47 MB |
+| macOS 15, Intel | 0.04 to 0.05% | 0.10 to 0.26% | up to 1.9% | 40 to 42 MB |
+
+The Mac's compositor numbers are for a turning record on a machine without a real graphics card. While the record stands
+still, as with Reduce Motion, it is 0.3%. Nobody has measured a real Mac or PC yet.
 
 ## For developers
 
@@ -182,7 +185,8 @@ Measured by CI on build machines with a small display and a test track playing:
     packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
-CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
-and fails when two measurements in a row are above 0.1% app CPU (0.2% on the Mac with the window open), 1% added compositor
-CPU or 60 MB. The Windows 11 machine
-is an ARM one that translates the program and has no graphics card, so its CPU limits are twice that.
+CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the
+needle's path, plays a track in the real Music app on the Mac, and fails when two measurements in a row are above 60 MB,
+0.1% app CPU (0.2% on the Mac with the window open) or 1% added compositor CPU. Two machines without a graphics card have
+higher limits: the Windows 11 one is an ARM machine that translates the program, with 0.2% and 2%, or 3% while two records
+turn at once, and a Mac's window server may use 4% while a record turns.
