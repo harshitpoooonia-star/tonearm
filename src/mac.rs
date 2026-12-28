@@ -10,14 +10,14 @@ use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_io_surface::*;
 use objc2_quartz_core::*;
-use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, KEPT, Photo}, room::*, scene::*, settings::*, spotify::*, tape::SHEET, tour::Tour};
+use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{self, AGAIN, Photo}, room::*, scene::*, settings::*, spotify::*, tape::SHEET, tour::Tour};
 use std::alloc::{self, GlobalAlloc, Layout};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::time::Duration;
 
@@ -529,7 +529,7 @@ fn photo(file: &NSData) -> Option<Photo> {
     unsafe {
         let source = CGImageSourceCreateWithData(file, std::ptr::null())?;
         let keys = [kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize];
-        let values = [NSNumber::new_bool(true), NSNumber::new_bool(true), NSNumber::new_usize(KEPT)];
+        let values = [NSNumber::new_bool(true), NSNumber::new_bool(true), NSNumber::new_usize(photo::KEPT)];
         let cg = CGImageSourceCreateThumbnailAtIndex(&source, 0, &NSDictionary::from_slices(&keys, &[&*values[0], &*values[1], &*values[2]]))?;
         let (w, h) = (CGImage::width(Some(&cg)), CGImage::height(Some(&cg)));
         Some(Photo { w, h, rgb: paint(&cg, w, h, rect(0.0, 0.0, w as f64, h as f64))? })
@@ -554,6 +554,8 @@ fn jpeg(rgb: &[u8], w: usize) -> Option<Retained<NSData>> {
 struct Native;
 
 static SPOTIFY: Remote<Native> = Remote::new(Native);
+/// What the keychain holds, once asked. The settings show it on every change, and the keychain takes its time.
+static KEPT: Mutex<Option<Option<String>>> = Mutex::new(None);
 
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
@@ -622,6 +624,8 @@ impl System for Native {
     }
 
     fn keep(&self, secret: Option<&str>) -> bool {
+        let mut known = KEPT.lock().unwrap();
+        *known = None;
         let gone = unsafe { SecItemDelete(&vault(None)) } == 0;
         let Some(s) = secret else { return gone };
         let data = NSData::with_bytes(s.as_bytes());
@@ -629,11 +633,13 @@ impl System for Native {
     }
 
     fn kept(&self) -> Option<String> {
-        let mut out = std::ptr::null_mut();
-        let yes = NSNumber::new_bool(true);
-        let status = unsafe { SecItemCopyMatching(&vault(Some((kSecReturnData, yes.as_ref()))), &mut out) };
-        let data = unsafe { Retained::from_raw(out) }.filter(|_| status == 0)?;
-        Some(String::from_utf8_lossy(&data.to_vec()).into_owned())
+        KEPT.lock().unwrap().get_or_insert_with(|| {
+            let mut out = std::ptr::null_mut();
+            let yes = NSNumber::new_bool(true);
+            let status = unsafe { SecItemCopyMatching(&vault(Some((kSecReturnData, yes.as_ref()))), &mut out) };
+            let data = unsafe { Retained::from_raw(out) }.filter(|_| status == 0)?;
+            Some(String::from_utf8_lossy(&data.to_vec()).into_owned())
+        }).clone()
     }
 }
 
@@ -657,7 +663,7 @@ struct App {
 }
 
 /// The newer version that was found.
-static UPDATE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static UPDATE: Mutex<Option<String>> = Mutex::new(None);
 
 impl App {
     fn play(&mut self, mut t: Track) {
@@ -752,6 +758,13 @@ define_class!(
         }
 
         /// A click on the Dock icon, or opening the app again.
+        /// Perhaps back from System Settings, where the login item can be changed too.
+        #[unsafe(method(applicationDidBecomeActive:))]
+        fn active(&self, _: &NSNotification) {
+            *AT_LOGIN.lock().unwrap() = None;
+            self.refresh();
+        }
+
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopened(&self, _: &NSApplication, _: bool) -> bool {
             self.open();
@@ -1382,6 +1395,7 @@ impl Controller {
     }
 
     fn turn_to(&self, p: Page) {
+        *AT_LOGIN.lock().unwrap() = None;
         self.with(|a| {
             a.mine.turned(p);
             a.page = p;
@@ -2231,12 +2245,18 @@ fn login_item() -> Retained<AnyObject> {
     unsafe { msg_send![class!(SMAppService), mainAppService] }
 }
 
+/// Forgotten on a change of page and when the app comes to the front. Asking can take a quarter of a second.
+static AT_LOGIN: Mutex<Option<bool>> = Mutex::new(None);
+
 fn at_login() -> bool {
-    let status: isize = unsafe { msg_send![&login_item(), status] };
-    status == 1
+    *AT_LOGIN.lock().unwrap().get_or_insert_with(|| {
+        let status: isize = unsafe { msg_send![&login_item(), status] };
+        status == 1
+    })
 }
 
 fn set_at_login(on: bool) {
+    *AT_LOGIN.lock().unwrap() = None;
     let (s, none) = (login_item(), std::ptr::null_mut::<*mut NSError>());
     let _: bool = unsafe { if on { msg_send![&s, registerAndReturnError: none] } else { msg_send![&s, unregisterAndReturnError: none] } };
     let status: isize = unsafe { msg_send![&s, status] };
