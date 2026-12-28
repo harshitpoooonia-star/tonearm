@@ -16,9 +16,10 @@ let ours = windows().filter { $0.owner.lowercased() == "tonearm" }
 let window = ours.first { $0.layer == 0 && $0.at.width > 900 }
 switch a.first {
 case "click": click(v[0], v[1])
-case "desktop": // a place of the 2880 x 1800 room on the desktop
-    let b = CGDisplayBounds(CGMainDisplayID()), s = max(b.width / 2880, b.height / 1800)
-    click(v[0] * s + (b.width - 2880 * s) / 2, v[1] * s + (b.height - 1800 * s) / 2)
+case "desktop": // a place of the 2880 x 1800 room on the desktop, and for a closer view how near and around where
+    let b = CGDisplayBounds(CGMainDisplayID()), near = v.count > 2 ? v[2...4].map { $0 } : [1, 1440, 900]
+    let s = max(b.width / 2880, b.height / 1800) * near[0]
+    click(b.width / 2 + (v[0] - near[1]) * s, b.height / 2 + (v[1] - near[2]) * s)
 case "room": // the same in Tonearm's window, which the room fills
     let w = window!.at, s = w.width / 2880
     click(w.minX + v[0] * s, w.minY + v[1] * s)

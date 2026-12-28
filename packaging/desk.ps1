@@ -57,9 +57,9 @@ function Mouse($x, $y) {
   [W.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
 }
 # clicks a place of the 2880 x 1800 room on the desktop
-function ClickDesk($x, $y) {
-  $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $s = [Math]::Max($b.Width / 2880, $b.Height / 1800)
-  Mouse ($x * $s + ($b.Width - 2880 * $s) / 2) ($y * $s + ($b.Height - 1800 * $s) / 2)
+function ClickDesk($x, $y, $near = 1, $cx = 1440, $cy = 900) {
+  $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $s = [Math]::Max($b.Width / 2880, $b.Height / 1800) * $near
+  Mouse ($b.Width / 2 + ($x - $cx) * $s) ($b.Height / 2 + ($y - $cy) * $s)
 }
 # where a place of the room is in Tonearm's window, which it fills
 function Spot($x, $y) {

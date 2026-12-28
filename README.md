@@ -62,7 +62,11 @@ Both of these are off until you switch them on:
 - **Click things.** The record plays and pauses, the sleeve skips, the lamp switches. Click where the needle travels and
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
-- **Synced lyrics on the wall**, if you turn them on in Settings.
+- **Synced lyrics on the wall**, if you turn them on in Settings. Plain, in chalk, in print, or as a neon sign filled
+  with the colour of the cover.
+- **A photo of yours, in a frame** above the lamp, lit by the room it hangs in.
+- **Closer views.** The desktop can show the whole room, or move in on the sleeve and the turntable. Over your own
+  wallpaper the turntable can stand smaller.
 - **Sleeve notes.** Turn the sleeve over and write on the back. The note is there again whenever that record plays.
 - **Loved records.** Their sleeves show the wear of being taken out often, and no two wear alike.
 - **One side.** Set aside 22 minutes, for reading or for nothing. The arm crosses the record once, the music stops with
@@ -140,6 +144,7 @@ Measured by CI on build machines with a small display and a test track playing:
 | `src/deck.rs` | When to wake, tested with a fake player |
 | `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
 | `src/mine.rs`, `src/panels.rs` | Sleeve notes, loved records, words for the wall and the diary; their pages |
+| `src/photo.rs` | The frame on the wall and the light on it |
 | `src/side.rs`, `src/wear.rs` | Time set aside for music; how a sleeve ages |
 | `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |
 | `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and a few commands |

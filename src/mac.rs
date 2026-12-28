@@ -2145,6 +2145,14 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_stands_upright() {
+        let p = super::photo(&objc2_foundation::NSData::with_bytes(include_bytes!("../tests/photo.jpg"))).expect("read");
+        assert_eq!((p.w, p.h), (800, 533));
+        let (sky, ground) = (&p.rgb[..3], &p.rgb[p.rgb.len() - 3..]);
+        assert!(sky[0] > 120 && sky[2] > 140 && ground.iter().all(|v| *v < 60), "{sky:?} above {ground:?}");
+    }
+
+    #[test]
     fn the_system_hashes_and_draws_lots() {
         tonearm::spotify::check_system(&super::Native);
     }
