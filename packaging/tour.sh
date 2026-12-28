@@ -5,7 +5,9 @@
 . packaging/desk.sh
 id=app.tonearm.desktop
 desktop="Turntable on my desktop"
+button="Turntable on the Desktop"
 login="Start Tonearm when I log in"
+$desk display 1280 800
 osascript -e 'tell application "System Events" to set visible of every process whose name is not "Finder" to false' || true
 # from the disk image into Applications, as a person would
 hdiutil attach -quiet dist/Tonearm.dmg; cp -R /Volumes/Tonearm/Tonearm.app /Applications/; hdiutil detach -quiet /Volumes/Tonearm
@@ -15,7 +17,7 @@ open $app; sleep 6
 screencapture -x dist/first-start.png
 need "the first start opens a window" opened
 need "the first start leaves the desktop alone" not on_desktop
-need "the first start shows the introduction" has "Skip the introduction"
+need "the first start shows the introduction" has "Skip Introduction"
 ui 'get {role, name, description} of UI elements' > dist/window.txt; cat dist/window.txt
 shot tour-1
 $desk room 600 480; sleep 3; shot tour-1-after-a-click-on-the-cover
@@ -44,30 +46,33 @@ need "the turntable on the desktop is off" is "$(value "$desktop")" 0
 press "Open Tonearm"; sleep 2; shot main-silent
 need "the introduction ends in the main window" has Previous
 need "after the introduction the desktop is still untouched" not on_desktop
-press Settings; shot settings; press Done
-press "$desktop"; sleep 2
-need "ticking the box puts the turntable on the desktop" on_desktop
+press Settings; shot settings; press Close
+press Rooms; shot rooms; press Close
+press "Take Your Time"; shot listen; press Close
+press "$button"; sleep 2
+need "the button at the top puts the turntable on the desktop" on_desktop
 shut; screencapture -x dist/desktop.png
 need "closing the window keeps Tonearm running" running
 need "and the turntable on the desktop" on_desktop
 open $app; sleep 3
 need "opening it again shows the window" opened
-press "$desktop"; sleep 2
-need "unticking the box takes the turntable away" not on_desktop
+press "$button"; sleep 2
+need "pressing it again takes the turntable away" not on_desktop
 quit
 
 open $app; sleep 5
 need "the second start opens the main window" has Previous
-need "without the introduction" not has "Skip the introduction"
+need "without the introduction" not has "Skip Introduction"
 need "the second start leaves the desktop alone" not on_desktop
 quit
 
 # what 0.4 left behind: the bar, on the desktop, as it always was there
 defaults delete $id; defaults write $id Scene -int 2; defaults write $id Place -int 0
 open $app; sleep 5
-need "after an update from 0.4 the introduction shows" has "Skip the introduction"
+need "after an update from 0.4 the introduction shows" has "Skip Introduction"
 need "and the desktop is free" not on_desktop
-press "Skip the introduction"; sleep 2; shot updated-from-0.4
+press "Skip Introduction"; sleep 2; shot updated-from-0.4
+press Rooms
 need "skipping it keeps the room that was picked in 0.4" is "$(value "Listening bar")" 1
 need "and leaves the desktop alone" not on_desktop
 quit

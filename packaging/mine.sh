@@ -12,7 +12,7 @@ rm -f "$files/notes.txt" "$files/diary.txt"
 open --env TONEARM_HURRY=44 $app; sleep 5 # a side takes half a minute
 target/release/examples/fake_player tests/covers/tide.png 400 & player=$!
 sleep 3
-press "Sleeve Notes"; press "Sleeve notes"
+press "Sleeve Notes"; press "Notes about this record"
 keys 'keystroke "Bought in the rain."'; keys 'key code 36'; keys 'keystroke "The second side is better."'
 need "a sleeve note is saved while it is typed" kept notes 'Bought in the rain.\nThe second side is better.'
 need "without the name of the record" not kept notes "Test Pressing"
@@ -20,13 +20,13 @@ need "or of the artist" not kept notes Nobody
 shot mine-sleeve
 press "I love this record"; shot mine-loved
 need "the record is loved" kept notes loved
-press "Sleeve notes"; keys 'key code 53'
+press "Notes about this record"; keys 'key code 53'
 need "Esc goes from the note back to the room" not has "I love this record"
 
 press "Take Your Time"; shot mine-listen
-press "My words"; press "Words on the wall"; keys 'keystroke "Be here now"'; shot mine-words
+pick "Words on the wall" "My words"; press "Your words for the wall"; keys 'keystroke "Be here now"'; shot mine-words
 need "words for the wall are saved" kept notes "Be here now"
-press "A question"; shot mine-question
+pick "Words on the wall" "A question"; shot mine-question
 press "The room follows my day"; shot mine-daylight
 need "the choice of light is saved" is "$(defaults read $id DayLight)" 1
 press "The room follows my day"

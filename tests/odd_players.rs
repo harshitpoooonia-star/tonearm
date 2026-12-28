@@ -18,7 +18,7 @@ impl Stage for Quiet {
 
 #[test]
 fn nothing_a_player_says_can_stop_the_app() {
-    let mut d = Deck::new([0, 3, 2, 1, 1, 0, 0, 0]);
+    let mut d = Deck::new([0, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0]);
     let lengths = [0, 1, 210_000, u64::MAX / 2_000_000, u64::MAX];
     for (i, size) in [1usize, 2, 3, 7, 16, 95, 159, 161, 233, 300, 640, 1000].into_iter().enumerate() {
         for (j, grey) in [0u8, 255, 90].into_iter().enumerate() {
