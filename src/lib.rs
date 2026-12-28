@@ -8,11 +8,13 @@ pub mod glass;
 pub mod light;
 pub mod log;
 pub mod lyrics;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pages;
-pub mod pics;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod panels;
+pub mod pics;
 pub mod room;
 pub mod scene;
 pub mod settings;

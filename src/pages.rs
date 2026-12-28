@@ -438,7 +438,8 @@ fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
     let silent = t.title.is_empty();
     if let Some((text, help)) = &f.notice {
         l.add(0, Kind::Pane, [x, 539, 696, 48], "", 24);
-        l.say(Kind::Small, [x + 20, 547, 500, 32], text.clone());
+        let (y, h) = if text.len() > 88 { (547, 32) } else { (555, 16) };
+        l.say(Kind::Small, [x + 20, y, 500, h], text.clone());
         l.add(HELP, Kind::Button, [x + 536, 547, 152, 32], *help, 0);
     }
     l.add(0, Kind::Pane, [x, 599, 696, 60], "", 30);
@@ -462,7 +463,7 @@ fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
 }
 
 fn rooms(l: &mut List, f: &Facts) {
-    l.panel(ROWS[SCENE].label);
+    l.panel("Rooms");
     let [x, y, w, _] = PANEL_IN;
     l.cards(SCENE, 0, x, y, 2, f);
     let mut c = Column { x, y: y + 2 * (CARD_AT.1 + 8) + 12, w };
@@ -539,7 +540,9 @@ fn settings(l: &mut List, f: &Facts) {
     }
     let sharper = if f.mac { "" } else { ", and gets sharper covers" };
     c.note(l, 5, format!("Optional, needs Premium. Controls Spotify on your phone or speakers{sharper}. In the dashboard, create an app with the redirect address {} and paste its Client ID above.", crate::spotify::REDIRECT));
-    c.note(l, 2, said);
+    if !said.is_empty() {
+        c.note(l, 2, said);
+    }
     c.y += 20;
     let more = f.set[DIARY] == 1 || f.mine.kept();
     c.heading(l, "Listening diary");

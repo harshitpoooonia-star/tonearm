@@ -1,6 +1,11 @@
 //! What years of love do to a sleeve: pale corners, scuffed edges and the ring of the record inside.
 use crate::light::Art;
 
+/// FNV-1a. Has to stay the same forever, since the notes are found by it.
+pub fn key(s: &str) -> u64 {
+    s.bytes().fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3))
+}
+
 /// How worn a record is, `0..=LEVELS`, and what makes its marks its own.
 pub type Wear = (u8, u64);
 pub const LEVELS: u8 = 16;

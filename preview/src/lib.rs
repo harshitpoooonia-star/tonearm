@@ -73,7 +73,7 @@ pub extern "C" fn room_for(bytes: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cover(rgb: *mut u8, size: usize, id: u32, playing: i32, at: f64, length: f64, now: f64) {
     let rgb = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(rgb, size * size * 3)) }.into_vec();
-    let track = Track { title: id.to_string(), artist: "Preview".into(), album: String::new(), words: String::new(), art_id: id as u64, art: Some(Art { size, rgb }), playing: playing != 0, position: ms(at), length: ms(length) };
+    let track = Track { title: id.to_string(), artist: "Preview".into(), album: String::new(), words: String::new(), art_id: id as u64, art: Some(Art { size, rgb }), playing: playing != 0, position: ms(at), length: ms(length), ..Default::default() };
     with(|d| d.play(track, ms(now), &mut Page));
 }
 

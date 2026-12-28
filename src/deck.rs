@@ -164,7 +164,7 @@ pub struct Deck {
 
 /// One for each song, always the same one, so a record becomes known by its question.
 pub fn question(title: &str) -> &'static str {
-    QUESTIONS_ASKED[(crate::mine::key(title) % QUESTIONS_ASKED.len() as u64) as usize]
+    QUESTIONS_ASKED[(wear::key(title) % QUESTIONS_ASKED.len() as u64) as usize]
 }
 
 const QUESTIONS_ASKED: [&str; 24] = [
