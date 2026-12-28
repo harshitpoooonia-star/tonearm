@@ -51,8 +51,17 @@ $was = Saved Lamp; ClickDesk 2480 750
 Need ((Saved Lamp) -ne $was) 'the first click after a maximised window became small again switches the lamp'
 
 # the app's window and the desktop's turntable at once: one click, one answer
-Tell 0x111 5 0; ClickDesk 100 1700; $was = Saved Lamp; ClickRoom 2480 750
-Need ((Saved Lamp) -ne $was) "a click on the lamp in Tonearm's window counts once, with the desktop in front"
+Tell 0x111 5 0
+$r = New-Object W.U+R; [W.U]::GetWindowRect((App), [ref]$r) | Out-Null
+[W.U]::MoveWindow((App), 100, 0, $r.R_ - $r.L, $r.B - $r.T, $true) | Out-Null; Start-Sleep 1
+ClickDesk 300 1640 # bare desk, beside the window
+Need ([W.U]::GetForegroundWindow() -ne (App)) 'the desktop is in front'
+foreach ($i in 1..2) {
+  $was = Saved Lamp; ClickRoom 2480 750
+  Need ((Saved Lamp) -ne $was) "a click on the lamp in Tonearm's window counts once ($i)"
+}
+Need ([W.U]::GetForegroundWindow() -eq (App)) 'the second one with the window in front'
+Shot 'click-window'
 CloseApp
 
 # an icon on top of the lamp is still an icon
