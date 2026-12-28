@@ -118,9 +118,15 @@ def bake_player(room, src, dst):
     geo = json.load(open(f"{src}/geometry.json"))
     W, H = geo["size"]
 
-    def changed(a, b, low, high):
-        d = sum(np.abs(a[g] - b[g]).max(-1) / peak[g] for g in GROUPS)
-        return np.clip((blur(blur(d, 3), 3) - low) / (high - low), 0, 1)
+    def changed(a, b):
+        """Where the eye would see a against b: by how much of its own light a place gains or loses."""
+        soft = lambda x: blur(blur(x.mean(-1), 3), 3)
+        d = sum(np.abs(soft(a[g] - b[g])) for g in GROUPS) / (sum(soft(b[g]) for g in GROUPS) + .01)
+        h, w = d.shape
+        edge = np.minimum(np.minimum.outer(np.arange(h), np.arange(w)), np.minimum.outer(np.arange(h)[::-1], np.arange(w)[::-1]))
+        w = Image.fromarray(np.clip((d - .025) / .06, 0, 1).astype(np.float32))
+        w = np.asarray(w.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9)))   # no seam between a part and its shadow
+        return w * np.clip(edge / 16, 0, 1)   # and it fades out before the render's edge
 
     body = clean(f"{src}/base.exr")
     frames = [clean(f"{src}/arm{i:02d}.exr") for i in range(geo["poses"])]
@@ -148,7 +154,9 @@ def bake_player(room, src, dst):
         light, solid, only = {g: under[g].copy() for g in GROUPS}, np.zeros((Y1 - Y0, X1 - X0)), np.zeros((Y1 - Y0, X1 - X0))
         for g in GROUPS: light[g][at] = a[g][cut]
         solid[at], only[at] = alpha(f"{src}/armmask{i:02d}.exr")[cut], alpha(f"{src}/armonly{i:02d}.exr")[cut]
-        keep = np.maximum(changed(light, under, .025, .07), only) * (1 - paper) + only * paper
+        keep = np.zeros_like(only)
+        keep[at] = changed({g: light[g][at] for g in GROUPS}, {g: under[g][at] for g in GROUPS})
+        keep = np.maximum(keep, only) * (1 - paper) + only * paper
         near = np.asarray(Image.fromarray((keep > 0).astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(25)))[..., None] > 0
         light = {g: np.where(near, light[g], light[g][near[..., 0]].mean(0)) for g in GROUPS}   # nobody sees the rest, so it may cost nothing
         extra = (np.stack([np.where(near[..., 0], solid, 0), keep, np.zeros_like(keep)], -1) * 255).round().astype(np.uint8)

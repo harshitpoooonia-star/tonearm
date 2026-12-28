@@ -412,6 +412,7 @@ if PLAYER:
     per_frame = []
     for i in range(machine.frames):
         machine.pose(i); per_frame.append(span(seen(parts), .022))     # room for its shadow
+        per_frame[-1][1] -= snap(machine.above, H)
     crop = [f(r[k] for r in per_frame) for k, f in enumerate((min, min, max, max))]
     tip_box = seen(machine.tip)
     tip = [[min(p[0] for p in tip_box) - 2 / W, min(p[1] for p in tip_box) - 2 / H], [max(p[0] for p in tip_box) + 2 / W, max(p[1] for p in tip_box) + 2 / H]]

@@ -11,7 +11,7 @@ jobs:
       max-parallel: 9
       matrix:
         room: [night, morning, bar]
-        player: [club, suitcase]
+        player: [upright]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env: { S: "${{ matrix.room }}+${{ matrix.player }}" }
@@ -22,10 +22,7 @@ jobs:
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq libxi6 libxkbcommon0 libsm6 libegl1 libgl1 libxrender1 libxfixes3 libxxf86vm1 >/dev/null
           pip install -q bpy==5.3.1 OpenEXR pillow pyoidn numpy
-      - run: python scene/room.py $S r 2880 256 2>&1 | tail -3
+      - run: python scene/room.py $S g 2880 1 2>&1 | tail -3; mkdir -p r; cp g/geometry.json r/
       - run: python scene/room.py $S r 2880 96 arm 0 $(python -c "import json; print(json.load(open('r/geometry.json'))['poses'])") 2>&1 | tail -3
-      - run: python scene/bake.py player assets ${{ matrix.room }} ${{ matrix.player }} r
-      - uses: actions/upload-artifact@v4
-        with: { name: "${{ matrix.room }}-${{ matrix.player }}", path: "assets/${{ matrix.room }}/${{ matrix.player }}", retention-days: 5 }
       - uses: actions/upload-artifact@v4 # to pack again without rendering again
-        with: { name: "raw-${{ matrix.room }}-${{ matrix.player }}", path: r, retention-days: 3, compression-level: 0 }
+        with: { name: "arms-${{ matrix.room }}-${{ matrix.player }}", path: r, retention-days: 3, compression-level: 0 }

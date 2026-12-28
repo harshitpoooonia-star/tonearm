@@ -24,6 +24,7 @@ class Player:
     switch: list                 # points around the part that starts and stops it
     lyric: tuple = ((-.285, .425), (.235, .195))   # clear wall: left, top, right, bottom
     grip: object = None          # grip(i): a second place to take hold of the arm, away from the record
+    above: float = 0             # how far above the moving parts their own light reaches, in heights of the room
     beat: int = 60               # milliseconds a frame lasts while the arm comes and goes
     turn: float = 1.8            # seconds for one turn: 33 1/3, or 78 for shellac
 
@@ -365,7 +366,7 @@ def upright(k):
     plane = root.matrix_world @ Matrix.Translation((C.x, LY, C.z)) @ Matrix.Rotation(math.pi / 2, 4, "X")
     corner = lambda x, z: root.matrix_world @ Vector((x, F, z))
     return Player(FRAMES, LEAD, pose, needle, plane, radius, LABEL_R, [arm], [tip],
-                  [corner(x, z) for x in (.162, .190) for z in (.262, .342)], ((-.240, .437), (.190, .247)),
+                  [corner(x, z) for x in (.162, .190) for z in (.262, .342)], ((-.240, .437), (.190, .247)), above=.045,
                   grip=lambda i: root.matrix_world @ Vector((C.x + FIRST + (LAST - FIRST) * (i - LEAD) / (FRAMES - 1 - LEAD), F - .0165, RAIL)))
 
 
