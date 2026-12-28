@@ -179,7 +179,7 @@ def card(still, to):
 
 
 ROOMS = ["night", "morning", "bar"]
-PLAYERS = ["classic", "horn", "glass", "upright"]
+PLAYERS = ["classic", "horn", "glass", "upright", "club", "suitcase"]
 
 
 def write(assets, rs):

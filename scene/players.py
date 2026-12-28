@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from mathutils import Vector, Matrix
 
 LABEL_R = .0498
-NAMES = ["horn", "glass", "upright"]
 
 
 @dataclass
@@ -37,6 +36,40 @@ def group(k, matrix):
 def under(parent, *objs):
     for o in objs: o.parent = parent
     return objs[0]
+
+
+def plate(k, corners, r, z, h, m, edge=None, bevel=.0014):      # a slab with round corners
+    pts = []
+    for i, c in enumerate(corners):
+        a, b_, c_ = Vector(corners[i - 1]), Vector(c), Vector(corners[(i + 1) % len(corners)])
+        u, v = (a - b_).normalized(), (c_ - b_).normalized()
+        half = math.acos(max(-1, min(1, u.dot(v)))) / 2; mid = b_ + (u + v).normalized() * (r / math.sin(half))
+        s, e = b_ + u * (r / math.tan(half)) - mid, b_ + v * (r / math.tan(half)) - mid
+        a0, a1 = math.atan2(s.y, s.x), math.atan2(e.y, e.x); d = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        pts += [(mid.x + r * math.cos(a0 + d * q / 24), mid.y + r * math.sin(a0 + d * q / 24)) for q in range(25)]
+    me = bpy.data.meshes.new("slab"); N = len(pts)
+    me.from_pydata([(x, y, zz) for zz in (0, h) for x, y in pts], [], [tuple(range(N))[::-1], tuple(range(N, 2 * N))] + [(i, (i + 1) % N, N + (i + 1) % N, N + i) for i in range(N)])
+    o = bpy.data.objects.new("slab", me); k.sc.collection.objects.link(o); o.location = (0, 0, z)
+    be = o.modifiers.new("b", "BEVEL"); be.width = bevel; be.segments = 3; be.harden_normals = True; be.limit_method = "ANGLE"
+    k.obj(o, m); me.materials.append(edge or m)
+    for f in me.polygons: f.material_index = int(abs(f.normal.z) < .5)
+    o["outline"] = [v for p in pts for v in p]
+    return o
+
+
+def piping(k, slab, z, r, m):    # a cord along the outline of a plate
+    q = slab["outline"]; cu = bpy.data.curves.new("piping", "CURVE"); cu.dimensions = "3D"; cu.bevel_depth = r; cu.bevel_resolution = 6
+    sp = cu.splines.new("POLY"); sp.points.add(len(q) // 2 - 1); sp.use_cyclic_u = True
+    for i, p in enumerate(sp.points): p.co = (q[2 * i], q[2 * i + 1], z, 1)
+    o = bpy.data.objects.new("piping", cu); k.sc.collection.objects.link(o); cu.materials.append(m)
+    return o
+
+
+def grain(k, m, scale, strength, kind="ShaderNodeTexVoronoi"):  # leather, paint, cloth: small bumps
+    t, n, b, link = k.nodes(m)
+    tc, tx, bu = n("ShaderNodeTexCoord"), n(kind, Scale=scale), n("ShaderNodeBump", Strength=strength, Distance=.0004)
+    link(tc.outputs["Object"], tx.inputs["Vector"]); link(tx.outputs[0], bu.inputs["Height"]); link(bu.outputs[0], b.inputs["Normal"])
+    return m
 
 
 def lying(o, axis="x"):          # a lathe points up; lay it along x or towards the viewer
@@ -187,22 +220,7 @@ def glass(k):
     metal = pick(k, k.brass, k.alu, k.brass); steel = mat("steel", (.70, .70, .71), .20, 1.)
     carbon = mat("carbon", (.014, .014, .015), .28, coat=.6)
 
-    def slab(corners, r, z, h, m):               # a plate with round corners
-        pts = []
-        for i, c in enumerate(corners):
-            a, b_, c_ = Vector(corners[i - 1]), Vector(c), Vector(corners[(i + 1) % len(corners)])
-            u, v = (a - b_).normalized(), (c_ - b_).normalized()
-            half = math.acos(max(-1, min(1, u.dot(v)))) / 2; mid = b_ + (u + v).normalized() * (r / math.sin(half))
-            s, e = b_ + u * (r / math.tan(half)) - mid, b_ + v * (r / math.tan(half)) - mid
-            a0, a1 = math.atan2(s.y, s.x), math.atan2(e.y, e.x); d = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
-            pts += [(mid.x + r * math.cos(a0 + d * q / 24), mid.y + r * math.sin(a0 + d * q / 24)) for q in range(25)]
-        me = bpy.data.meshes.new("slab"); N = len(pts)
-        me.from_pydata([(x, y, zz) for zz in (0, h) for x, y in pts], [], [tuple(range(N))[::-1], tuple(range(N, 2 * N))] + [(i, (i + 1) % N, N + (i + 1) % N, N + i) for i in range(N)])
-        o = bpy.data.objects.new("slab", me); k.sc.collection.objects.link(o); o.location = (0, 0, z)
-        be = o.modifiers.new("b", "BEVEL"); be.width = .0014; be.segments = 3; be.harden_normals = True; be.limit_method = "ANGLE"
-        k.obj(o, m); me.materials.append(edge)
-        for f in me.polygons: f.material_index = int(abs(f.normal.z) < .5)
-        return o
+    slab = lambda corners, r, z, h, m: plate(k, corners, r, z, h, m, edge)
 
     C = Vector((-.040, -.012, 0))
     feet = [(-.150, -.120), (.150, -.120), (.030, .135)]
@@ -351,4 +369,246 @@ def upright(k):
                   grip=lambda i: root.matrix_world @ Vector((C.x + FIRST + (LAST - FIRST) * (i - LEAD) / (FRAMES - 1 - LEAD), F - .0165, RAIL)))
 
 
-BUILD = {"horn": horn, "glass": glass, "upright": upright}
+# ---------- made for the hand: direct drive, a fader, a row of lights that counts the song ----------
+def club(k):
+    lathe, box, tube, mat = k.lathe, k.box, k.tube, k.mat
+    body = grain(k, mat("body", pick(k, (.066, .068, .074), (.60, .585, .55), (.026, .023, .023)), .42, pick(k, .55, .1, .4), coat=.12), 1400., .10, "ShaderNodeTexNoise")
+    dark = mat("dark", (.012, .012, .013), .55); steel = mat("steel", (.72, .71, .70), .17, 1.); satin = mat("satin", (.62, .61, .59), .33, 1.)
+    accent = mat("accent", pick(k, (.80, .26, .03), (.82, .23, .05), (.50, .030, .022)), .35, coat=.4)
+    lit = k.emitter("count", pick(k, (1., .36, .05), (1., .30, .04), (1., .10, .035)), pick(k, 2., 4., 2.)); red = k.emitter("strobe", (1., .13, .035), 45.); white = k.emitter("spot", (1., .80, .55), 30.)
+    W2, D2 = .232, .183
+    cut = lambda w, d, c: [(-w + c, -d), (w - c, -d), (w, -d + c), (w, d - c), (w - c, d), (-w + c, d), (-w, d - c), (-w, -d + c)]
+    plate(k, cut(W2 - .006, D2 - .006, .026), .006, .014, .024, mat("base", (.018, .018, .019), .7), bevel=.004)
+    TOP = .068
+    slab = plate(k, cut(W2, D2, .030), .008, .036, TOP - .036, body, bevel=.0045)
+    piping(k, slab, .0395, .0017, satin)          # a bright line, or the front is one dark block
+    for x in (-.175, .175):
+        for y in (-.130, .130): lathe([(0, 0), (.024, 0), (.026, .003), (.026, .010), (.021, .015), (0, .015)], (x, y, 0), k.rubber, 96)
+    for x in (-W2 + .020, W2 - .020):            # screws, because it is meant to be opened
+        for y in (-D2 + .045, D2 - .045):
+            lathe([(.0036, 0), (.0036, .0008), (.0030, .0013), (0, .0013)], (x, y, TOP), steel, 48); box((.0052, .0008, .0004), (x, y, TOP + .0013), dark, 0, (0, 0, .6 + 9 * x))
+
+    C = Vector((-.052, .004, 0)); radius = .1505
+    lathe([(.1665, 0), (.1665, .0008)], (C.x, C.y, TOP + .0004), dark, 256)
+    lathe([(0, 0), (.1630, 0), (.1645, .0015), (.1645, .0165), (.1600, .0195), (.1545, .0195), (.1535, .0180), (0, .0180)], (C.x, C.y, TOP + .003), satin, 384)
+    lathe([(.1649, .0022), (.1649, .0160)], (C.x, C.y, TOP + .003), dark, 256)
+    verts, faces = [], []                        # rows of studs around the edge, for a flashing light to hold still
+    for row, count in enumerate((132, 144, 156)):
+        z = TOP + .003 + .0040 + row * .0044
+        for q in range(count):
+            a0, da = 2 * math.pi * q / count, .36 * 2 * math.pi / count; n0 = len(verts)
+            for r in (.1640, .1657):
+                w = da if r < .1645 else da * .7; h = .0017 if r < .1645 else .0013
+                verts += [(C.x + r * math.cos(a0 + sa * w), C.y + r * math.sin(a0 + sa * w), z + sz * h) for sa, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            faces += [(n0 + 4, n0 + 5, n0 + 6, n0 + 7)] + [(n0 + i, n0 + (i + 1) % 4, n0 + 4 + (i + 1) % 4, n0 + 4 + i) for i in range(4)]
+    me = bpy.data.meshes.new("studs"); me.from_pydata(verts, [], faces); o = bpy.data.objects.new("studs", me); k.sc.collection.objects.link(o); k.obj(o, steel, smooth=False)
+    felt = mat("felt", pick(k, (.035, .035, .038), (.26, .25, .24), (.030, .012, .012)), .95, spec=.1)
+    lathe([(0, 0), (.1525, 0), (.1525, .0016), (0, .0016)], (C.x, C.y, TOP + .0212), felt, 256)
+    RZ = TOP + .0230; LZ = RZ + .0023
+    record(k, (C.x, C.y, RZ), radius)
+    lathe([(0, 0), (LABEL_R, 0), (LABEL_R, -.0004)], (C.x, C.y, LZ), mat("label", (.5, .5, .5), .65, spec=.25))
+    tip = lathe([(.0036, 0), (.0036, .0085), (.0028, .0102), (0, .0112)], (C.x, C.y, LZ), steel, 64)
+
+    # start and stop, big enough to hit without looking, and the tower whose light falls on the studs
+    S = Vector((-.196, -.147, TOP))
+    box((.042, .042, .002), S + Vector((0, 0, .0006)), dark, .0009, (0, 0, 0)); box((.036, .036, .0085), S + Vector((0, 0, .0045)), satin, .0022, seg=6)
+    box((.0125, .0014, .0004), S + Vector((0, 0, .0089)), accent, 0)
+    T = Vector((-.206, -.092, TOP))
+    lathe([(.0135, 0), (.0135, .0190), (.0120, .0210), (0, .0210)], T, body, 96); lathe([(.0137, 0), (.0137, .0016)], T + Vector((0, 0, .003)), steel, 96)
+    to = Vector((C.x - T.x, C.y - T.y)).normalized()
+    glow = box((.0012, .0100, .0070), (T.x + to.x * .0136, T.y + to.y * .0136, TOP + .0125), red, .0003, (0, 0, math.atan2(to.y, to.x)))
+
+    # the fader, and the lights that count
+    FX, F0, F1 = .204, -.146, .010
+    box((.0190, F1 - F0 + .020, .0012), (FX, (F0 + F1) / 2, TOP + .0002), dark, .0005); box((.0030, F1 - F0 + .004, .0010), (FX, (F0 + F1) / 2, TOP + .0009), k.black, 0)
+    for q in range(13): box((.0045 if q % 3 else .0075, .0007, .0003), (FX + .0065 - (.0 if q % 3 else .0015), F0 + (F1 - F0) * q / 12, TOP + .0010), satin, 0)
+    y = F0 + (F1 - F0) * .56
+    box((.0170, .0105, .0085), (FX, y, TOP + .0062), satin, .0018, seg=5); box((.0172, .0012, .0006), (FX, y, TOP + .0105), accent, 0)
+    LX, COUNT = .1765, 16
+    box((.0125, F1 - F0 + .014, .0012), (LX, (F0 + F1) / 2, TOP + .0002), dark, .0005)
+    spot = lambda q: (LX, F0 + (F1 - F0) * q / (COUNT - 1), TOP + .0012)
+    for q in range(COUNT): box((.0085, .0060, .0012), spot(q), mat("off", (.10, .045, .020), .4, coat=.4), .0004)
+    # a little lamp to find the groove by
+    N = Vector((.115, -.146, TOP))
+    lathe([(.0075, 0), (.0075, .0012), (.0058, .0022), (.0058, .0300), (.0048, .0315), (0, .0315)], N, steel, 64)
+    at = Vector((C.x - N.x, C.y - N.y)).normalized()
+    pin = box((.0008, .0042, .0036), (N.x + at.x * .0060, N.y + at.y * .0060, TOP + .0262), white, .0002, (0, 0, math.atan2(at.y, at.x)))
+
+    # the arm: a ring, a scale, a tube bent like an S
+    P = Vector((.142, .112, 0)); L = .232; AZ = LZ + .0185
+    lathe([(.040, 0), (.040, .0035), (.0385, .005), (.031, .005), (.031, .012), (.0300, .0132), (.0235, .0132), (.0235, AZ - TOP - .012), (.0222, AZ - TOP - .0105), (0, AZ - TOP - .0105)], (P.x, P.y, TOP), satin, 160)
+    lathe([(.0312, 0), (.0312, .0028)], (P.x, P.y, TOP + .0072), dark, 160)
+    for q in range(40):
+        a = 2 * math.pi * q / 40; box((.0008, .0014 if q % 5 else .0030, .0003), (P.x + .0360 * math.cos(a), P.y + .0360 * math.sin(a), TOP + .0051), dark, 0, (0, 0, a - math.pi / 2))
+    lathe([(.0080, 0), (.0080, .0075), (.0070, .0088), (0, .0088)], (P.x + .043, P.y - .030, TOP), satin, 64)
+    arm = group(k, Matrix.Translation((P.x, P.y, AZ)))
+    ring = lathe([(.0165, -.0050), (.0205, -.0050), (.0215, -.0040), (.0215, .0040), (.0205, .0050), (.0165, .0050), (.0155, .0040), (.0155, -.0040), (.0165, -.0050)], (0, 0, 0), steel, 128)
+    bend = [(.004, 0, 0), (.030, 0, 0), (.062, .0035, 0), (.092, .0190, 0), (.124, .0270, -.0005), (.154, .0200, -.0015), (.178, .0060, -.0028), (.196, -.0010, -.0035)]
+    under(arm, ring, lathe([(0, 0), (.0085, 0), (.0095, .001), (.0095, .012), (.0085, .013), (0, .013)], (0, 0, -.0065), dark, 64), rod(k, .0036, -.040, .008, steel), tube(bend, .0039, steel),
+          rod(k, .0195, -.066, -.036, satin), rod(k, .0197, -.0415, -.0385, accent), rod(k, .0170, -.072, -.0655, dark))
+    for q in range(36):
+        a = 2 * math.pi * q / 36; under(arm, box((.020, .0009, .0009), (-.053, .0196 * math.cos(a), .0196 * math.sin(a)), satin, 0, (0, 0, 0)))
+    tilt = math.radians(-20)                      # the head looks along the groove, not along the arm
+    head = group(k, Matrix.Translation((.196, -.0010, -.0035)) @ Matrix.Rotation(tilt, 4, "Z")); head.parent = arm
+    under(head, rod(k, .0062, -.004, .008, steel), box((.040, .0175, .0026), (.027, 0, -.0010), satin, .0010, seg=4), box((.026, .0125, .0100), (.030, 0, -.0075), accent, .0012),
+          tube([(.036, -.008, -.001), (.043, -.018, .0005), (.052, -.024, .0050)], .0011, steel), box((.0018, .0050, .0006), (.0435, 0, -.0122), dark, 0))
+    for q in range(3): under(head, lathe([(.0026, 0), (0, 0)], (.017 + q * .0085, 0, .00035), dark, 32))
+    tipx = .196 + .0400 * math.cos(tilt); tipy = -.0010 + .0400 * math.sin(tilt)
+    under(head, tube([(.0385, 0, -.0125), (.0400, 0, -.0165)], .0006, steel))
+    L = math.hypot(tipx, tipy); skew = math.atan2(tipy, tipx)
+    towards = math.atan2(C.y - P.y, C.x - P.x)
+    out, first, last = (math.degrees(swing(P, C, L, r)) for r in (.202, .1455, .0585))
+    a = towards + math.radians(out) - skew        # a clip holds the tube when it is at rest
+    R = Vector((P.x + .066 * math.cos(a), P.y + .066 * math.sin(a)))
+    lathe([(.0070, 0), (.0070, .003), (.0036, .0042), (.0036, AZ - TOP - .0110), (.0056, AZ - TOP - .0100), (0, AZ - TOP - .0100)], (R.x, R.y, TOP), satin, 64)
+    for q in (-1, 1): box((.0070, .0020, .0135), (R.x - q * .0060 * math.sin(a), R.y + q * .0060 * math.cos(a), AZ - .0040), dark, .0007, (0, 0, a))
+    lights = group(k, Matrix.Identity(4))
+    lamps = [under(lights, box((.0085, .0060, .0012), Vector(spot(q)) + Vector((0, 0, .0002)), lit, .0004)) for q in range(COUNT)]
+    for o in (glow, pin, *lamps): o.lightgroup = "room"
+    LEAD, FRAMES = 10, 35
+
+    def pose(i):      # quick: up, over, down
+        turn = out + (first - out) * ease((i - 1.5) / 6) if i <= LEAD else first + (last - first) * (i - LEAD) / (FRAMES - 1 - LEAD)
+        lift = .5 + 3.6 * min(ease(i / 2.5), 1 - ease((i - 7) / 3)) - .5 * ease((i - 7) / 3) if i < LEAD else 0
+        arm.rotation_euler = (0, -math.radians(lift), towards + math.radians(turn) - skew)
+        on = 0 if i < 2 else 1 if i <= LEAD else 1 + round((COUNT - 1) * (i - LEAD) / (FRAMES - 1 - LEAD))
+        for q, o in enumerate(lamps): o.hide_render = q >= on
+
+    def needle(i):
+        a = towards + math.radians(first + (last - first) * (i - LEAD) / (FRAMES - 1 - LEAD))
+        return Vector((P.x + L * math.cos(a), P.y + L * math.sin(a), RZ + .002))
+    return Player(FRAMES, LEAD, pose, needle, Matrix.Translation((C.x, C.y, LZ)), radius, LABEL_R, [arm, lights], [tip],
+                  [S + Vector((x, y, z)) for x in (-.021, .021) for y in (-.021, .021) for z in (0, .009)], beat=45)
+
+
+# ---------- a portable, for bedrooms and summer ----------
+def suitcase(k):
+    lathe, box, tube, mat = k.lathe, k.box, k.tube, k.mat
+    hide = grain(k, mat("hide", pick(k, (.115, .014, .016), (.17, .37, .36), (.34, .155, .050)), .50, spec=.4, coat=.12), 620., .55)
+    cream = grain(k, mat("cream", pick(k, (.72, .60, .43), (.82, .76, .64), (.60, .47, .32)), .52, spec=.35), 620., .4)
+    paint = mat("paint", pick(k, (.70, .58, .42), (.84, .79, .68), (.055, .040, .032)), .30, coat=.5)
+    ivory = mat("ivory", (.80, .70, .54), .24, coat=.6, Subsurface_Weight=.25, Subsurface_Scale=.006)
+    brass, steel = k.brass, mat("steel", (.74, .73, .71), .18, 1.)
+    satinet = mat("lining", pick(k, (.62, .40, .30), (.80, .62, .52), (.30, .075, .050)), .42, spec=.5, Sheen_Weight=.6)
+    lit = k.emitter("jewel", (1., .40, .07), pick(k, 2.2, 4., 2.2))
+    W2, D2, H = .214, .176, .104
+    corners = lambda w, d, y=0: [(-w, y - d), (w, y - d), (w, y + d), (-w, y + d)]
+    for x in (-.165, .165):
+        for y in (-.125, .125): lathe([(.012, 0), (.013, .001), (.013, .006), (0, .006)], (x, y, 0), k.rubber, 64)
+    low = plate(k, corners(W2, D2), .034, .006, .062, hide, bevel=.004); plate(k, corners(W2 - .0006, D2 - .0006), .034, .068, H - .068, cream, bevel=.003)
+    piping(k, low, .068, .0021, brass); piping(k, low, .010, .0021, brass); piping(k, low, H, .0036, hide)
+    # the loudspeaker behind gold-threaded cloth
+    cloth = mat("cloth", pick(k, (.30, .20, .10), (.62, .52, .36), (.10, .065, .035)), .75, spec=.3)
+    t, n, b, link = k.nodes(cloth)
+    tc, wx, wz, mx, bu = n("ShaderNodeTexCoord"), n("ShaderNodeTexWave", Scale=230.), n("ShaderNodeTexWave", Scale=230.), n("ShaderNodeMath"), n("ShaderNodeBump", Strength=.9, Distance=.0008)
+    wx.bands_direction, wz.bands_direction = "X", "Y"; mx.operation = "MULTIPLY"
+    for w in (wx, wz): link(tc.outputs["Object"], w.inputs["Vector"])
+    link(wx.outputs["Fac"], mx.inputs[0]); link(wz.outputs["Fac"], mx.inputs[1]); link(mx.outputs[0], bu.inputs["Height"]); link(bu.outputs[0], b.inputs["Normal"])
+    front = group(k, Matrix.Translation((0, -D2, .037)) @ Matrix.Rotation(math.pi / 2, 4, "X"))
+    window = plate(k, corners(.150, .0205), .0200, -.001, .0022, cloth, bevel=.0006); under(front, window, piping(k, window, .0008, .0016, brass))
+    for q in range(-4, 5): under(front, box((.0016, .0405, .0016), (q * .030, 0, .0016), brass, .0005, seg=2))
+    # latches and the handle it is carried by
+    for x in (-.128, .128):
+        box((.026, .004, .022), (x, -D2 - .0014, .087), brass, .0014, seg=4); box((.0165, .0040, .0095), (x, -D2 - .0036, .0905), steel, .0014, seg=4)
+        lying(lathe([(.0024, 0), (.0024, .0012), (0, .0012)], (x, -D2 - .0034, .0800), k.black, 32), "y")
+    for x in (-.052, .052): lying(lathe([(.0085, 0), (.0085, .003), (.0060, .0055), (0, .0055)], (x, -D2, .086), brass, 64), "y")
+    tube([(-.052, -D2 - .004, .086), (-.050, -D2 - .017, .084), (-.034, -D2 - .024, .0815), (0, -D2 - .0255, .0805), (.034, -D2 - .024, .0815), (.050, -D2 - .017, .084), (.052, -D2 - .004, .086)], .0058, hide)
+
+    # the lid, padded, leaning back on its stay
+    TALL, DEEP = .305, .052
+    lid = group(k, Matrix.Translation((0, D2 - .010, H + .003)) @ Matrix.Rotation(math.radians(-13), 4, "X") @ Matrix.Rotation(math.pi / 2, 4, "X"))
+    shell = plate(k, corners(W2, TALL / 2, TALL / 2), .034, -DEEP, DEEP, hide, cream, bevel=.003)
+    under(lid, shell, piping(k, shell, 0, .0036, hide), piping(k, shell, -DEEP + .003, .0021, brass))
+    inner = plate(k, corners(W2 - .013, TALL / 2 - .013, TALL / 2), .024, -.001, .0016, cream, bevel=.0006); under(lid, inner, piping(k, inner, .0016, .0018, brass))
+    U, V, GX, GY = 330, 230, W2 - .017, TALL / 2 - .017
+    CELL = 2 * GX / 8
+    def quilt(x, y):
+        a, b_ = (x + y - TALL / 2) / CELL * math.pi, (x - y + TALL / 2) / CELL * math.pi
+        e = min(1, max(0, 1 - max(abs(x) / GX, abs(y - TALL / 2) / GY)) * 18)
+        rc = .022; dx, dy = max(0, abs(x) - GX + rc), max(0, abs(y - TALL / 2) - GY + rc)
+        return .0014 + .0085 * (abs(math.sin(a)) * abs(math.sin(b_))) ** .42 * e ** .5 if math.hypot(dx, dy) <= rc else None
+    grid = [[(GX * (2 * i / U - 1), TALL / 2 + GY * (2 * j / V - 1)) for i in range(U + 1)] for j in range(V + 1)]
+    ids, verts = {}, []
+    for j, row in enumerate(grid):
+        for i, (x, y) in enumerate(row):
+            z = quilt(x, y)
+            if z is not None: ids[i, j] = len(verts); verts.append((x, y, z))
+    faces = [tuple(ids[p] for p in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))) for j in range(V) for i in range(U) if all(p in ids for p in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)))]
+    me = bpy.data.meshes.new("quilt"); me.from_pydata(verts, [], faces); o = bpy.data.objects.new("quilt", me); k.sc.collection.objects.link(o); under(lid, k.obj(o, satinet) or o)
+    for i in range(-8, 9):                        # a button where the seams cross
+        for j in range(-8, 9):
+            x, y = (i + j) * CELL / 2, (i - j) * CELL / 2 + TALL / 2
+            if abs(x) < GX - .012 and abs(y - TALL / 2) < GY - .012: under(lid, lathe([(.0036, 0), (.0034, .0014), (.0020, .0024), (0, .0027)], (x, y, .0014), brass, 32))
+    stay = lid.matrix_world @ Vector((W2 - .006, .115, .002))
+    tube([(W2 - .006, .030, H + .003), tuple(stay)], .0022, brass)
+    for p in ((W2 - .006, .030, H + .003), tuple(stay)): lying(lathe([(.0048, 0), (.0048, .004), (0, .004)], (p[0] - .002, p[1], p[2]), brass, 48))
+
+    # the deck
+    plate(k, corners(W2 - .010, D2 - .010), .026, H, .0040, paint, bevel=.0012)
+    TOP = H + .004
+    C = Vector((-.048, -.006, 0)); radius = .1505
+    lathe([(0, 0), (.108, 0), (.110, .002), (.110, .0125), (.1085, .014), (0, .014)], (C.x, C.y, TOP + .003), steel, 192)
+    lathe([(.1105, 0), (.1105, .0022)], (C.x, C.y, TOP + .0060), brass, 192)
+    lathe([(0, 0), (.1060, 0), (.1060, .0024), (0, .0024)], (C.x, C.y, TOP + .0168), k.rubber, 192)
+    RZ = TOP + .0194; LZ = RZ + .0023
+    record(k, (C.x, C.y, RZ), radius)
+    lathe([(0, 0), (LABEL_R, 0), (LABEL_R, -.0004)], (C.x, C.y, LZ), mat("label", (.5, .5, .5), .65, spec=.25))
+    tip = lathe([(.0038, 0), (.0038, .010), (.0030, .012), (0, .0128)], (C.x, C.y, LZ), steel, 64)
+
+    # knobs: the big one switches it on, as they did
+    def knob(r, h, at):
+        flutes = [(0, h), (0, 0)]
+        g = group(k, Matrix.Translation(at))
+        under(g, lathe([(r * 1.16, 0), (r * 1.16, .0022), (r * 1.02, .0036), (r, .0040), (r * .93, h - .0016), (r * .84, h), (0, h)], (0, 0, 0), ivory, 96), lathe([(r * .66, 0), (r * .64, .0009), (0, .0009)], (0, 0, h), brass, 64), box((.0016, r * .50, .0007), (0, r * .58, h + .0008), k.black, 0))
+        for q in range(28):
+            a = 2 * math.pi * q / 28; under(g, box((.0014, .0016, h - .0065), (r * .965 * math.cos(a), r * .965 * math.sin(a), h / 2 + .0012), ivory, .0004, (0, 0, a), seg=2))
+        return g
+    K = Vector((.158, -.118, TOP))
+    volume = knob(.0195, .0165, K); knob(.0120, .0125, (.158, -.066, TOP)).rotation_euler = (0, 0, .7)
+    for q in range(11):
+        a = math.radians(-130 + 26 * q); lathe([(.0009 + .00006 * q, 0), (0, .0002)], (K.x + .0275 * math.sin(a), K.y + .0275 * math.cos(a), TOP + .0002), brass if not k.BAR else ivory, 24)
+    J = Vector((.112, -.143, TOP))
+    lathe([(.0072, 0), (.0072, .0016), (.0058, .0028), (.0052, .0028)], J, brass, 64)
+    dome = [(.0050, 0), (.0047, .0020), (.0034, .0038), (0, .0046)]
+    lathe(dome, J + Vector((0, 0, .0020)), mat("jewel_off", (.22, .070, .012), .12, coat=1.), 48)
+
+    # a moulded arm: one piece, wide at both ends
+    P = Vector((.146, .098, 0)); L = .222; AZ = LZ + .0150
+    lathe([(.0330, 0), (.0330, .0025), (.0310, .0045), (.0255, .0055), (.0235, .0100), (.0235, AZ - TOP - .0105), (.0220, AZ - TOP - .0090), (0, AZ - TOP - .0090)], (P.x, P.y, TOP), ivory, 128)
+    lathe([(.0332, 0), (.0332, .0016)], (P.x, P.y, TOP + .0006), brass, 128)
+    arm = group(k, Matrix.Translation((P.x, P.y, AZ)))
+    spans = [(-.032, .010, .007, 0), (-.030, .0165, .0098, 0), (-.018, .0205, .0112, 0), (.004, .0205, .0110, 0), (.030, .0150, .0088, 0), (.080, .0100, .0068, .0010), (.130, .0090, .0062, .0010), (.165, .0105, .0068, -.0004), (.188, .0140, .0082, -.0026), (.210, .0150, .0086, -.0042), (.230, .0135, .0078, -.0056), (.2365, .0100, .0055, -.0062), (.2380, .0040, .0022, -.0064)]
+    rows = spline([(x, w, h) for x, w, h, _ in spans], 90); drop = spline([(x, z, 0) for x, _, _, z in spans], 90); M2 = 48
+    verts = []
+    for (x, w, h), d in zip(rows, drop):
+        for q in range(M2):
+            a = 2 * math.pi * q / M2; c, s_ = math.cos(a), math.sin(a); e = .62
+            verts.append((x, math.copysign(abs(c) ** e, c) * w, math.copysign(abs(s_) ** e, s_) * h * (.62 if s_ < 0 else 1) + d.y))
+    faces = [(i * M2 + j, i * M2 + (j + 1) % M2, (i + 1) * M2 + (j + 1) % M2, (i + 1) * M2 + j) for i in range(89) for j in range(M2)] + [tuple(range(M2))[::-1], tuple(range(89 * M2, 90 * M2))]
+    me = bpy.data.meshes.new("arm"); me.from_pydata(verts, [], faces); o = bpy.data.objects.new("moulding", me); k.sc.collection.objects.link(o); k.obj(o, ivory); under(arm, o)
+    under(arm, lathe([(.0085, 0), (.0085, .0018), (.0070, .0030), (0, .0030)], (-.004, 0, .0106), brass, 64), box((.028, .0022, .0012), (.206, 0, .0044), hide, .0005, (0, .07, 0)),
+          tube([(.224, -.012, -.004), (.229, -.021, -.0025), (.236, -.026, .0015)], .0016, brass), box((.0150, .0090, .0052), (.2200, 0, -.0112), k.black, .0010), tube([(.2215, 0, -.0125), (L, 0, -.0148)], .0007, steel))
+    towards = math.atan2(C.y - P.y, C.x - P.x)
+    out, first, last = (math.degrees(swing(P, C, L, r)) for r in (.186, .1455, .0585))
+    a = towards + math.radians(out); R = Vector((P.x + .110 * math.cos(a), P.y + .110 * math.sin(a)))
+    lathe([(.0088, 0), (.0088, .0025), (.0050, .0040), (.0050, AZ - TOP - .0085), (.0078, AZ - TOP - .0062), (0, AZ - TOP - .0062)], (R.x, R.y, TOP), ivory, 64)
+    for q in (-1, 1): box((.0100, .0026, .0135), (R.x - q * .0128 * math.sin(a), R.y + q * .0128 * math.cos(a), AZ - .0025), ivory, .0011, (0, 0, a))
+    box((.0100, .0280, .0030), (R.x, R.y, AZ - .0078), ivory, .0011, (0, 0, a))
+    glow = group(k, Matrix.Identity(4)); jewel = under(glow, lathe(dome, J + Vector((0, 0, .0022)), lit, 48)); jewel.lightgroup = "room"
+    LEAD, FRAMES = 13, 35
+
+    def pose(i):      # the knob clicks round, the jewel lights, then the arm goes
+        volume.rotation_euler = (0, 0, math.radians(130 - 150 * ease(i / 4)))
+        jewel.hide_render = i < 2
+        turn = out + (first - out) * ease((i - 4) / 6) if i <= LEAD else first + (last - first) * (i - LEAD) / (FRAMES - 1 - LEAD)
+        lift = .6 + 4.0 * min(ease((i - 2) / 3), 1 - ease((i - 10) / 3)) - .6 * ease((i - 10) / 3) if i < LEAD else 0
+        arm.rotation_euler = (0, -math.radians(lift), towards + math.radians(turn))
+
+    def needle(i):
+        a = towards + math.radians(first + (last - first) * (i - LEAD) / (FRAMES - 1 - LEAD))
+        return Vector((P.x + L * math.cos(a), P.y + L * math.sin(a), RZ + .002))
+    return Player(FRAMES, LEAD, pose, needle, Matrix.Translation((C.x, C.y, LZ)), radius, LABEL_R, [arm, volume, glow], [tip],
+                  [K + Vector((x, y, z)) for x in (-.023, .023) for y in (-.023, .023) for z in (0, .017)], ((-.765, .455), (-.315, .256)), beat=70)
+
+
+BUILD = {"horn": horn, "glass": glass, "upright": upright, "club": club, "suitcase": suitcase}
