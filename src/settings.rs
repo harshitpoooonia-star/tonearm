@@ -17,13 +17,20 @@ pub const LYRICS: usize = 2;
 pub const LAMP_ON: usize = 3;
 pub const PILE_ON: usize = 4;
 pub const OWN: usize = 5;
-/// The last two are about the app, not the room, so the web preview leaves them out.
+/// From here on the web preview leaves them out.
 pub const DESKTOP: usize = 6;
 pub const UPDATES: usize = 7;
+pub const DAYLIGHT: usize = 8;
+pub const WALL: usize = 9;
+/// Whether what was played may be written down. Off until the user says so.
+pub const DIARY: usize = 10;
+/// The options of `WALL` that put something there.
+pub const OWN_WORDS: u8 = 1;
+pub const QUESTIONS: u8 = 2;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 8] = [
+pub const ROWS: [Row; 11] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net to find them." },
@@ -33,6 +40,9 @@ pub const ROWS: [Row; 8] = [
     // a new name, so whoever had the room on the desktop by default is asked first
     Row { key: "Desktop", label: "Show the turntable on my desktop", options: ON_OFF, default: 0, note: "" },
     Row { key: "Updates", label: "Look for new versions when Tonearm starts", options: ON_OFF, default: 1, note: "" },
+    Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
+    Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first when a song has them." },
+    Row { key: "Diary", label: "Keep a listening diary", options: ON_OFF, default: 0, note: "Writes down what you play and when, on this computer only. While it's off, nothing is written down." },
 ];
 
 /// Saved once the introduction has been finished or skipped.
@@ -75,7 +85,7 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0]);
     }
 
     #[test]

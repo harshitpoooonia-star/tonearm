@@ -1,6 +1,7 @@
 //! Mixes the baked light layers into finished pictures. Runs once per track, then the app sleeps.
 use crate::light::{Art, Glow, Rgb, srgb_to_linear};
 use crate::scene::*;
+use crate::side::DARK;
 use std::sync::OnceLock;
 use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
@@ -20,6 +21,10 @@ pub struct Look {
     pub playing: bool,
     /// Keep only the objects, for people who like their own wallpaper.
     pub cutout: bool,
+    /// The half hour of the day whose light is in the room, counted from 1. 0 for the room's own light.
+    pub day: u8,
+    /// Steps towards the dark, `0..=DARK`.
+    pub dim: u8,
 }
 
 pub struct Room {
@@ -53,6 +58,34 @@ pub const LABEL_SIZE: usize = 384;
 /// Fixed point for summed light: 1.0 is this many steps, which leaves headroom to 5.3.
 const UNIT: f32 = 12288.0;
 
+/// What is left of the light on the way to the dark. Even steps to the eye, and never quite black.
+fn left(dim: u8) -> f32 {
+    (1.0 - 0.7 * dim.min(DARK) as f32 / DARK as f32).powf(2.2)
+}
+
+/// The colour and strength of the light outside, by the hour. The same every day of the year.
+// shortcut: one sunrise for all seasons and places, ask for a place when someone misses the long evenings
+const SKY: [(f32, Rgb); 10] = [
+    (0.0, [0.42, 0.55, 0.95]),
+    (5.0, [0.42, 0.55, 0.95]),
+    (6.5, [1.10, 0.80, 0.85]),
+    (8.0, [1.35, 1.15, 0.95]),
+    (11.0, [1.50, 1.48, 1.45]),
+    (15.0, [1.50, 1.42, 1.30]),
+    (17.5, [1.45, 1.05, 0.65]),
+    (19.0, [1.05, 0.58, 0.42]),
+    (20.5, [0.55, 0.50, 0.78]),
+    (24.0, [0.42, 0.55, 0.95]),
+];
+
+fn sky(day: u8) -> Rgb {
+    let hour = (day as f32 - 0.5) / 2.0;
+    let i = SKY.iter().rposition(|k| k.0 <= hour).unwrap_or(0).min(SKY.len() - 2);
+    let ((a, from), (b, to)) = (SKY[i], SKY[i + 1]);
+    let t = ((hour - a) / (b - a)).clamp(0.0, 1.0);
+    std::array::from_fn(|k| from[k] + (to[k] - from[k]) * t)
+}
+
 pub fn mix(glow: Option<&Glow>, look: Look) -> Mix {
     let glow = glow.filter(|_| look.glow > 0);
     let l = &LEVELS[look.scene];
@@ -76,7 +109,11 @@ pub fn mix(glow: Option<&Glow>, look: Look) -> Mix {
             m[6 + i] = g.wall[i].map(|v| v * 0.7 * level);
         }
     }
-    m
+    if look.day > 0 {
+        let sky = sky(look.day);
+        (0..3).for_each(|k| m[1][k] *= sky[k]);
+    }
+    m.map(|c| c.map(|v| v * left(look.dim)))
 }
 
 struct Layer {
@@ -416,7 +453,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
             (true, true) => 0.27,
             (true, false) => 0.2,
             _ => 0.12,
-        };
+        } * left(look.dim);
         dress(&mut sum, &SLEEVE, a, self_lit, |_, _| false);
     }
     let pile_cover = (!pile.is_empty()).then(|| lay_pile(&mut sum, pile, look.scene, &mix));
@@ -508,7 +545,7 @@ pub fn pose_at(done: f32) -> usize {
 mod tests {
     use super::*;
 
-    const ON: Look = Look { scene: 0, lamp: true, glow: 2, playing: true, cutout: false };
+    const ON: Look = Look { scene: 0, lamp: true, glow: 2, playing: true, cutout: false, day: 0, dim: 0 };
 
     fn flat(rgb: [u8; 3]) -> Art {
         Art { size: 64, rgb: rgb.repeat(64 * 64) }
@@ -538,6 +575,22 @@ mod tests {
         assert!(blue[2] > red[2] * 1.5, "blue cover: {blue:?}");
         let off = Look { glow: 0, ..ON };
         assert_eq!(mean(&room([230, 20, 20], off).back, desk()), mean(&room([20, 40, 230], off).back, desk()));
+    }
+
+    #[test]
+    fn the_day_and_the_evening_change_the_light() {
+        let light = |day, dim| mean(&room([120, 120, 120], Look { day, dim, ..ON }).back, desk());
+        let (plain, noon, sunset, night) = (light(0, 0), light(25, 0), light(37, 0), light(3, 0));
+        let sum = |c: [f32; 3]| c.iter().sum::<f32>();
+        assert!(sum(noon) > sum(plain) && sum(plain) > sum(night), "{noon:?} {plain:?} {night:?}");
+        assert!(sunset[0] / sunset[2] > noon[0] / noon[2] && noon[0] / noon[2] > night[0] / night[2]);
+        let evening: Vec<f32> = (0..=DARK).map(|d| sum(light(0, d))).collect();
+        assert!(evening.windows(2).all(|w| w[0] > w[1] + 1.0) && evening[DARK as usize] > 3.0, "{evening:?}");
+        // no jump from one half hour to the next, midnight included
+        for d in 1..=48 {
+            let (a, b) = (sky(d), sky(d % 48 + 1));
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 0.26), "{d}: {a:?} {b:?}");
+        }
     }
 
     #[test]
