@@ -659,7 +659,13 @@ impl Stage for Screen {
 fn letters(line: &str, next: &str, size: f64, style: u8) -> Option<Vec<u8>> {
     let (w, h) = (LYRIC_SIZE.0 as i32, LYRIC_SIZE.1 as i32);
     static OURS: std::sync::Once = std::sync::Once::new();
-    OURS.call_once(|| FACES.iter().for_each(|f| unsafe { _ = AddFontMemResourceEx(f.1.as_ptr() as _, f.1.len() as u32, None, &0) }));
+    OURS.call_once(|| FACES.iter().for_each(|f| {
+        // Windows takes only fonts that carry a unique name and a version, too
+        let mut n = 0;
+        if unsafe { AddFontMemResourceEx(f.1.as_ptr() as _, f.1.len() as u32, None, &mut n) }.is_invalid() || n == 0 {
+            log(&format!("Windows doesn't take the typeface {}", f.0));
+        }
+    }));
     unsafe {
         let dc = CreateCompatibleDC(None);
         let head = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
