@@ -60,4 +60,4 @@ if ($over -or $rest -gt 0.02) { throw 'over budget' }
 if (-not ($heard -match '^session')) { "::warning::NOT CHECKED with music: this Windows shows no player to any app" | Tee-Object dist\budget.txt -Append; exit 0 }
 if (-not (Lit 'playing')) { throw 'the cover never appeared' }
 if (@($heard -match '^seek 1[5-9]\d').Count -ne 6) { throw 'a click on the needle path did not reach the player' }
-if (@($heard -match '^button').Count -ne 8) { throw 'a click on the record, the button or the Club's did not reach the player' }
+if (@($heard -match '^button').Count -ne 8) { throw 'a click on the record, the button or the switch of the Club did not reach the player' }
