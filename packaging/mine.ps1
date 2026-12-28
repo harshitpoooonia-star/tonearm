@@ -4,7 +4,7 @@
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $NOTE = 53; $LOVE = 46; $DAYLIGHT = 208; $KEEP = 210; $FORGET = 50
 $notes = "$env:LOCALAPPDATA\Tonearm\notes.txt"; $diary = "$env:LOCALAPPDATA\Tonearm\diary.txt"
-function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 1 }
+function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 4 } # the ARM machine shows some 40 letters a second
 function Kept($file, $what) { (Test-Path $file) -and (Select-String -Quiet -Path $file -SimpleMatch $what) }
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
 Remove-Item $notes, $diary -ErrorAction SilentlyContinue

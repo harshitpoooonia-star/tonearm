@@ -661,7 +661,6 @@ type Pane = ([i32; 4], i32, Style);
 struct Glass {
     panes: Vec<(Pane, Retained<NSView>)>,
     /// macOS 26 draws all of its glass in one go.
-    holder: Option<Retained<NSView>>,
     /// Which light our own panes were drawn in.
     lit: usize,
 }
@@ -1003,7 +1002,7 @@ impl Controller {
     fn undress(&self) {
         self.ivars().shown.take().iter().for_each(|(_, v)| v.removeFromSuperview());
         let g = self.ivars().glass.take();
-        g.panes.iter().map(|p| &p.1).chain(&g.holder).for_each(|v| v.removeFromSuperview());
+        g.panes.iter().map(|p| &p.1).for_each(|v| v.removeFromSuperview());
     }
 
     /// Puts glass where this page needs it: the system's own from macOS 26 on, ours before.
@@ -1024,15 +1023,6 @@ impl Controller {
         });
         let relit = g.lit != screen.lit;
         g.lit = screen.lit;
-        if real_glass() && g.holder.is_none() {
-            let (all, holder) = (NSGlassEffectContainerView::new(mtm), NSView::new(mtm));
-            all.setFrame(view.bounds());
-            holder.setFrame(view.bounds());
-            all.setContentView(Some(&holder));
-            // above the room, below every control
-            view.addSubview_positioned_relativeTo(&all, NSWindowOrderingMode::Above, screen.displays.iter().find(|d| d.stage).map(|d| &*d.view));
-            g.holder = Some(all.into_super());
-        }
         for p in wanted {
             let (at, radius, style) = p;
             let old = g.panes.iter().find(|o| o.0 == p).map(|o| o.1.clone());
@@ -1043,9 +1033,9 @@ impl Controller {
                 let v = NSGlassEffectView::new(mtm);
                 v.setFrame(frame(at, 0));
                 v.setCornerRadius(radius as f64);
-                if let Some(to) = g.holder.as_ref().and_then(|h| h.downcast_ref::<NSGlassEffectContainerView>()?.contentView()) {
-                    to.addSubview(&v);
-                }
+                // Not in one container for them all: that spans the window, so the turning record would stir the glass
+                // 30 times a second. Above the room, below every control.
+                view.addSubview_positioned_relativeTo(&v, NSWindowOrderingMode::Above, screen.displays.iter().find(|d| d.stage).map(|d| &*d.view));
                 g.panes.push((p, v.into_super()));
             } else if let Some(behind) = screen.behind.as_ref().filter(|_| relit || old.is_none()) {
                 let new = old.is_none();
