@@ -415,13 +415,9 @@ if PLAYER:
     crop = [f(r[k] for r in per_frame) for k, f in enumerate((min, min, max, max))]
     tip_box = seen(machine.tip)
     tip = [[min(p[0] for p in tip_box) - 2 / W, min(p[1] for p in tip_box) - 2 / H], [max(p[0] for p in tip_box) + 2 / W, max(p[1] for p in tip_box) + 2 / H]]
-    # everything it covers or shades, and everything the first deck did
-    first_deck = [px((x, y, z)) for x in (-.27, .28) for y in (-.235, .205) for z in (0, .125)]
-    body = span(seen([o for o in sc.objects if o in machine_objs]) + first_deck, .03)
-    crop = [max(crop[0], body[0]), max(crop[1], body[1]), min(crop[2], body[2]), min(crop[3], body[3])]
     switch = [px(p) for p in machine.switch]; switch = [[min(p[0] for p in switch), min(p[1] for p in switch)], [max(p[0] for p in switch), max(p[1] for p in switch)]]
 else:
-    body, crop, per_frame, switch = None, span(OLD), None, [[0, 0], [0, 0]]
+    crop, per_frame, switch = span(OLD), None, [[0, 0], [0, 0]]
     tip = [px((RC.x + sx * .0065, RC.y, LZ + z)) for sx, z in ((-1, .0125), (1, -.004))]
 (lx0, lz1), (lx1, lz0) = machine.lyric
 on_record = machine.face.inverted()
@@ -431,7 +427,7 @@ def groove(p):           # a point in the record's own square, as clicks are mea
 geo = {
     "pile_crop": span(around), "pile": [flat(i, THICK) for i in range(PILE)], "pile_foot": [flat(i, 0) for i in range(PILE)],
     "lyric": [px((x, WALL_Y, z)) for x, z in ((lx0, lz1), (lx1, lz1), (lx1, lz0), (lx0, lz0))],
-    "size": [W, H], "groups": GROUPS, "poses": machine.frames, "lead_in": machine.lead_in, "crop": crop, "body": body, "per_frame": per_frame,
+    "size": [W, H], "groups": GROUPS, "poses": machine.frames, "lead_in": machine.lead_in, "crop": crop, "per_frame": per_frame,
     "sleeve": [px(m @ Vector((sx * SZ / 2, -.0001, z * SZ))) for sx, z in ((-1, 1), (1, 1), (1, 0), (-1, 0))],
     "label": disc(machine.label), "spindle": tip, "switch": switch,
     "hit_record": disc(machine.radius, -.0023), "beat": machine.beat, "turn": machine.turn,
@@ -479,7 +475,6 @@ def alone(keep):
 if PART == "base":
     json.dump(geo, open(os.path.join(OUT, "geometry.json"), "w"), indent=1)
     if not SPP: sys.exit()                 # only the geometry
-    if PLAYER: crop_to(body)
     shoot("base")
     only_objects(); shoot("mask")          # without the arm: its patches bring their own coverage
     sc.render.use_border = False
@@ -492,4 +487,4 @@ else:
     if PLAYER:                             # and the moving parts by themselves
         alone(arm_objs)
         for i in SPAN: stage(i); where(i); shoot(f"{PART}only{i:02d}")
-print("DONE", geo["crop"], geo["pile_crop"], body)
+print("DONE", geo["crop"], geo["pile_crop"])

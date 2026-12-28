@@ -1,7 +1,7 @@
 """Denoises the renders and packs them for the app.
 
 python bake.py room ASSETS NAME RENDERS      a room with the first deck, into ASSETS/NAME
-python bake.py player ASSETS ROOM NAME RENDERS   another player for that room, into ASSETS/ROOM/NAME
+python bake.py player ASSETS ROOM NAME RENDERS   the room with another player, into ASSETS/ROOM/NAME
 python bake.py write ASSETS scene.rs         the table the app is built with
 Next to the pictures each step leaves a baked.json, which is all that `write` reads.
 """
@@ -51,6 +51,15 @@ def blur(a, r):
     return a
 
 
+def save(a, path, q):
+    Image.fromarray(a).save(f"{path}.jpg", quality=q, subsampling=0, optimize=True)
+
+
+def lights(room, peak, dst):
+    for g in GROUPS:
+        save(encode(room[g] if g in FULL else half(room[g]), peak[g]), f"{dst}/{g}", 90)
+
+
 def bake(src, dst):
     """One room with the first deck."""
     os.makedirs(dst, exist_ok=True)
@@ -58,12 +67,7 @@ def bake(src, dst):
     base = clean(f"{src}/base.exr")
     parts = {k: [clean(f"{src}/{k}{i:02d}.exr") for i in range(n)] for k, n in (("arm", geo["poses"]), ("pile", len(geo["pile"])))}
     peak = {g: float(min(4., max(np.percentile(l[g], 99.97) for l in [base] + parts["arm"]))) for g in GROUPS}
-
-    def save(a, name, q):
-        Image.fromarray(a).save(f"{dst}/{name}.jpg", quality=q, subsampling=0, optimize=True)
-
-    for g in GROUPS:
-        save(encode(base[g] if g in FULL else half(base[g]), peak[g]), g, 90)
+    lights(base, peak, dst)
 
     # Where a patch changes nothing it repeats the room exactly, so it has no outline.
     # armbase.exr: the armless room the patches were rendered with, if base.exr has been redone since.
@@ -75,11 +79,11 @@ def bake(src, dst):
             w = np.clip((blur(blur(change, 3), 3) - .012) / .03, 0, 1)[..., None]
             a = {g: base[g][y0:y1, x0:x1] * (1 - w) + a[g] * w for g in GROUPS}
             cov = np.repeat((alpha(f"{src}/{k}mask{i:02d}.exr") * 255).round().astype(np.uint8)[..., None], 3, -1)
-            save(strip(a, cov, peak), f"{k}{i:02d}", 86)
+            save(strip(a, cov, peak), f"{dst}/{k}{i:02d}", 86)
 
     W, H = geo["size"]
     cov = Image.fromarray((alpha(f"{src}/mask.exr") * 255).round().astype(np.uint8))
-    save(objects(cov), "mask", 90)
+    save(objects(cov), f"{dst}/mask", 90)
     tip(src, geo, f"{dst}/../spindle.a8")
     note(dst, geo, peak)
 
@@ -108,17 +112,10 @@ def strip(light, extra, peak):
 
 
 def bake_player(room, src, dst):
-    """The part of a room that another player changes, and its moving parts on top of that."""
+    """The room as another player lights and shades it, which is all of it, and its moving parts on top."""
     os.makedirs(dst, exist_ok=True)
-    geo, was = json.load(open(f"{src}/geometry.json")), json.load(open(f"{room}/baked.json"))["peak"]
-    x0, y0, x1, y1 = geo["body"]
+    geo = json.load(open(f"{src}/geometry.json"))
     W, H = geo["size"]
-
-    def shipped(g):          # the room as the app has it, so that the patch fades into exactly that
-        im = Image.open(f"{room}/{g}.jpg")
-        f = W // im.width
-        im = im.crop((x0 // f, y0 // f, x1 // f, y1 // f)).resize((x1 - x0, y1 - y0), Image.BILINEAR)
-        return (np.asarray(im, np.float32) / 255) ** GAMMA * was[GROUPS.index(g)]
 
     def changed(a, b, low, high):
         d = sum(np.abs(a[g] - b[g]).max(-1) / peak[g] for g in GROUPS)
@@ -128,12 +125,8 @@ def bake_player(room, src, dst):
     frames = [clean(f"{src}/arm{i:02d}.exr") for i in range(geo["poses"])]
     # what the brightest pixels are worth, so nothing clips but a lamp seen directly
     peak = {g: float(min(4., max(np.percentile(l[g], 99.97) for l in [body] + frames))) for g in GROUPS}
-    old = {g: shipped(g) for g in GROUPS}
-    w = changed(body, old, .04, .12)[..., None]
-    flat = {g: old[g] * (1 - w) + body[g] * w for g in GROUPS}
-    whole = np.asarray(Image.open(f"{room}/mask.jpg"))[..., 0].copy()
-    whole[y0:y1, x0:x1] = (alpha(f"{src}/mask.exr") * 255).round()
-    Image.fromarray(strip(flat, objects(Image.fromarray(whole))[y0:y1, x0:x1], peak)).save(f"{dst}/body.jpg", quality=90, subsampling=0, optimize=True)
+    lights(body, peak, dst)
+    save(objects(Image.fromarray((alpha(f"{src}/mask.exr") * 255).round().astype(np.uint8))), f"{dst}/mask", 90)
 
     # The label turns above the body, so there an arm patch may only hold the arm itself, not the blank label under it.
     X0, Y0, X1, Y1 = geo["crop"]
@@ -145,7 +138,7 @@ def bake_player(room, src, dst):
     tx0, ty0, tx1, ty1 = spindle(geo)
     tx0, ty0, tx1, ty1 = max(tx0 - X0, 0), max(ty0 - Y0, 0), max(tx1 - X0, 0), max(ty1 - Y0, 0)
     paper[ty0:ty1, tx0:tx1] = 1
-    under = {g: body[g][Y0 - y0:Y1 - y0, X0 - x0:X1 - x0] for g in GROUPS}
+    under = {g: body[g][Y0:Y1, X0:X1] for g in GROUPS}
     for i, a in enumerate(frames):
         fx0, fy0, fx1, fy1 = geo["per_frame"][i]
         cx0, cy0, cx1, cy1 = max(fx0, X0), max(fy0, Y0), min(fx1, X1), min(fy1, Y1)
@@ -157,7 +150,7 @@ def bake_player(room, src, dst):
         near = np.asarray(Image.fromarray((keep > 0).astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(25)))[..., None] > 0
         light = {g: np.where(near, light[g], light[g][near[..., 0]].mean(0)) for g in GROUPS}   # nobody sees the rest, so it may cost nothing
         extra = (np.stack([np.where(near[..., 0], solid, 0), keep, np.zeros_like(keep)], -1) * 255).round().astype(np.uint8)
-        Image.fromarray(strip(light, extra, peak)).save(f"{dst}/arm{i:02d}.jpg", quality=88, subsampling=0, optimize=True)
+        save(strip(light, extra, peak), f"{dst}/arm{i:02d}", 88)
     tip(src, geo, f"{dst}/spindle.a8")
     note(dst, geo, peak)
 
@@ -200,7 +193,9 @@ def write(assets, rs):
         at = lambda n: n if first else f"{n}/{name}"
         return f"""    // {name}
     Machine {{
-        body: {"None" if first else f"Some(({g['body']}, [" + ", ".join(f'include_bytes!("../assets/{n}/{name}/body.jpg")' for n in ROOMS) + "]))"},
+        lights: {each(lambda n: arr(f"{at(n)}/{l}" for l in GROUPS))},
+        masks: {arr(f"{at(n)}/mask" for n in ROOMS)},
+        cut: {"false" if first else "true"},
         peak: {[baked(n, name)["peak"] for n in ROOMS]},
         crop: {g["crop"]},
         lead_in: {g["lead_in"]},
@@ -234,9 +229,7 @@ pub const PILE_FOOT: [[(f32, f32); 4]; {piles}] = [{", ".join(map(q, geo["pile_f
 /// The size lyrics are drawn at before they are laid on the wall.
 pub const LYRIC_SIZE: (usize, usize) = (1040, 460);
 pub const LAMP: [(f32, f32); 2] = {q(geo["hit_lamp"])};
-pub static LIGHTS: [[&[u8]; {len(GROUPS)}]; SCENES] = {each(lambda n: arr(f"{n}/{g}" for g in GROUPS))};
 pub static PILES: [[&[u8]; {piles}]; SCENES] = {each(lambda n: arr(f"{n}/pile{i:02d}" for i in range(piles)))};
-pub static MASKS: [&[u8]; SCENES] = {arr(f"{n}/mask" for n in ROOMS)};
 pub static MACHINES: [Machine; {len(ready)}] = [
 {"".join(map(player, ready))}];
 """)

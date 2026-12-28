@@ -13,7 +13,7 @@ jobs:
         room: [night, morning, bar]
         player: [horn, glass, upright]
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env: { S: "${{ matrix.room }}+${{ matrix.player }}" }
     steps:
       - uses: actions/checkout@v4
@@ -27,3 +27,5 @@ jobs:
       - run: python scene/bake.py player assets ${{ matrix.room }} ${{ matrix.player }} r
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.room }}-${{ matrix.player }}", path: "assets/${{ matrix.room }}/${{ matrix.player }}", retention-days: 5 }
+      - uses: actions/upload-artifact@v4 # to pack again without rendering again
+        with: { name: "raw-${{ matrix.room }}-${{ matrix.player }}", path: r, retention-days: 3, compression-level: 0 }
