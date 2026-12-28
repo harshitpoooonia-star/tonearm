@@ -7,6 +7,7 @@ pub mod lyrics;
 pub mod mine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pages;
+pub mod panels;
 pub mod room;
 pub mod scene;
 pub mod settings;

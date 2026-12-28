@@ -2,6 +2,7 @@
 //! a diary. It all stays in two small files on this computer.
 use crate::deck::{Deck, Stage, Track};
 use crate::log::civil;
+use crate::pages::Page;
 use crate::settings::*;
 use crate::side::Side;
 use std::collections::BTreeMap;
@@ -44,7 +45,7 @@ static TYPED: Mutex<Vec<(usize, String)>> = Mutex::new(vec![]);
 pub fn typed(id: usize, text: &str) {
     let mut t = TYPED.lock().unwrap();
     t.retain(|t| t.0 != id);
-    t.push((id, text.replace("\r\n", "\n")));
+    t.push((id, text.replace("\r\n", "\n").chars().take(room_for(id)).collect()));
 }
 
 /// FNV-1a. Has to stay the same forever, since the notes are found by it.
@@ -109,15 +110,11 @@ pub struct Back {
     pub artist: String,
 }
 
-/// What a command led to.
-#[derive(PartialEq, Debug)]
-pub enum Went {
-    /// Not one of ours.
-    Nowhere,
-    Stay,
-    Listen,
-    Sleeve,
-    Diary,
+impl Back {
+    pub fn of(t: &Track) -> Option<Back> {
+        let name = if t.album.trim().is_empty() { &t.title } else { &t.album };
+        Some(Back { key: record(t)?, name: name.clone(), artist: t.artist.clone() })
+    }
 }
 
 pub struct Mine {
@@ -359,44 +356,46 @@ impl Mine {
 
     // ------------------------------------------------------------ commands
 
-    /// Gives the deck what is the user's own.
-    pub fn lend(&self, deck: &mut Deck) {
-        deck.words.clone_from(&self.words);
+    /// Gives the deck the user's own words, and says whether they are new to it.
+    pub fn lend(&self, deck: &mut Deck) -> bool {
+        let new = deck.words != self.words;
+        if new {
+            deck.words.clone_from(&self.words);
+        }
+        new
     }
 
     /// Closes what the page before this one had open.
-    pub fn turned(&mut self, to: Went) {
+    pub fn turned(&mut self, to: Page) {
         self.sure = 0;
-        if to != Went::Sleeve {
+        if to != Page::Sleeve {
             self.back = None;
         }
-        if to != Went::Diary {
+        if to != Page::Diary {
             self.plays = None;
         }
     }
 
-    pub fn command(&mut self, id: usize, deck: &mut Deck, now: Duration, stage: &mut impl Stage) -> Went {
+    /// Does what is ours to do, and says which page to turn to.
+    pub fn command(&mut self, id: usize, deck: &mut Deck, now: Duration, stage: &mut impl Stage) -> Option<Page> {
         self.absorb();
         let today = stage.local() / 86400;
         let sure = std::mem::take(&mut self.sure) == id;
         match id {
-            LISTEN => return Went::Listen,
+            LISTEN => return Some(Page::Listen),
             SLEEVE => {
-                let t = &deck.track;
-                let Some(key) = record(t) else { return Went::Stay };
-                let name = if t.album.trim().is_empty() { &t.title } else { &t.album };
-                self.back = Some(Back { key, name: name.clone(), artist: t.artist.clone() });
-                return Went::Sleeve;
+                self.back = Some(Back::of(&deck.track)?);
+                return Some(Page::Sleeve);
             }
             DIARY_PAGE => {
+                self.plays = None;
                 if deck.set[DIARY] == 1 {
                     self.read(today);
                 }
-                return Went::Diary;
+                return Some(Page::Diary);
             }
             SIDE => {
-                let last = deck.side.as_ref().and_then(|s| s.letter.filter(|_| s.over.is_some()));
-                let letter = last.map_or('A', |l| if l < 'Z' { (l as u8 + 1) as char } else { 'A' });
+                let letter = after(deck.side.as_ref().and_then(|s| s.letter.filter(|_| s.over.is_some())));
                 deck.set_aside(Side::new(letter, self.purpose.trim().into(), now), now, stage);
             }
             EVENING => deck.set_aside(Side::evening(now), now, stage),
@@ -414,10 +413,20 @@ impl Mine {
             FORGET_DAY | FORGET_ALL if !sure => self.sure = id,
             FORGET_DAY => self.forget(Some(self.day)),
             FORGET_ALL => self.forget(None),
-            _ => return Went::Nowhere,
+            _ => {}
         }
-        Went::Stay
+        None
     }
+}
+
+/// The side on the back of this one.
+pub fn after(letter: Option<char>) -> char {
+    letter.filter(|l| *l < 'Z').map_or('A', |l| (l as u8 + 1) as char)
+}
+
+/// What the tray and the menu bar offer, depending on whether time has been set aside.
+pub fn own_menu(running: bool) -> &'static [(usize, &'static str)] {
+    if running { &[(CARRY_ON, "Let the music go on")] } else { &[(SIDE, "Play one side, 22 minutes"), (EVENING, "Wind down, 30 minutes")] }
 }
 
 /// `Sunday, 27 December`
@@ -486,9 +495,9 @@ mod tests {
         let (dir, mut s) = (folder("notes"), Quiet(86400 * 20_815));
         let mut d = Deck::new(load(|_| None));
         let mut m = Mine::open(dir.clone());
-        assert_eq!(m.command(SLEEVE, &mut d, NOW, &mut s), Went::Stay, "nothing is on");
+        assert_eq!(m.command(SLEEVE, &mut d, NOW, &mut s), None, "nothing is on");
         d.track = song("One", "Somebody, Else", "Blue Album");
-        assert_eq!(m.command(SLEEVE, &mut d, NOW, &mut s), Went::Sleeve);
+        assert_eq!(m.command(SLEEVE, &mut d, NOW, &mut s), Some(Page::Sleeve));
         typed(NOTE, "first line\r\nC:\\new\tend ");
         m.command(LOVE, &mut d, NOW, &mut s);
         assert_eq!(m.written(), ("first line\nC:\\new\tend ", true), "as typed, or the letters would jump");

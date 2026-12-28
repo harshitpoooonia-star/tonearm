@@ -1,6 +1,9 @@
 //! What the window shows: the introduction, what is playing, the settings. Both apps turn these lists into their
 //! system's own controls, so the words and the places are the same on both.
 use crate::deck::Track;
+use crate::mine::{DIARY_PAGE, Mine};
+use crate::panels;
+use crate::side::Side;
 use crate::scene::{LIGHTS, SCENES};
 use crate::settings::*;
 use std::time::Duration;
@@ -21,6 +24,11 @@ pub enum Page {
     Tour(usize),
     Now,
     Settings,
+    /// Taking your time: a side, winding down, the light and the wall.
+    Listen,
+    /// The back of the sleeve that is on.
+    Sleeve,
+    Diary,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,7 +51,10 @@ pub enum Kind {
     Card(usize),
     /// Where the needle is, `0..=NOTCHES`.
     Slider,
+    /// One line to type in. Its name for a screen reader is in the words before it.
     Edit,
+    /// Several lines to type in, where Enter starts a new one.
+    Note,
 }
 
 pub const NOTCHES: usize = 1000;
@@ -122,19 +133,31 @@ pub struct Facts<'a> {
     pub spotify: &'a dyn Fn() -> (bool, String),
     /// Spotify, then Music.
     pub trust: [u8; 2],
+    pub mine: &'a Mine,
+    /// The time set aside, also once it is over.
+    pub side: Option<&'a Side>,
+    /// By the deck's clock.
+    pub now: Duration,
+    /// The day on the user's wall, since 1970.
+    pub today: u64,
 }
 
-struct List(Vec<Item>);
+pub struct List(Vec<Item>);
 
 impl List {
-    fn add(&mut self, id: usize, kind: Kind, at: [i32; 4], text: impl Into<String>, value: usize) -> &mut Item {
+    pub fn add(&mut self, id: usize, kind: Kind, at: [i32; 4], text: impl Into<String>, value: usize) -> &mut Item {
         self.0.push(Item { id, kind, at, text: text.into(), value, live: true });
         self.0.last_mut().unwrap()
     }
-    fn say(&mut self, kind: Kind, at: [i32; 4], text: impl Into<String>) {
+    pub fn say(&mut self, kind: Kind, at: [i32; 4], text: impl Into<String>) {
         self.add(0, kind, at, text, 0);
     }
-    fn flip(&mut self, row: usize, at: [i32; 4], f: &Facts) {
+    /// The page is in the panel beside the room.
+    pub fn panel(&mut self, title: &str) {
+        self.say(Kind::Title, [760, 70, 200, 32], title);
+        self.add(NOW, Kind::Button, [968, 68, 72, 32], "Done", 0);
+    }
+    pub fn flip(&mut self, row: usize, at: [i32; 4], f: &Facts) {
         self.add(FLIP + row, Kind::Check, at, ROWS[row].label, f.set[row] as usize);
     }
     fn rooms(&mut self, y: i32, f: &Facts) {
@@ -153,6 +176,9 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
         Page::Tour(step) => tour(&mut l, step, f),
         Page::Now => now(&mut l, f),
         Page::Settings => settings(&mut l, f),
+        Page::Listen => panels::listen(&mut l, f),
+        Page::Sleeve => panels::sleeve(&mut l, f),
+        Page::Diary => panels::diary(&mut l, f),
     }
     l.0
 }
@@ -290,6 +316,11 @@ fn settings(l: &mut List, f: &Facts) {
         l.add(DASHBOARD_PAGE, Kind::Button, [872, 292, 104, 32], "Dashboard", 0);
     }
     l.say(Kind::Small, [524, 332, 452, 40], said);
+    l.flip(DIARY, [524, 392, 316, 28], f);
+    if f.set[DIARY] == 1 || f.mine.kept() {
+        l.add(DIARY_PAGE, Kind::Button, [848, 390, 128, 32], "Open the diary", 0);
+    }
+    l.say(Kind::Small, [524, 422, 452, 36], ROWS[DIARY].note);
     l.add(TOUR, Kind::Button, [24, 508, 176, 32], "Show the introduction", 0);
     l.add(LOGS, Kind::Button, [524, 508, 136, 32], "Open log folder", 0);
     l.add(RESET, Kind::Button, [672, 508, 148, 32], "Reset to defaults", 0);
@@ -314,18 +345,67 @@ mod tests {
 
     fn every(mut check: impl FnMut(&str, Vec<Item>)) {
         let quiet = Track::default();
+        let mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
         let song = Track { title: "A song".into(), artist: "Somebody".into(), playing: true, length: Duration::from_secs(210), ..Default::default() };
         for mac in [false, true] {
             for (track, n, connected, trust) in [(&quiet, 1, false, UNKNOWN), (&song, 6, true, ASKING), (&song, 2, false, REFUSED), (&quiet, 2, false, MISSING)] {
                 let displays = || (0..n).map(|i| (format!("display {} (2560 x 1440)", i + 1), true)).collect();
                 for refused in [false, true] {
-                    let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2] };
+                    let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2], mine: &mine, side: None, now: Duration::ZERO, today: 20_815 };
                     for p in (0..STEPS).map(Page::Tour).chain([Page::Now, Page::Settings]) {
                         check(&format!("{p:?} mac {mac}"), page(p, &f));
                     }
                 }
             }
         }
+    }
+
+    /// The pages in the panel, in every state they have.
+    fn own(mut check: impl FnMut(&str, Vec<Item>)) {
+        use crate::mine::*;
+        let song = Track { title: "A song with quite a long name, live".into(), artist: "Somebody & Somebody Else".into(), album: "An album with a name that goes on and on".into(), ..Default::default() };
+        let s = Duration::from_secs;
+        let mut mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
+        let over = |mut side: Side| {
+            side.over = Some(s(9000));
+            side
+        };
+        let sides = [None, Some(Side::new('A', String::new(), s(0))), Some(Side::new('Z', "x".repeat(80), s(0))), Some(Side::evening(s(0))), Some(over(Side::new('C', "read".into(), s(0)))), Some(over(Side::evening(s(0))))];
+        for n in [0, 1, 25] {
+            mine.day = 20_815;
+            mine.back = Back::of(&song).filter(|_| n > 0);
+            mine.plays = (n > 0).then(|| (0..n).map(|i| Play { at: 20_815 * 86400 + i * 300, seconds: 290, title: format!("{} {i}", song.title), artist: song.artist.clone(), album: String::new() }).collect());
+            for sure in [0, FORGET_DAY, FORGET_ALL] {
+                mine.sure = sure;
+                for on in 0..3 {
+                    let mut set = load(|_| None);
+                    (set[WALL], set[DIARY]) = (on, on.min(1));
+                    for side in &sides {
+                        for now in [s(60), s(1319), s(9000)] {
+                            let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: side.as_ref(), now, today: 20_816 };
+                            [Page::Listen, Page::Sleeve, Page::Diary].into_iter().for_each(|p| check(&format!("{p:?} wall {on} plays {n}"), page(p, &f)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_holds_its_pages() {
+        own(|name, items| {
+            let [left, top, right, bottom] = panels::PANEL_ROOM;
+            assert!(items.iter().filter(|i| i.kind == Kind::Primary).count() < 2, "{name}: two buttons for Enter");
+            for (i, a) in items.iter().enumerate().skip(2) {
+                let [x, y, w, h] = a.at;
+                assert!(x >= left && y >= top && x + w <= right && y + h <= bottom, "{name}: {a:?}");
+                for b in &items[..i] {
+                    let apart = x >= b.at[0] + b.at[2] || b.at[0] >= x + w || y >= b.at[1] + b.at[3] || b.at[1] >= y + h;
+                    assert!(apart, "{name}: {a:?} on {b:?}");
+                    assert!(a.id == 0 || a.id != b.id, "{name}: two of {a:?}");
+                }
+            }
+        });
     }
 
     #[test]
@@ -347,23 +427,26 @@ mod tests {
 
     #[test]
     fn words_fit_their_places() {
-        every(|name, items| {
-            for i in items {
-                // average letter width and line height, a little on the wide side
-                let (wide, tall) = match i.kind {
-                    Kind::Title => (12.6, 32.0),
-                    Kind::Heading => (8.2, 21.0),
-                    Kind::Body => (7.0, 20.0),
-                    Kind::Small => (6.3, 17.0),
-                    Kind::Button | Kind::Primary => (7.1, 20.0),
-                    Kind::Check => (7.1, 20.0),
-                    _ => continue,
-                };
-                let room = i.at[2] as f64 - match i.kind { Kind::Button | Kind::Primary | Kind::Check => 24.0, _ => 0.0 };
-                let lines: f64 = i.text.split('\n').map(|t| (t.chars().count() as f64 * wide / room).ceil().max(1.0)).sum();
-                assert!(lines * tall <= i.at[3] as f64 + 1.0, "{name}: {i:?} needs {lines} lines");
-            }
-        });
+        every(fits);
+        own(fits);
+    }
+
+    fn fits(name: &str, items: Vec<Item>) {
+        for i in items {
+            // average letter width and line height, a little on the wide side
+            let (wide, tall) = match i.kind {
+                Kind::Title => (12.6, 32.0),
+                Kind::Heading => (8.2, 21.0),
+                Kind::Body => (7.0, 20.0),
+                Kind::Small => (6.3, 17.0),
+                Kind::Button | Kind::Primary => (7.1, 20.0),
+                Kind::Check => (7.1, 20.0),
+                _ => continue,
+            };
+            let room = i.at[2] as f64 - match i.kind { Kind::Button | Kind::Primary | Kind::Check => 24.0, _ => 0.0 };
+            let lines: f64 = i.text.split('\n').map(|t| (t.chars().count() as f64 * wide / room).ceil().max(1.0)).sum();
+            assert!(lines * tall <= i.at[3] as f64 + 1.0, "{name}: {i:?} needs {lines} lines");
+        }
     }
 
     #[test]

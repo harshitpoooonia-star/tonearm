@@ -10,7 +10,7 @@ use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_io_surface::*;
 use objc2_quartz_core::*;
-use tonearm::{apple, deck::*, light::Art, log::log, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use tonearm::{apple, deck::*, light::Art, log::log, mine::*, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
 use std::alloc::{self, GlobalAlloc, Layout};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
@@ -326,6 +326,19 @@ impl Stage for Screen {
             timer
         });
     }
+
+    /// Once this turn is over: the player's answer changes the deck, which is busy now.
+    fn player(&mut self, play: bool) {
+        let then = if play { sel!(play:) } else { sel!(pause:) };
+        unsafe {
+            let _: () = msg_send![&*self.target, performSelectorOnMainThread: then, withObject: std::ptr::null::<AnyObject>(), waitUntilDone: false];
+        }
+    }
+
+    fn local(&self) -> u64 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        now.saturating_add_signed(NSTimeZone::localTimeZone().secondsFromGMT() as i64)
+    }
 }
 
 // ---------------------------------------------------------------- what is playing
@@ -567,6 +580,7 @@ impl System for Native {
 
 struct App {
     deck: Deck,
+    mine: Mine,
     screen: Screen,
     off: Vec<String>,
     /// The app's window while it is open.
@@ -585,8 +599,20 @@ struct App {
 static UPDATE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 impl App {
-    fn play(&mut self, t: Track) {
+    fn play(&mut self, mut t: Track) {
+        t.loved = self.mine.loved(&t);
+        self.put_on(t);
+    }
+
+    /// `loved` is about the sleeve that shows, which may still be the last one.
+    fn put_on(&mut self, t: Track) {
         self.deck.play(t, clock(), &mut self.screen);
+        self.hear();
+    }
+
+    /// Tells the diary, if there is one, what the player does.
+    fn hear(&mut self) {
+        self.mine.follow(self.deck.set[DIARY] == 1, &self.deck.track, clock(), self.screen.local());
     }
 
     fn save(&self) {
@@ -661,6 +687,60 @@ define_class!(
         #[unsafe(method(applicationWillTerminate:))]
         fn leaving(&self, _: &NSNotification) {
             log(tonearm::log::QUIT);
+            if let Ok(mut a) = self.ivars().app.try_borrow_mut()
+                && let Some(a) = a.as_mut()
+            {
+                a.mine.absorb();
+                a.mine.put_down(clock());
+            }
+        }
+    }
+
+    unsafe impl NSControlTextEditingDelegate for Controller {
+        #[unsafe(method(controlTextDidChange:))]
+        fn line_changed(&self, n: &NSNotification) {
+            if let Some(t) = n.object().and_then(|o| o.downcast::<NSTextField>().ok()) {
+                self.typing(t.tag() as usize, &t.stringValue());
+            }
+        }
+
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn line_key(&self, _: &NSControl, _: &NSTextView, does: objc2::runtime::Sel) -> bool {
+            let esc = does == sel!(cancelOperation:);
+            if esc {
+                self.run(NOW);
+            }
+            esc
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for Controller {}
+
+    unsafe impl NSTextDelegate for Controller {
+        #[unsafe(method(textDidChange:))]
+        fn note_changed(&self, n: &NSNotification) {
+            let Some(t) = n.object().and_then(|o| o.downcast::<NSTextView>().ok()) else { return };
+            let id = self.ivars().shown.borrow().iter().find(|s| s.0.kind == Kind::Note).map(|s| s.0.id); // no page has two
+            if let Some(id) = id {
+                self.typing(id, &t.string());
+            }
+        }
+    }
+
+    unsafe impl NSTextViewDelegate for Controller {
+        /// Tab leaves the box, as in every other one.
+        #[unsafe(method(textView:doCommandBySelector:))]
+        fn note_key(&self, t: &NSTextView, does: objc2::runtime::Sel) -> objc2::runtime::Bool {
+            if does == sel!(cancelOperation:) {
+                self.run(NOW);
+            } else if let Some(w) = t.window().filter(|_| does == sel!(insertTab:)) {
+                w.selectNextKeyView(None);
+            } else if let Some(w) = t.window().filter(|_| does == sel!(insertBacktab:)) {
+                w.selectPreviousKeyView(None);
+            } else {
+                return false.into();
+            }
+            true.into()
         }
     }
 
@@ -676,6 +756,17 @@ define_class!(
         fn tick(&self, _: &NSTimer) {
             self.sync();
             self.with(|a| a.deck.tick(clock(), &mut a.screen));
+        }
+
+        /// Asked for by the deck: a side begins or ends.
+        #[unsafe(method(play:))]
+        fn go_on(&self, _: Option<&AnyObject>) {
+            self.control(Command::Play);
+        }
+
+        #[unsafe(method(pause:))]
+        fn pause(&self, _: Option<&AnyObject>) {
+            self.control(Command::Pause);
         }
 
         #[unsafe(method(spotify:))]
@@ -739,8 +830,9 @@ define_class!(
             let mtm = self.mtm();
             self.with(|a| {
                 a.window = None;
-                if a.page == Page::Settings {
+                if a.tour.is_none() {
                     a.page = Page::Now;
+                    a.mine.turned(Page::Now);
                 }
                 a.rebuild(mtm);
                 a.look_again();
@@ -778,7 +870,11 @@ impl Controller {
         if let Ok(mut a) = self.ivars().app.try_borrow_mut()
             && let Some(a) = a.as_mut()
         {
+            a.mine.absorb();
             f(a);
+            if a.tour.is_none() && a.mine.lend(&mut a.deck) {
+                a.deck.refresh(clock(), &mut a.screen);
+            }
             words = a.deck.lookup();
         }
         self.refresh();
@@ -802,7 +898,12 @@ impl Controller {
             let Some(a) = a.as_ref() else { return };
             let Some(w) = &a.window else { return self.tell_time(false) };
             let t = &a.deck.track;
-            self.tell_time(a.page == Page::Now && t.playing && !t.length.is_zero() && w.occlusionState().contains(NSWindowOcclusionState::Visible));
+            let moving = match a.page {
+                Page::Now => t.playing && !t.length.is_zero(),
+                Page::Listen => a.deck.running().is_some(),
+                _ => false,
+            };
+            self.tell_time(moving && w.occlusionState().contains(NSWindowOcclusionState::Visible));
             let displays = || NSScreen::screens(mtm).iter().map(|s| s.localizedName().to_string()).map(|n| (n.clone(), !a.off.contains(&n))).collect();
             let items = page(a.page, &Facts {
                 mac: true,
@@ -814,6 +915,10 @@ impl Controller {
                 displays: &displays,
                 spotify: &|| (SPOTIFY.connected(), if a.signing { WAITING.into() } else { SPOTIFY.status() }),
                 trust: [Player::Spotify, Player::Music].map(|p| p.trust().load(Relaxed)),
+                mine: &a.mine,
+                side: a.deck.side.as_ref(),
+                now: clock(),
+                today: a.screen.local() / 86400,
             });
             (items, w.contentView())
         };
@@ -855,6 +960,23 @@ impl Controller {
         } else if !on && let Some(t) = t.take() {
             t.invalidate();
         }
+    }
+
+    /// What a screen reader calls a text box.
+    fn name(&self, i: &Item) -> Retained<NSString> {
+        NSString::from_str(match i.id {
+            CLIENT => "Client ID",
+            PURPOSE => "What is it for?",
+            WORDS => "Words on the wall",
+            DAY_LINE => "A line about this day",
+            _ => "Sleeve notes",
+        })
+    }
+
+    /// Somebody types. Written down at once, since the box may be gone before the app gets to it.
+    fn typing(&self, id: usize, text: &NSString) {
+        typed(id, &text.to_string());
+        self.with(|_| {});
     }
 
     fn make(&self, i: &Item) -> Retained<NSView> {
@@ -939,8 +1061,24 @@ impl Controller {
             Kind::Edit => {
                 let t = NSTextField::textFieldWithString(ns_string!(""), mtm);
                 t.setTag(tag);
-                t.setAccessibilityLabel(Some(ns_string!("Client ID")));
+                t.setAccessibilityLabel(Some(&self.name(i)));
+                if i.id != CLIENT {
+                    unsafe { t.setDelegate(Some(ProtocolObject::from_ref(self))) };
+                }
                 t.into_super().into_super()
+            }
+            Kind::Note => {
+                let s = NSTextView::scrollableTextView(mtm);
+                s.setBorderType(NSBorderType::BezelBorder);
+                s.setAutohidesScrollers(true);
+                if let Some(t) = s.documentView().and_then(|d| d.downcast::<NSTextView>().ok()) {
+                    t.setRichText(false);
+                    t.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+                    t.setAllowsUndo(true);
+                    t.setAccessibilityLabel(Some(&self.name(i)));
+                    t.setDelegate(Some(ProtocolObject::from_ref(self)));
+                }
+                s.into_super()
             }
         }
     }
@@ -973,6 +1111,7 @@ impl Controller {
 
     fn turn_to(&self, p: Page) {
         self.with(|a| {
+            a.mine.turned(p);
             a.page = p;
             plainly(|| a.screen.displays.iter().filter(|d| d.stage).for_each(|d| d.view.setHidden(p == Page::Settings)));
             a.look_again();
@@ -986,6 +1125,7 @@ impl Controller {
         let mtm = self.mtm();
         self.ivars().wanted.set(0); // a cover still on its way is no longer for this deck
         self.with(|a| {
+            a.mine.put_down(clock());
             a.deck = Deck::new(a.deck.set);
             a.tour = Some(Tour::begin(&mut a.deck, clock(), &mut a.screen));
             if a.deck.set[DESKTOP] == 1 {
@@ -1022,6 +1162,7 @@ impl Controller {
 
     fn choose(&self, row: usize, value: u8) {
         let mtm = self.mtm();
+        let mut asks = false;
         self.with(|a| {
             a.deck.set[row] = value;
             a.save();
@@ -1032,7 +1173,14 @@ impl Controller {
             if row == DESKTOP {
                 a.rebuild(mtm);
             }
+            if row == DIARY && a.tour.is_none() {
+                a.hear();
+                asks = a.page == Page::Diary || value == 0 && a.mine.kept();
+            }
         });
+        if asks {
+            self.run(DIARY_PAGE); // about what to do with what is there
+        }
     }
 
     /// The introduction's button for a player: opens it if need be, since macOS only asks about apps that run.
@@ -1200,6 +1348,14 @@ impl Controller {
                     a.rebuild(mtm);
                 });
             }
+            _ if !self.touring() => {
+                let mut to = None;
+                self.with(|a| to = a.mine.command(id, &mut a.deck, clock(), &mut a.screen));
+                if let Some(p) = to {
+                    self.turn_to(p);
+                    self.open();
+                }
+            }
             _ => {}
         }
     }
@@ -1226,7 +1382,7 @@ impl Controller {
         let off = d.stringForKey(ns_string!("DisplaysOff")).map(|s| s.to_string()).unwrap_or_default();
         let off = off.split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
         let screen = Screen { displays: vec![], target: self.retain(), timer: None };
-        *self.ivars().app.borrow_mut() = Some(App { deck: Deck::new(set), screen, off, window: None, page: Page::Now, tour: None, signing: false, broke: BROKE.load(Relaxed) == 1, update: None });
+        *self.ivars().app.borrow_mut() = Some(App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, off, window: None, page: Page::Now, tour: None, signing: false, broke: BROKE.load(Relaxed) == 1, update: None });
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(b) = item.button(mtm) {
@@ -1338,8 +1494,8 @@ impl Controller {
     /// Plays a track with the old sleeve still up, until the new one has arrived.
     fn keep_sleeve(&self, mut t: Track) {
         self.with(|a| {
-            (t.art_id, t.art) = (a.deck.track.art_id, a.deck.track.art.clone());
-            a.play(t);
+            (t.art_id, t.art, t.loved) = (a.deck.track.art_id, a.deck.track.art.clone(), a.deck.track.loved);
+            a.put_on(t);
         });
     }
 
@@ -1377,6 +1533,8 @@ impl Controller {
         let p = self.ivars().player.get().filter(|p| p.running());
         let what = match c {
             Command::PlayPause => "playpause".into(),
+            Command::Play => "play".into(),
+            Command::Pause => "pause".into(),
             Command::Next => "next track".into(),
             Command::Previous => "previous track".into(),
             Command::Seek(t) => format!("set player position to {}", t.as_secs()),
@@ -1449,6 +1607,7 @@ impl Controller {
         if self.touring() {
             self.with(|a| if let Some(tour) = &mut a.tour { tour.touch(t, &mut a.deck, clock(), &mut a.screen) });
         } else {
+            let t = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| a.deck.meant(t))).unwrap_or(t);
             self.act(t);
         }
     }
@@ -1456,7 +1615,7 @@ impl Controller {
     fn fill(&self, menu: &NSMenu) {
         let mtm = self.mtm();
         menu.removeAllItems();
-        let Some((name, look, desk)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (if a.tour.is_some() { String::new() } else { a.deck.track.name() }, a.deck.look(), a.deck.set[DESKTOP] == 1))) else { return };
+        let Some((name, look, set, own)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (if a.tour.is_some() { String::new() } else { a.deck.track.name() }, a.deck.look(), a.deck.set, a.tour.is_none().then(|| a.deck.running().is_some())))) else { return };
         let item = |text: &str, id: usize, on: bool| {
             let i = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(text), Some(sel!(command:)), ns_string!("")) };
             unsafe { i.setTarget(Some(self)) };
@@ -1473,8 +1632,17 @@ impl Controller {
         menu.addItem(&item("Previous", PREVIOUS, false));
         line();
         menu.addItem(&item("Lamp", LAMP_SWITCH, look.lamp));
-        menu.addItem(&item("Turntable on the Desktop", ON_DESKTOP, desk));
+        let (rooms, top) = (NSMenu::new(mtm), item("Room", 1, false));
+        rooms.setAutoenablesItems(false);
+        ROWS[SCENE].options.iter().enumerate().for_each(|(i, name)| rooms.addItem(&item(name, choice(SCENE, i), set[SCENE] as usize == i)));
+        top.setSubmenu(Some(&rooms));
+        menu.addItem(&top);
+        menu.addItem(&item("Turntable on the Desktop", ON_DESKTOP, set[DESKTOP] == 1));
         line();
+        if let Some(running) = own {
+            own_menu(running).iter().for_each(|(id, text)| menu.addItem(&item(text, *id, false)));
+            line();
+        }
         menu.addItem(&item("Open Tonearm", OPEN, false));
         menu.addItem(&item("Settings…", SETTINGS, false));
         line();
@@ -1518,7 +1686,11 @@ fn fill(v: &NSView, i: &Item) {
         s.setSelectedSegment(i.value as isize);
     } else if let Some(s) = v.downcast_ref::<NSSlider>() {
         s.setDoubleValue(i.value as f64);
-    } else if let Some(t) = v.downcast_ref::<NSTextField>().filter(|_| i.kind != Kind::Edit)
+    } else if let Some(t) = v.downcast_ref::<NSScrollView>().and_then(|s| s.documentView()?.downcast::<NSTextView>().ok()) {
+        if t.string().to_string() != i.text {
+            t.setString(&NSString::from_str(&i.text));
+        }
+    } else if let Some(t) = v.downcast_ref::<NSTextField>().filter(|_| i.id != CLIENT)
         && t.stringValue().to_string() != i.text
     {
         t.setStringValue(&NSString::from_str(&i.text));
