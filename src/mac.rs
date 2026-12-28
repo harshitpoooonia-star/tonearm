@@ -5,17 +5,18 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_core_foundation::{CFData, CFRetained, CFString, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFData, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_io_surface::*;
 use objc2_quartz_core::*;
-use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, mine::*, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, KEPT, Photo}, room::*, scene::*, settings::*, spotify::*, tour::Tour};
 use std::alloc::{self, GlobalAlloc, Layout};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::time::Duration;
@@ -128,7 +129,19 @@ fn put(layer: &CALayer, image: &AnyObject, fade: f64) {
     unsafe { layer.setContents(Some(image)) };
 }
 
-fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
+#[link(name = "CoreText", kind = "framework")]
+unsafe extern "C" {
+    fn CTFontManagerCreateFontDescriptorFromData(data: &NSData) -> *mut NSFontDescriptor;
+}
+
+/// One of the typefaces that come with the app.
+fn ours(name: Option<&str>, size: f64) -> Option<Retained<NSFont>> {
+    let file = FACES.iter().find(|f| Some(f.0) == name)?.1;
+    let made = unsafe { Retained::from_raw(CTFontManagerCreateFontDescriptorFromData(&NSData::with_bytes(file))) }?;
+    NSFont::fontWithDescriptor_size(&made, size)
+}
+
+fn letters(line: &str, next: &str, size: f64, style: u8) -> Option<Vec<u8>> {
     let (w, h) = LYRIC_SIZE;
     let mut px = vec![0u8; w * h];
     let c = unsafe { CGBitmapContextCreate(px.as_mut_ptr() as _, w, h, 8, w, CGColorSpace::new_device_gray().as_deref(), CGImageAlphaInfo::None.0) }?;
@@ -139,7 +152,7 @@ fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
         .into_iter()
         .filter(|p| !p.0.is_empty())
         .map(|(text, size, grey)| {
-            let (font, color) = (NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightSemibold }), NSColor::colorWithWhite_alpha(grey, 1.0));
+            let (font, color) = (ours(typeface(style, text), size).unwrap_or_else(|| NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightSemibold })), NSColor::colorWithWhite_alpha(grey, 1.0));
             let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName] };
             let looks = NSDictionary::<NSString, AnyObject>::from_slices(&keys, &[font.as_ref(), color.as_ref(), centred.as_ref()]);
             let t = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &looks) };
@@ -179,7 +192,7 @@ fn tilted(on: &[(f32, f32); 4], (w, h): (usize, usize), parent: &CALayer) -> Ret
 
 impl Display {
     /// A window of its own just above the wallpaper.
-    fn desktop(screen: &NSScreen, mtm: MainThreadMarker) -> Self {
+    fn desktop(screen: &NSScreen, set: &Values, mtm: MainThreadMarker) -> Self {
         let frame = screen.frame();
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame, NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false)
@@ -193,7 +206,7 @@ impl Display {
         window.setRestorable(false);
         window.setOpaque(false);
         window.setBackgroundColor(Some(&NSColor::clearColor()));
-        let d = Display::new(window.clone(), rect(0.0, 0.0, frame.size.width, frame.size.height), false, mtm);
+        let d = Display::new(window.clone(), rect(0.0, 0.0, frame.size.width, frame.size.height), false, set, mtm);
         window.setContentView(Some(&d.view));
         window.orderFrontRegardless();
         d
@@ -201,7 +214,7 @@ impl Display {
 
     /// The room in the app's own window.
     fn stage(window: &Retained<NSWindow>, mtm: MainThreadMarker) -> Self {
-        let d = Display::new(window.clone(), rect(0.0, 0.0, SIZE.0 as f64, SIZE.1 as f64), true, mtm);
+        let d = Display::new(window.clone(), rect(0.0, 0.0, SIZE.0 as f64, SIZE.1 as f64), true, &WHOLE, mtm);
         if let Some(v) = window.contentView() {
             v.addSubview_positioned_relativeTo(&d.view, NSWindowOrderingMode::Below, None);
         }
@@ -213,8 +226,9 @@ impl Display {
         self.window.convertRectToScreen(self.view.convertRect_toView(self.view.bounds(), None))
     }
 
-    fn new(window: Retained<NSWindow>, frame: CGRect, stage: bool, mtm: MainThreadMarker) -> Self {
-        let (k, x, y) = fit(frame.size.width, frame.size.height);
+    fn new(window: Retained<NSWindow>, frame: CGRect, stage: bool, set: &Values, mtm: MainThreadMarker) -> Self {
+        let at = fit(frame.size.width, frame.size.height, set);
+        let (k, x, y) = at;
         let root = CALayer::new();
         root.setFrame(rect(0.0, 0.0, frame.size.width, frame.size.height));
         root.setMasksToBounds(true);
@@ -237,7 +251,7 @@ impl Display {
             l
         };
         let back = layer(rect(0.0, 0.0, W as f64, H as f64), &room);
-        let lyric = tilted(&LYRIC, LYRIC_SIZE, &room);
+        let lyric = tilted(&wall(at), LYRIC_SIZE, &room);
         let [x0, y0, x1, y1] = CROP.map(|v| v as f64);
         let arm = layer(rect(x0, y0, x1 - x0, y1 - y0), &room);
         let n = LABEL_SIZE as f64;
@@ -276,8 +290,8 @@ impl Stage for Screen {
         plainly(|| self.displays.iter().for_each(|d| put(&d.arm, &arm, if quick { 0.06 } else { 0.5 })));
     }
 
-    fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8> {
-        letters(line, next, size).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1])
+    fn letters(&mut self, line: &str, next: &str, size: f64, style: u8) -> Vec<u8> {
+        letters(line, next, size, style).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1])
     }
 
     fn lyric(&mut self, p: Option<&Picture>) {
@@ -476,22 +490,47 @@ fn id_of(bytes: &[u8]) -> u64 {
     h.finish().max(1)
 }
 
+/// Draws a picture this large into a space of its own.
+fn paint(cg: &CGImage, w: usize, h: usize, at: CGRect) -> Option<Vec<u8>> {
+    let mut px = vec![0u8; w * h * 4];
+    let space = unsafe { CGColorSpace::with_name(Some(kCGColorSpaceSRGB)) }?;
+    let c = unsafe { CGBitmapContextCreate(px.as_mut_ptr() as _, w, h, 8, w * 4, Some(&space), CGImageAlphaInfo::NoneSkipLast.0) }?;
+    CGContext::set_interpolation_quality(Some(&c), CGInterpolationQuality::High);
+    CGContext::draw_image(Some(&c), at, Some(cg));
+    drop(c);
+    Some(px.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect())
+}
+
 fn decode(data: &NSData) -> Option<Art> {
-    let rep = NSBitmapImageRep::imageRepWithData(data)?;
-    let cg = rep.CGImage()?;
+    let cg = NSBitmapImageRep::imageRepWithData(data)?.CGImage()?;
     let (w, h) = (CGImage::width(Some(&cg)) as f64, CGImage::height(Some(&cg)) as f64);
     let size = (w.min(h) as usize).min(640);
     if size == 0 {
         return None;
     }
-    let mut px = vec![0u8; size * size * 4];
-    let space = unsafe { CGColorSpace::with_name(Some(kCGColorSpaceSRGB)) }?;
-    let c = unsafe { CGBitmapContextCreate(px.as_mut_ptr() as _, size, size, 8, size * 4, Some(&space), CGImageAlphaInfo::NoneSkipLast.0) }?;
-    CGContext::set_interpolation_quality(Some(&c), CGInterpolationQuality::High);
     let k = size as CGFloat / w.min(h);
-    CGContext::draw_image(Some(&c), rect((size as f64 - w * k) / 2.0, (size as f64 - h * k) / 2.0, w * k, h * k), Some(&cg));
-    drop(c);
-    Some(Art { size, rgb: px.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect() })
+    Some(Art { size, rgb: paint(&cg, size, size, rect((size as f64 - w * k) / 2.0, (size as f64 - h * k) / 2.0, w * k, h * k))? })
+}
+
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C" {
+    static kCGImageSourceCreateThumbnailFromImageAlways: &'static NSString;
+    static kCGImageSourceCreateThumbnailWithTransform: &'static NSString;
+    static kCGImageSourceThumbnailMaxPixelSize: &'static NSString;
+    fn CGImageSourceCreateWithData(data: &NSData, how: *const c_void) -> Option<CFRetained<CFType>>;
+    fn CGImageSourceCreateThumbnailAtIndex(source: &CFType, n: usize, how: &NSDictionary<NSString, NSNumber>) -> Option<CFRetained<CGImage>>;
+}
+
+/// Reads a picture file of any kind the system knows, the right way up.
+fn photo(file: &NSData) -> Option<Photo> {
+    unsafe {
+        let source = CGImageSourceCreateWithData(file, std::ptr::null())?;
+        let keys = [kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize];
+        let values = [NSNumber::new_bool(true), NSNumber::new_bool(true), NSNumber::new_usize(KEPT)];
+        let cg = CGImageSourceCreateThumbnailAtIndex(&source, 0, &NSDictionary::from_slices(&keys, &[&*values[0], &*values[1], &*values[2]]))?;
+        let (w, h) = (CGImage::width(Some(&cg)), CGImage::height(Some(&cg)));
+        Some(Photo { w, h, rgb: paint(&cg, w, h, rect(0.0, 0.0, w as f64, h as f64))? })
+    }
 }
 
 // ---------------------------------------------------------------- Spotify on other devices
@@ -638,7 +677,7 @@ impl App {
         }
         if self.deck.set[DESKTOP] == 1 && self.tour.is_none() {
             for s in NSScreen::screens(mtm).iter().filter(|s| !self.off.contains(&s.localizedName().to_string())) {
-                self.screen.displays.push(Display::desktop(&s, mtm));
+                self.screen.displays.push(Display::desktop(&s, &self.deck.set, mtm));
             }
         }
         self.deck.redraw(clock(), &mut self.screen);
@@ -1326,7 +1365,7 @@ impl Controller {
                 Some(t) => t.changed(row, &mut a.deck, clock(), &mut a.screen),
                 None => a.deck.refresh(clock(), &mut a.screen),
             }
-            if row == DESKTOP {
+            if row == DESKTOP || matches!(row, OWN | FRAMING | THEIR_SIZE) && a.deck.set[DESKTOP] == 1 {
                 a.rebuild(mtm);
             }
             if row == DIARY && a.tour.is_none() {
@@ -1477,6 +1516,7 @@ impl Controller {
                     a.rebuild(mtm);
                 });
             }
+            PHOTO => self.ask_for_photo(),
             HELP => self.help(),
             SETTINGS | NOW | ROOMS => {
                 if !self.touring() {
@@ -1681,16 +1721,53 @@ impl Controller {
     }
 
     fn fetch(&self, link: &str, got: impl Fn(&NSData) + 'static) {
+        self.ask(link, Rc::new(got), 0);
+    }
+
+    /// `failed`: how often this has been tried in vain.
+    fn ask(&self, link: &str, got: Rc<dyn Fn(&NSData)>, failed: usize) {
         let Some(url) = NSURL::URLWithString(&NSString::from_str(link)) else { return };
         let session = unsafe {
             NSURLSession::sessionWithConfiguration_delegate_delegateQueue(&NSURLSessionConfiguration::ephemeralSessionConfiguration(), None, Some(&NSOperationQueue::mainQueue()))
         };
-        let done = RcBlock::new(move |data: *mut NSData, _: *mut NSURLResponse, _: *mut NSError| {
-            // a failed request counts as an empty answer
-            got(unsafe { data.as_ref() }.unwrap_or(&NSData::new()));
+        let (me, link) = (self.retain(), link.to_string());
+        let done = RcBlock::new(move |data: *mut NSData, answer: *mut NSURLResponse, _: *mut NSError| {
+            // a failed request counts as an empty answer, until a later one does better
+            if answer.is_null() && let Some(wait) = AGAIN.get(failed) {
+                let (me, link, got) = (me.clone(), link.clone(), got.clone());
+                let again = RcBlock::new(move |_: NonNull<NSTimer>| me.ask(&link, got.clone(), failed + 1));
+                unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(*wait as f64, false, &again) };
+            }
+            if failed == 0 || !answer.is_null() {
+                got(unsafe { data.as_ref() }.unwrap_or(&NSData::new()));
+            }
         });
         unsafe { session.dataTaskWithURL_completionHandler(&url, &done) }.resume();
         session.finishTasksAndInvalidate();
+    }
+
+    /// Asks for a picture and hangs it on the wall.
+    fn ask_for_photo(&self) {
+        let mtm = self.mtm();
+        let ask = NSOpenPanel::openPanel(mtm);
+        ask.setMessage(Some(ns_string!("Choose a photo for the wall")));
+        let kinds = NSImage::imageTypes();
+        // its successor needs one more framework for the same list
+        let _: () = unsafe { msg_send![&*ask, setAllowedFileTypes: &*kinds] };
+        if ask.runModal() != NSModalResponseOK {
+            return;
+        }
+        let file = ask.URL().and_then(|u| NSData::dataWithContentsOfURL(&u));
+        match file.and_then(|f| photo(&f)) {
+            Some(p) => self.with(|a| a.mine.hang(Some(p))),
+            None => {
+                log("the photo can't be opened");
+                let a = NSAlert::new(mtm);
+                a.setMessageText(ns_string!("Tonearm can't open this picture."));
+                a.setInformativeText(ns_string!("Try another one, or save it as a JPEG first."));
+                a.runModal();
+            }
+        }
     }
 
     /// Asks the player on this Mac first. Spotify's own service is for when that is not possible.
@@ -1760,11 +1837,12 @@ impl Controller {
         let under = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(p, 0, mtm);
         let desk = on_desktop(under);
         let hit = self.ivars().app.try_borrow().ok().and_then(|a| {
-            a.as_ref()?.screen.displays.iter().filter(|d| if d.stage { d.window.windowNumber() == under } else { desk }).find_map(|d| {
+            let a = a.as_ref()?;
+            a.screen.displays.iter().filter(|d| if d.stage { d.window.windowNumber() == under } else { desk }).find_map(|d| {
                 let f = d.place();
                 let (px, py) = (p.x - f.origin.x, f.origin.y + f.size.height - p.y);
                 let within = (0.0..f.size.width).contains(&px) && (0.0..f.size.height).contains(&py);
-                let (k, x, y) = fit(f.size.width, f.size.height);
+                let (k, x, y) = fit(f.size.width, f.size.height, if d.stage { &WHOLE } else { &a.deck.set });
                 let covered = d.stage && self.ivars().glass.borrow().panes.iter().any(|(p, _)| holds(p.0, [px as i32, py as i32, 1, 1]));
                 (within && !covered).then(|| touch((px - x) / k, (py - y) / k)).flatten()
             })

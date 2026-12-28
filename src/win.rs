@@ -1,7 +1,7 @@
 //! Windows: a DirectComposition tree behind the desktop icons. The system compositor turns the
 //! record; this process only wakes for a new track, a click, or the arm's next step.
 use crate::letters;
-use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, mine::*, pages::*, room::*, scene::*, settings::*, spotify::*, tour::Tour};
+use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, Photo, kept}, room::*, scene::*, settings::*, spotify::*, tour::Tour};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use windows::Foundation::{TypedEventHandler, Uri};
 use windows::Graphics::Imaging::*;
 use windows::Media::Control::*;
-use windows::Storage::Streams::{IRandomAccessStreamReference, RandomAccessStreamReference};
+use windows::Storage::Streams::{DataWriter, IRandomAccessStreamReference, InMemoryRandomAccessStream, RandomAccessStreamReference};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -33,6 +33,7 @@ use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_ESCAPE};
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 use windows_numerics::{Matrix3x2, Matrix4x4};
@@ -54,11 +55,13 @@ const MSG_DRESSED: u32 = WM_APP + 13;
 const MSG_PLAYER: u32 = WM_APP + 14;
 const MSG_TYPED: u32 = WM_APP + 15;
 const MSG_FACE: u32 = WM_APP + 16;
+const MSG_PHOTO: u32 = WM_APP + 17;
 const TIMER_DECK: usize = 1;
 const TIMER_FADE: usize = 2;
 const TIMER_MEDIA: usize = 3;
 const TIMER_ROOM: usize = 4;
 const TIMER_CLOCK: usize = 5;
+const TIMER_COVER: usize = 6;
 /// Missing from the library.
 const TBM_GETPOS: u32 = WM_USER;
 
@@ -186,7 +189,7 @@ fn monitors() -> Vec<(RECT, String)> {
 }
 
 impl Screen {
-    fn new(off: &[String], desk: bool, window: HWND) -> Result<Self> {
+    fn new(off: &[String], set: &Values, desk: bool, window: HWND) -> Result<Self> {
         unsafe {
             let mut device = None;
             let mut context = None;
@@ -206,23 +209,23 @@ impl Screen {
             if !window.is_invalid() {
                 let mut area = RECT::default();
                 GetClientRect(window, &mut area)?;
-                let d = s.display(window, None, area, true)?;
+                let d = s.display(window, None, area, true, set)?;
                 s.displays.push(d);
             }
-            s.desk(off, desk);
+            s.desk(off, set, desk);
             s.comp.Commit()?;
             Ok(s)
         }
     }
 
     /// Puts the room on the desktop, or takes it off. The app's window stays as it is.
-    fn desk(&mut self, off: &[String], desk: bool) {
+    fn desk(&mut self, off: &[String], set: &Values, desk: bool) {
         self.close(true);
         self.missing = false;
         // Explorer may not have a desktop yet, as when everything starts at login.
         let place = if desk { desktop() } else { Err(E_FAIL.into()) };
         for (area, _) in monitors().into_iter().filter(|m| desk && !off.contains(&m.1)) {
-            match place.clone().and_then(|(host, icons)| unsafe { self.display(host, icons, area, false) }) {
+            match place.clone().and_then(|(host, icons)| unsafe { self.display(host, icons, area, false, set) }) {
                 Ok(d) => self.displays.push(d),
                 Err(e) => {
                     self.missing = true;
@@ -249,7 +252,7 @@ impl Screen {
         unsafe { _ = self.comp.Commit() };
     }
 
-    unsafe fn display(&self, host: HWND, icons: Option<HWND>, area: RECT, stage: bool) -> Result<Display> {
+    unsafe fn display(&self, host: HWND, icons: Option<HWND>, area: RECT, stage: bool, set: &Values) -> Result<Display> {
         unsafe {
             let mut at = POINT { x: area.left, y: area.top };
             if !stage {
@@ -270,7 +273,8 @@ impl Screen {
             // in the app's window it covers the controls
             let target = c.CreateTargetForHwnd(if stage { host } else { window }, stage)?;
             let root = c.CreateVisual()?;
-            let (k, x, y) = fit(w as f64, h as f64);
+            let at = fit(w as f64, h as f64, if stage { &WHOLE } else { set });
+            let (k, x, y) = at;
             root.SetTransform2(&Matrix3x2 { m11: k as f32, m12: 0.0, m21: 0.0, m22: k as f32, m31: x as f32, m32: y as f32 })?;
             root.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
             root.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
@@ -280,7 +284,7 @@ impl Screen {
             spindle.SetOffsetX2(SPINDLE[0] as f32)?;
             spindle.SetOffsetY2(SPINDLE[1] as f32)?;
             tilt.SetEffect(&self.lay(&LABEL, (LABEL_SIZE, LABEL_SIZE))?)?;
-            lyric.SetEffect(&self.lay(&LYRIC, LYRIC_SIZE)?)?;
+            lyric.SetEffect(&self.lay(&wall(at), LYRIC_SIZE)?)?;
             label.SetTransform(&self.turn)?;
             tilt.AddVisual(&label, true, None)?;
             for v in [&back, &lyric, &arm, &tilt, &spindle] {
@@ -613,8 +617,8 @@ impl Stage for Screen {
         _ = self.show(1, p, if quick { 0.06 } else { 0.5 });
         unsafe { _ = self.comp.Commit() };
     }
-    fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8> {
-        letters(line, next, size).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1])
+    fn letters(&mut self, line: &str, next: &str, size: f64, style: u8) -> Vec<u8> {
+        letters(line, next, size, style).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1])
     }
     fn lyric(&mut self, p: Option<&Picture>) {
         _ = self.try_lyric(p);
@@ -640,8 +644,10 @@ impl Stage for Screen {
     }
 }
 
-fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
+fn letters(line: &str, next: &str, size: f64, style: u8) -> Option<Vec<u8>> {
     let (w, h) = (LYRIC_SIZE.0 as i32, LYRIC_SIZE.1 as i32);
+    static OURS: std::sync::Once = std::sync::Once::new();
+    OURS.call_once(|| FACES.iter().for_each(|f| unsafe { _ = AddFontMemResourceEx(f.1.as_ptr() as _, f.1.len() as u32, None, &0) }));
     unsafe {
         let dc = CreateCompatibleDC(None);
         let head = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
@@ -657,19 +663,22 @@ fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
             .into_iter()
             .filter(|p| !p.0.is_empty())
             .map(|(text, size, grey)| {
-                let font = CreateFontW(-(size as i32), 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
+                let face = typeface(style, text);
+                let (weight, name) = face.map_or((600, HSTRING::from("Segoe UI")), |f| (400, HSTRING::from(f)));
+                let how = if text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| matches!(c, '\u{590}'..='\u{8FF}')) { how | DT_RTLREADING } else { how };
+                let font = CreateFontW(-(size as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, &name);
                 let mut text: Vec<u16> = text.encode_utf16().collect();
                 let mut r = RECT { right: w, ..Default::default() };
                 SelectObject(dc, font.into());
                 DrawTextW(dc, &mut text, &mut r, how | DT_CALCRECT);
-                (text, font, grey, r.bottom)
+                (text, font, grey, r.bottom, how)
             })
             .collect();
         let mut y = (h - parts.iter().map(|p| p.3 + 14).sum::<i32>() + 14).max(0) / 2;
-        for (text, font, grey, tall) in &mut parts {
+        for (text, font, grey, tall, how) in &mut parts {
             SelectObject(dc, (*font).into());
             SetTextColor(dc, COLORREF(*grey));
-            DrawTextW(dc, text, &mut RECT { left: 0, top: y, right: w, bottom: h }, how);
+            DrawTextW(dc, text, &mut RECT { left: 0, top: y, right: w, bottom: h }, *how);
             y += *tall + 14;
         }
         _ = GdiFlush();
@@ -825,6 +834,70 @@ fn sharpen(id: u64, title: String) {
     });
 }
 
+/// A photo for the wall that the user has just chosen.
+static PHOTOS: Mutex<Option<Photo>> = Mutex::new(None);
+
+/// Asks for a picture. On a thread of its own, since the question stays open for as long as the user likes.
+fn ask_for_photo() {
+    static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ASKING.swap(true, Relaxed) {
+        return;
+    }
+    let owner = app_window().0 as isize;
+    std::thread::spawn(move || {
+        let ask = || -> Result<Photo> {
+            unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+                let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                d.SetTitle(w!("Choose a photo for the wall"))?;
+                d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.heic;*.webp;*.bmp;*.gif;*.tif;*.tiff") }])?;
+                d.Show(Some(HWND(owner as _)))?;
+                let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path = name.to_string();
+                CoTaskMemFree(Some(name.0 as _));
+                photo(&std::fs::read(path?).map_err(|_| Error::from(E_FAIL))?)
+            }
+        };
+        match ask() {
+            Ok(p) => {
+                *PHOTOS.lock().unwrap() = Some(p);
+                post(MSG_PHOTO, 0, 0);
+            }
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => {}
+            Err(e) => {
+                log(&format!("the photo can't be opened: {:#x}", e.code().0));
+                unsafe { MessageBoxW(Some(HWND(owner as _)), w!("Tonearm can't open this picture. Try another one, or save it as a JPEG first."), w!("Tonearm"), MB_ICONINFORMATION) };
+            }
+        }
+        ASKING.store(false, Relaxed);
+    });
+}
+
+/// Reads a picture file, the right way up.
+fn photo(file: &[u8]) -> Result<Photo> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(file)?;
+    writer.StoreAsync()?.join()?;
+    stream.Seek(0)?;
+    let d = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    let (w, h) = kept(d.PixelWidth()? as f64, d.PixelHeight()? as f64);
+    let t = BitmapTransform::new()?;
+    t.SetScaledWidth(w as u32)?;
+    t.SetScaledHeight(h as u32)?;
+    t.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+    let px = d
+        .GetPixelDataTransformedAsync(BitmapPixelFormat::Rgba8, BitmapAlphaMode::Ignore, &t, ExifOrientationMode::RespectExifOrientation, ColorManagementMode::ColorManageToSRgb)?
+        .join()?
+        .DetachPixelData()?;
+    // a camera held upright writes its picture lying down
+    let (w, h) = if d.OrientedPixelWidth()? == d.PixelWidth()? { (w, h) } else { (h, w) };
+    if px.len() != w * h * 4 {
+        return Err(E_FAIL.into());
+    }
+    Ok(Photo { w, h, rgb: px.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect() })
+}
+
 /// The answer to the last lyrics lookup: its address and what came back.
 static ANSWER: Mutex<Option<(String, String)>> = Mutex::new(None);
 
@@ -835,7 +908,16 @@ fn look_up(url: String) {
             c.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(h!("Tonearm/0.3"))?;
             c.GetStringAsync(&Uri::CreateUri(&HSTRING::from(&url))?)?.join()
         };
-        let text = get().map(|t| t.to_string_lossy()).unwrap_or_default();
+        let mut text = get();
+        for wait in AGAIN {
+            // 0x8019: the service did answer, it only has nothing
+            if text.as_ref().map_or_else(|e| e.code().0 as u32 >> 16 == 0x8019, |_| true) {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(wait));
+            text = get();
+        }
+        let text = text.map(|t| t.to_string_lossy()).unwrap_or_default();
         *ANSWER.lock().unwrap() = Some((url, text));
         post(MSG_LYRICS, 0, 0);
     });
@@ -1525,6 +1607,8 @@ struct App {
     off: Vec<String>,
     /// The thread that listens for clicks.
     clicks: Option<u32>,
+    /// How often the picture of this song has not come.
+    failed: usize,
     /// When the needle was last moved by hand, so the player's next word on it is heard at once.
     sought: Option<Instant>,
     page: Page,
@@ -1646,7 +1730,7 @@ impl App {
             Some(t) => t.changed(row, &mut self.deck, clock(), &mut self.screen),
             None => self.deck.refresh(clock(), &mut self.screen),
         }
-        if row == DESKTOP {
+        if row == DESKTOP || matches!(row, OWN | FRAMING | THEIR_SIZE) && self.deck.set[DESKTOP] == 1 {
             self.arrange();
         }
         self.words();
@@ -1693,7 +1777,7 @@ impl App {
 
     /// After a change to where the room is on the desktop. The app's window stays as it is.
     fn arrange(&mut self) {
-        self.screen.desk(&self.off, self.deck.set[DESKTOP] == 1 && self.tour.is_none());
+        self.screen.desk(&self.off, &self.deck.set, self.deck.set[DESKTOP] == 1 && self.tour.is_none());
         self.deck.redraw(clock(), &mut self.screen);
         self.windows_moved();
         if self.screen.missing {
@@ -1703,7 +1787,7 @@ impl App {
 
     fn rebuild(&mut self) {
         self.screen.close(false);
-        match Screen::new(&self.off, self.deck.set[DESKTOP] == 1 && self.tour.is_none(), app_window()) {
+        match Screen::new(&self.off, &self.deck.set, self.deck.set[DESKTOP] == 1 && self.tour.is_none(), app_window()) {
             Ok(s) => {
                 self.screen = s;
                 self.deck.redraw(clock(), &mut self.screen);
@@ -1762,6 +1846,12 @@ impl App {
         }
         let (old, id, title) = (self.deck.track.art_id, t.art_id, t.title.clone());
         t.loved = self.mine.loved(&t);
+        if (&t.title, &t.artist) != (&self.deck.track.title, &self.deck.track.artist) || t.art_id != 0 {
+            self.failed = 0;
+        }
+        if t.art_id == 0 && !t.title.is_empty() && let Some(wait) = AGAIN.get(self.failed) {
+            unsafe { SetTimer(Some(main_window()), TIMER_COVER, *wait as u32 * 1000, None) };
+        }
         self.deck.play(t, clock(), &mut self.screen);
         self.hear();
         self.show();
@@ -1790,8 +1880,9 @@ impl App {
     fn click(&mut self, p: POINT) {
         let under = unsafe { WindowFromPoint(p) };
         let inside = |d: &&Display| if d.window == under { true } else { !d.stage && class_of(under) != "TonearmRoom" && unsafe { PtInRect(&d.area, p).as_bool() } };
-        let Some(d) = self.screen.displays.iter().find(inside).map(Display::place) else { return };
-        let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64);
+        let Some(d) = self.screen.displays.iter().find(inside).map(|d| (d.place(), if d.stage { &WHOLE } else { &self.deck.set })) else { return };
+        let (d, set) = d;
+        let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64, set);
         if let Some(t) = touch(((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k) {
             match &mut self.tour {
                 Some(tour) => tour.touch(t, &mut self.deck, clock(), &mut self.screen),
@@ -1837,6 +1928,7 @@ impl App {
                 self.arrange();
                 self.show();
             }
+            PHOTO => ask_for_photo(),
             HELP => self.help(),
             MINIMIZE => unsafe { _ = ShowWindow(app_window(), SW_MINIMIZE) },
             CLOSE => unsafe { _ = PostMessageW(Some(app_window()), WM_CLOSE, WPARAM(0), LPARAM(0)) },
@@ -2020,6 +2112,11 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     _ = a.screen.settle();
                 },
                 TIMER_CLOCK => a.show(),
+                TIMER_COVER => {
+                    unsafe { _ = KillTimer(Some(h), TIMER_COVER) };
+                    a.failed += 1;
+                    a.media_changed();
+                }
                 TIMER_ROOM => {
                     unsafe { _ = KillTimer(Some(h), TIMER_ROOM) };
                     a.mend();
@@ -2090,6 +2187,15 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         MSG_FACE => {
             with(m, |a| a.screen.dress());
+            LRESULT(0)
+        }
+        MSG_PHOTO => {
+            with(m, |a| {
+                if let Some(p) = PHOTOS.lock().unwrap().take() {
+                    a.mine.hang(Some(p));
+                    a.show();
+                }
+            });
             LRESULT(0)
         }
         MSG_SHARP => {
@@ -2290,9 +2396,9 @@ fn start() -> Result<()> {
 
         let set = load(|k| read(KEY, &HSTRING::from(k))?.parse().ok());
         let off: Vec<String> = read(KEY, w!("DisplaysOff")).unwrap_or_default().split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
-        let screen = Screen::new(&off, false, HWND::default())?;
+        let screen = Screen::new(&off, &WHOLE, false, HWND::default())?;
         let media = Media::new().inspect_err(|e| log(&format!("no media controls: {:#x}", e.code().0))).ok();
-        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, media, off, clicks: None, sought: None, page: Page::Now, tour: None, signing: false, broke, update: None };
+        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, media, off, clicks: None, sought: None, failed: 0, page: Page::Now, tour: None, signing: false, broke, update: None };
         tray(NIM_ADD, "");
         app.open()?; // however Tonearm was started, at login too
         if read(KEY, &HSTRING::from(TOURED)).is_none() {

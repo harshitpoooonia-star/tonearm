@@ -14,6 +14,15 @@ pub struct Photo {
 /// The longer side a photo is kept at. Twice what the largest frame shows, for the closer views.
 pub const KEPT: usize = 800;
 
+/// How many seconds to wait before asking once more for something that didn't come, by how often it has failed.
+pub const AGAIN: [u64; 3] = [2, 5, 15];
+
+/// The size to keep a picture at: its own shape, no side longer than `KEPT`.
+pub fn kept(w: f64, h: f64) -> (usize, usize) {
+    let k = (KEPT as f64 / w.max(h)).min(1.0);
+    (((w * k).round() as usize).max(1), ((h * k).round() as usize).max(1))
+}
+
 impl Photo {
     /// As it is written to disk. Nothing has to be decoded when the app starts.
     pub fn save(&self) -> Vec<u8> {

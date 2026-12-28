@@ -123,12 +123,15 @@ pub fn fit(w: f64, h: f64, set: &Values) -> (f64, f64, f64) {
         return (s, (w - W as f64 * s) / 2.0, h - H as f64 * s);
     }
     // what to look at: everything, all but the lamp, or the sleeve and the turntable
-    let (near, x, y) = [(1.0, W as f64 / 2.0, H as f64 / 2.0), (1.286, 1180.0, 870.0), (1.5, 1020.0, 850.0)][set[FRAMING] as usize];
+    let (near, x, y) = [(1.0, W as f64 / 2.0, H as f64 / 2.0), (1.286, 1180.0, 870.0), (1.5, 1020.0, 850.0)][if set[OWN] == 1 { 0 } else { set[FRAMING] as usize }];
     // on a very wide display, never so near that the sleeve loses its top
     let s = whole * f64::min(near, h / whole / 860.0).max(1.0);
     let y = if near > 1.0 { y.min(320.0 + h / s / 2.0) } else { y };
     (s, (w / 2.0 - x * s).clamp(w - W as f64 * s, 0.0), (h / 2.0 - y * s).clamp(h - H as f64 * s, 0.0))
 }
+
+/// For the room in the app's own window, which is always all of it.
+pub const WHOLE: Values = [0; ROWS.len()];
 
 /// Where the lettering hangs, for a display with this `fit`: as high as it can be seen, and clear of the turntable.
 pub fn wall((s, _, y): (f64, f64, f64)) -> [(f32, f32); 4] {

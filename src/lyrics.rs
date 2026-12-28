@@ -58,6 +58,19 @@ pub fn size(line: &str) -> f64 {
     (LYRIC_SIZE.0 as f64 * 230.0 / (0.6 * wide.max(1) as f64)).sqrt().clamp(34.0, 82.0)
 }
 
+/// Typefaces for the wall that come with the app, in the order of the options of `LETTERING` after the first.
+pub static FACES: [(&str, &[u8]); 3] = [
+    ("Tonearm Chalk", include_bytes!("../assets/type/chalk.ttf")),
+    ("Tonearm Neon", include_bytes!("../assets/type/neon.ttf")),
+    ("Tonearm Print", include_bytes!("../assets/type/print.ttf")),
+];
+
+/// The typeface for these words: ours for Latin letters, the system's own for every other script, since it knows them all.
+pub fn typeface(style: u8, words: &str) -> Option<&'static str> {
+    let ours = |c: char| matches!(c, ' '..='~' | '\u{A1}'..='\u{17F}' | '–' | '—' | '‘'..='‚' | '“'..='„' | '…') && !matches!(c, '\u{AD}' | 'µ' | 'Ĳ' | 'ĳ' | 'ŉ' | 'ſ');
+    FACES.get((style as usize).wrapping_sub(1)).filter(|_| words.chars().all(ours)).map(|f| f.0)
+}
+
 /// Reads LRC: `[01:02.50]words`, with several stamps on a repeated line. Anything else is skipped.
 pub fn parse(lrc: &str) -> Lines {
     let mut out = Lines::new();
@@ -83,11 +96,11 @@ pub fn at(lines: &Lines, t: Duration) -> (&str, &str, Option<Duration>) {
 
 /// For the tests of each system's text drawing: upright, centred, complete, with the next line below and greyer.
 #[doc(hidden)]
-pub fn check_letters(draw: impl Fn(&str, &str, f64) -> Option<Vec<u8>>) {
+pub fn check_letters(draw: impl Fn(&str, &str, f64, u8) -> Option<Vec<u8>>) {
     let (w, h) = LYRIC_SIZE;
     // first row, last row, left and right margin, brightest
     let ink = |line: &str, next: &str| {
-        let px = draw(line, next, size(line)).expect("drawn");
+        let px = draw(line, next, size(line), 0).expect("drawn");
         let on: Vec<_> = (0..w * h).filter(|i| px[*i] > 60).map(|i| (i % w, i / w)).collect();
         let (x, y) = (on.iter().map(|p| p.0), on.iter().map(|p| p.1));
         (y.clone().min().unwrap(), y.max().unwrap(), x.clone().min().unwrap(), w - 1 - x.max().unwrap(), *px.iter().max().unwrap(), px)
@@ -100,6 +113,22 @@ pub fn check_letters(draw: impl Fn(&str, &str, f64) -> Option<Vec<u8>>) {
     assert!((120..200).contains(&next.4) && next.1 - next.0 < one.1 - one.0);
     let long = ink("a long line that has to wrap onto a second row to stay on the wall at all", "and one more below it");
     assert!(long.1 - long.0 > 2 * (one.1 - one.0) && long.0 > 0 && long.1 < h - 1);
+    let count = |line: &str, style: u8| draw(line, "", 60.0, style).expect("drawn").iter().map(|v| *v as u32).sum::<u32>();
+    let same = [0, 1, 2, 3].map(|style| count("Harvest Moon", style));
+    assert!(same.iter().enumerate().all(|(i, a)| !same[..i].contains(a)), "four different typefaces: {same:?}");
+    // Every script comes out as its own letters, not as the box that stands for a missing one.
+    let shape = |c: char| draw(&c.to_string(), "", 60.0, 2).expect("drawn");
+    let missing = shape('\u{10FFFE}');
+    for (name, a, b) in [("Arabic", 'س', 'ع'), ("Hebrew", 'א', 'ש'), ("Hindi", 'क', 'म'), ("Thai", 'ก', 'ม'), ("Japanese", 'の', '愛'), ("Korean", '한', '글'), ("Russian", 'Ж', 'я'), ("Greek", 'Ω', 'λ')] {
+        let (a, b) = (shape(a), shape(b));
+        assert!(a.iter().any(|v| *v > 60) && a != b && a != missing && b != missing, "{name}");
+    }
+    // Arabic and Hebrew run from the right: the long letter that comes first stands on the right.
+    for line in ["שששש ווו", "سسسس ااا"] {
+        let px = draw(line, "", 60.0, 0).expect("drawn");
+        let side = |from: usize, to: usize| (0..h).flat_map(|y| &px[y * w + from..y * w + to]).map(|v| *v as u32).sum::<u32>();
+        assert!(side(w / 2, w) > side(0, w / 2), "{line}");
+    }
 }
 
 #[cfg(test)]
@@ -124,6 +153,18 @@ mod tests {
         let j = r#"{"trackName":"a \"syncedLyrics\":\"x","plainLyrics":"no","syncedLyrics":"[00:01.00] say \"hi\"\n[00:02.00] \u00e9\ud83c\udfb5 \\o/","z":1}"#;
         assert_eq!(synced(j), "[00:01.00] say \"hi\"\n[00:02.00] é🎵 \\o/");
         assert_eq!(synced(r#"{"syncedLyrics":null}"#) + &synced("") + &synced(r#"{"syncedLyrics":"\"#), "");
+    }
+
+    #[test]
+    fn our_typefaces_have_every_letter_they_are_asked_for() {
+        use ab_glyph::{Font, FontRef};
+        for (i, (name, file)) in FACES.iter().enumerate() {
+            let f = FontRef::try_from_slice(file).unwrap();
+            for c in (' '..='\u{3000}').filter(|c| typeface(i as u8 + 1, &c.to_string()).is_some()) {
+                assert_ne!(f.glyph_id(c).0, 0, "{name} has no {c:?}");
+            }
+        }
+        assert_eq!((typeface(2, "Déjà vu – “Ça va?”"), typeface(2, "Привет"), typeface(0, "a")), (Some("Tonearm Neon"), None, None));
     }
 
     #[test]
