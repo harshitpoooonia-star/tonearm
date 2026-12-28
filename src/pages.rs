@@ -481,7 +481,7 @@ fn settings(l: &mut List, f: &Facts) {
         l.say(Kind::Body, [x, y + 5, 240, 18], "Connected");
         l.add(DISCONNECT, Kind::Button, [x + w - 110, y, 110, 28], "Disconnect", 0);
     } else {
-        l.add(CLIENT, Kind::Edit, [x, y, 196, 28], "", 0).name = "Client ID";
+        l.add(CLIENT, Kind::Edit, [x, y, 196, 28], typed_in(CLIENT), 0).name = "Client ID";
         l.add(CONNECT, Kind::Button, [x + 204, y, 90, 28], "Connect", 0).live = said != WAITING;
         l.add(DASHBOARD_PAGE, Kind::Button, [x + 302, y, 106, 28], "Dashboard", 0);
     }
@@ -505,6 +505,20 @@ pub const WAITING: &str = "Waiting for you to sign in, in your browser.";
 pub static CARDS: &[&[u8]] = & [include_bytes!("../assets/night/card.jpg"), include_bytes!("../assets/morning/card.jpg"), include_bytes!("../assets/bar/card.jpg")];
 pub const CARD: (usize, usize) = (256, 160);
 const _: () = assert!(LIGHTS.len() <= CARDS.len());
+
+/// What people have typed, by the control. Pages take it from here, so a new page never loses it.
+static TYPED: std::sync::Mutex<Vec<(usize, String)>> = std::sync::Mutex::new(vec![]);
+
+/// Both apps call this on every change by the user, with plain line ends.
+pub fn typed(id: usize, text: &str) {
+    let mut all = TYPED.lock().unwrap();
+    all.retain(|t| t.0 != id);
+    all.push((id, text.into()));
+}
+
+pub fn typed_in(id: usize) -> String {
+    TYPED.lock().unwrap().iter().find(|t| t.0 == id).map(|t| t.1.clone()).unwrap_or_default()
+}
 
 /// What has to change on screen: `None` when controls came, went or moved, so all of them have to be made again.
 pub fn same_places(a: &[Item], b: &[Item]) -> bool {
