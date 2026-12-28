@@ -59,7 +59,7 @@ fn main() {
     let num = |s: &str| a.iter().find_map(|x| x.strip_prefix(s)).map_or(0, |v| v.parse().unwrap());
     let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim=") };
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
-    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art]);
+    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art], None);
     let arm = render_arm(pose_at(0.3), &r.mix, look.scene, false);
     let mut room = r.back;
     let behind = glass::Backdrop::new(&room);

@@ -1,6 +1,7 @@
 //! Decides what to draw and, more importantly, when to do nothing. Shared by both systems.
 use crate::light::{Art, Glow, glow};
 use crate::lyrics::{self, Lines};
+use crate::photo::Photo;
 use crate::room::*;
 use crate::scene::*;
 use crate::settings::*;
@@ -156,6 +157,7 @@ pub struct Deck {
     pub side: Option<Side>,
     /// The user's own words for the wall.
     pub words: String,
+    photo: Option<Photo>,
     /// The question about lyrics is still out.
     waiting: bool,
     day: u8,
@@ -218,6 +220,7 @@ impl Deck {
             worn: None,
             side: None,
             words: String::new(),
+            photo: None,
             waiting: false,
             day: 0,
             dim: 0,
@@ -317,7 +320,7 @@ impl Deck {
         if self.drawn.as_ref() != Some(&want) {
             let covers: Vec<&Art> = pile.iter().map(|p| &p.1).collect();
             let sleeve = self.worn.as_ref().map(|w| &w.0).or(self.sharp.as_ref());
-            let room = render_room(self.track.art.as_ref(), sleeve, self.glow.as_ref(), want.0, &covers);
+            let room = render_room(self.track.art.as_ref(), sleeve, self.glow.as_ref(), want.0, &covers, self.photo.as_ref());
             stage.room(&room);
             (self.mix, self.ink) = (room.mix, room.ink);
             self.drawn = Some(want);
@@ -390,6 +393,12 @@ impl Deck {
             (self.sharp, self.drawn) = (Some(art), None);
             self.refresh(now, stage);
         }
+    }
+
+    /// The user's photo for the wall, or none.
+    pub fn hang(&mut self, photo: Option<Photo>, now: Duration, stage: &mut impl Stage) {
+        (self.photo, self.drawn) = (photo, None);
+        self.refresh(now, stage);
     }
 
     /// Corrects the clock, so jumping around in a track moves the arm at its next step.

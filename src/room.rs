@@ -1,5 +1,6 @@
 //! Mixes the baked light layers into finished pictures. Runs once per track, then the app sleeps.
 use crate::light::{Art, Glow, Rgb, srgb_to_linear};
+use crate::photo::{self, Photo};
 use crate::scene::*;
 use crate::side::DARK;
 use std::sync::OnceLock;
@@ -56,7 +57,7 @@ pub type Mix = [Rgb; LIGHTS_N];
 pub const LABEL_SIZE: usize = 384;
 
 /// Fixed point for summed light: 1.0 is this many steps, which leaves headroom to 5.3.
-const UNIT: f32 = 12288.0;
+pub(crate) const UNIT: f32 = 12288.0;
 
 /// What is left of the light on the way to the dark. Even steps to the eye, and never quite black.
 fn left(dim: u8) -> f32 {
@@ -261,34 +262,38 @@ pub fn inside(q: &[(f32, f32); 4], x: f64, y: f64) -> bool {
 }
 
 /// The cover in linear light, box-filtered down until one texel is about one screen pixel.
-struct Texture {
-    n: usize,
+pub(crate) struct Texture {
+    w: usize,
+    h: usize,
     px: Vec<Rgb>,
 }
 
 impl Texture {
-    fn new(art: &Art, target: usize) -> Self {
+    pub(crate) fn new(w: usize, h: usize, rgb: &[u8], target: usize) -> Self {
         let lut: [f32; 256] = std::array::from_fn(|i| srgb_to_linear(i as u8));
-        let f = (art.size / target).max(1);
-        let n = art.size / f;
-        let mut px = vec![[0f32; 3]; n * n];
-        for y in 0..n * f {
-            for x in 0..n * f {
-                let s = &art.rgb[(y * art.size + x) * 3..][..3];
-                let d = &mut px[y / f * n + x / f];
+        let f = (w / target).max(1);
+        let (nw, nh) = (w / f, h / f);
+        let mut px = vec![[0f32; 3]; nw * nh];
+        for y in 0..nh * f {
+            for x in 0..nw * f {
+                let s = &rgb[(y * w + x) * 3..][..3];
+                let d = &mut px[y / f * nw + x / f];
                 (0..3).for_each(|k| d[k] += lut[s[k] as usize] / (f * f) as f32);
             }
         }
-        Texture { n, px }
+        Texture { w: nw, h: nh, px }
     }
 
-    fn at(&self, u: f64, v: f64) -> Rgb {
-        let top = (self.n - 1) as f64;
-        let (x, y) = ((u * self.n as f64 - 0.5).clamp(0.0, top), (v * self.n as f64 - 0.5).clamp(0.0, top));
+    fn cover(art: &Art, target: usize) -> Self {
+        Self::new(art.size, art.size, &art.rgb, target)
+    }
+
+    pub(crate) fn at(&self, u: f64, v: f64) -> Rgb {
+        let (x, y) = ((u * self.w as f64 - 0.5).clamp(0.0, (self.w - 1) as f64), (v * self.h as f64 - 0.5).clamp(0.0, (self.h - 1) as f64));
         let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = ((x0 + 1).min(self.n - 1), (y0 + 1).min(self.n - 1));
+        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
         let (fx, fy) = ((x - x0 as f64) as f32, (y - y0 as f64) as f32);
-        let p = |x: usize, y: usize| self.px[y * self.n + x];
+        let p = |x: usize, y: usize| self.px[y * self.w + x];
         let (a, b, c, d) = (p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1));
         std::array::from_fn(|k| (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy)
     }
@@ -304,7 +309,7 @@ fn dress(sum: &mut [u16], quad: &[(f32, f32); 4], art: &Art, glow: f32, hidden: 
     let ys = quad.map(|p| p.1);
     let lo = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min).max(0.0) as usize;
     let hi = |v: [f32; 4], m: usize| (v.into_iter().fold(0.0, f32::max) as usize + 2).min(m);
-    let tex = Texture::new(art, hi(xs, W) - lo(xs));
+    let tex = Texture::cover(art, hi(xs, W) - lo(xs));
     const SUB: [f64; 2] = [0.25, 0.75];
     for y in lo(ys)..hi(ys, H) {
         for x in lo(xs)..hi(xs, W) {
@@ -340,7 +345,7 @@ fn crop(p: &Picture, r: [usize; 4]) -> Vec<u8> {
 /// The paper label: cover art, lit like the platter around it, round, with a hole for the spindle.
 fn label(art: Option<&Art>, lit: Rgb) -> Picture {
     let n = LABEL_SIZE;
-    let tex = art.map(|a| Texture::new(a, n));
+    let tex = art.map(|a| Texture::cover(a, n));
     let t = film();
     let mut bgra = vec![0u8; n * n * 4];
     for (i, d) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -440,13 +445,16 @@ fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
 
 /// `pile` holds the played covers, bottom first, at most as many as there are baked stages.
 /// `sharp` is a finer picture of the same cover for the sleeve; everything else uses `art`.
-pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, look: Look, pile: &[&Art]) -> Room {
+pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, look: Look, pile: &[&Art], photo: Option<&Photo>) -> Room {
     let mix = mix(glow, look);
     let mut sum = vec![0u16; W * H * 3];
     for (i, w) in mix.iter().enumerate().filter(|(_, w)| w.iter().any(|v| *v > 0.0)) {
         let l = decode(LIGHTS[look.scene][i]);
         let t = tables(look.scene, i, *w);
         if l.w == W { add_full(&mut sum, &l.rgb, &t) } else { add_half(&mut sum, &l, &t) }
+    }
+    if let Some(p) = photo.filter(|_| !look.cutout) {
+        photo::hang(&mut sum, p, look.scene);
     }
     if let Some(a) = sharp.or(art) {
         let self_lit = match (look.glow > 0, look.playing) {
@@ -559,7 +567,7 @@ mod tests {
 
     fn room(rgb: [u8; 3], look: Look) -> Room {
         let a = flat(rgb);
-        render_room(Some(&a), None, Some(&crate::light::glow(&a)), look, &[])
+        render_room(Some(&a), None, Some(&crate::light::glow(&a)), look, &[], None)
     }
 
     /// A patch of bare desk in front of the sleeve, and a patch of wall between sleeve and deck.
@@ -634,7 +642,7 @@ mod tests {
     #[test]
     fn the_pile_shows_newest_on_top_and_older_edges() {
         let (red, green) = (flat([230, 10, 10]), flat([10, 230, 10]));
-        let r = render_room(None, None, None, Look { glow: 0, ..ON }, &[&red, &green]);
+        let r = render_room(None, None, None, Look { glow: 0, ..ON }, &[&red, &green], None);
         let rgb = |x: f32, y: f32| {
             let p = (y as usize * W + x as usize) * 4;
             [r.back.bgra[p + 2] as i32, r.back.bgra[p + 1] as i32]
@@ -644,7 +652,7 @@ mod tests {
         assert!(c[1] > c[0] * 2, "green is on top: {c:?}");
         let seen = (0..W * H).step_by(7).any(|i| r.back.bgra[i * 4 + 2] as i32 > 60 + 3 * r.back.bgra[i * 4 + 1] as i32);
         assert!(seen, "a corner of the red one sticks out");
-        assert_eq!(render_room(None, None, None, ON, &[]).back.bgra[..400], render_room(None, None, None, ON, &[&red]).back.bgra[..400]);
+        assert_eq!(render_room(None, None, None, ON, &[], None).back.bgra[..400], render_room(None, None, None, ON, &[&red], None).back.bgra[..400]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [paused] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [worn] [pile=COVER,COVER]
-use tonearm::{light::*, room::*, scene::*, wear};
+//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [paused] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [worn] [pile=COVER,COVER] [photo=PICTURE]
+use tonearm::{light::*, photo::*, room::*, scene::*, wear};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -13,8 +13,12 @@ fn main() {
     let pile: Vec<Art> = a.iter().filter_map(|x| x.strip_prefix("pile=")).flat_map(|x| x.split(',')).map(load).collect();
     let look = Look { scene: has("morning") as usize + 2 * has("bar") as usize, lamp: !has("nolamp"), glow: if has("noalbum") { 0 } else { 2 + has("vivid") as u8 }, playing: !has("paused"), cutout: has("cutout"), day: number("day="), dim: number("dim=") };
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
+    let photo = a.iter().find_map(|x| x.strip_prefix("photo=")).map(|p| {
+        let im = image::open(p).unwrap().thumbnail(KEPT as u32, KEPT as u32).to_rgb8();
+        Photo { w: im.width() as usize, h: im.height() as usize, rgb: im.into_raw() }
+    });
     let t = std::time::Instant::now();
-    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &pile.iter().collect::<Vec<_>>());
+    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &pile.iter().collect::<Vec<_>>(), photo.as_ref());
     let t1 = t.elapsed();
     let arm = render_arm(if look.playing { pose_at(0.3) } else { 0 }, &r.mix, look.scene, look.cutout);
     eprintln!("room {t1:?}, arm {:?}", t.elapsed() - t1);
