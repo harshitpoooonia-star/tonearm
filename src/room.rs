@@ -809,6 +809,31 @@ mod tests {
     }
 
     #[test]
+    fn a_thing_leaves_its_neighbours_and_the_pile_standing() {
+        let red = flat([230, 10, 10]);
+        for scene in 0..SCENES {
+            let look = |things| Look { scene, cutout: true, things, ..ON };
+            let shown = |things| render_room(None, None, None, look(things), &[&red], &Own::default()).back;
+            let all = shown([1, 2, 3]);
+            for place in 0..3 {
+                let mut one = [0; 3];
+                one[place] = [1, 2, 3][place];
+                let (alone, bare) = (shown(one), shown([0; 3]));
+                let [x0, y0, x1, y1] = PLACE_CROPS[place];
+                let solid: Vec<usize> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (y * W + x) * 4)).filter(|i| alone.bgra[i + 3] == 255 && bare.bgra[i + 3] < 128).collect();
+                assert!(solid.len() > 5000, "{scene} {place}: {}", solid.len());
+                let light = |p: &Picture| solid.iter().map(|i| p.bgra[i + 1] as f32).sum::<f32>() / solid.len() as f32;
+                let (a, b) = (light(&alone), light(&all));
+                assert!((b / a - 1.0).abs() < 0.25, "{scene} {place}: {a} alone, {b} among the others");
+                assert!(solid.iter().all(|i| all.bgra[i + 3] == 255));
+            }
+            let (x, y) = project(&square_to_quad(&PILE[0]), 0.7, 0.5);
+            let top = |p: &Picture| p.bgra[(y as usize * W + x as usize) * 4 + 2] as i32;
+            assert!((top(&all) - top(&shown([0; 3]))).abs() < 40, "the pile keeps its colour");
+        }
+    }
+
+    #[test]
     fn lyrics_read_on_every_wall() {
         let m = square_to_quad(&LYRIC);
         for scene in 0..SCENES {
