@@ -12,13 +12,14 @@ CloseApp
 $form = "Add-Type -A System.Windows.Forms; (New-Object Windows.Forms.Form -Property @{ Text = 'Elsewhere'; StartPosition = 'Manual'; Left = 0; Top = 0; Width = 200; Height = 120; ControlBox = `$true }).ShowDialog()"
 $other = Start-Process powershell -WindowStyle Hidden -ArgumentList '-Command', $form -PassThru
 foreach ($i in 1..30) { Start-Sleep 1; $w = [W.U]::FindWindow($any, 'Elsewhere'); if ($w -ne $none) { break } }
+[W.U]::ShowWindow($w, 5) | Out-Null # its hidden parent made it start hidden
 & "$PSScriptRoot\clear.ps1"
 function Elsewhere {
   $r = New-Object W.U+R; [W.U]::GetWindowRect($w, [ref]$r) | Out-Null
   Mouse (($r.L + $r.R_) / 2) ($r.B - 30)
   Need ([W.U]::GetForegroundWindow() -eq $w) 'another window is in front'
 }
-function Heard($what) { @((Get-Content dist\clicked.txt) -match $what).Count }
+function Heard($what) { @(@(Get-Content dist\clicked.txt) -match $what).Count }
 Shot 'click-before'
 "Windows $([Environment]::OSVersion.Version)" | Out-Host
 
@@ -70,6 +71,8 @@ $picked = [int][W.U]::SendMessage($list, 0x1032, $none, $none)
 "$n icons, $picked selected" | Out-Host
 Need ($picked -eq 1) 'a click still selects the icon'
 Need ((Saved Lamp) -eq $was) 'and leaves the lamp below it alone'
+Mouse $x $y
+Need ((Saved Lamp) -eq $was) 'also with the desktop in front'
 [W.U]::mouse_event(8, 0, 0, 0, [UIntPtr]::Zero); [W.U]::mouse_event(16, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 3; Shot 'click-right'
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 Need ((Saved Lamp) -eq $was) 'so does a right-click'
