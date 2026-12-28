@@ -744,6 +744,26 @@ struct State {
 }
 
 define_class!(
+    /// A text field whose focus ring follows the hollow it lies in. Its own is a small box around the words.
+    #[unsafe(super(NSTextField))]
+    #[thread_kind = MainThreadOnly]
+    struct Field;
+
+    impl Field {
+        #[unsafe(method(focusRingMaskBounds))]
+        fn ring(&self) -> CGRect {
+            unsafe { self.superview() }.map_or(self.bounds(), |v| self.convertRect_fromView(v.bounds(), Some(&v)))
+        }
+
+        #[unsafe(method(drawFocusRingMask))]
+        fn draw_ring(&self) {
+            let at = self.focusRingMaskBounds();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(at, at.size.height / 2.0, at.size.height / 2.0).fill();
+        }
+    }
+);
+
+define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = State]
@@ -1303,7 +1323,7 @@ impl Controller {
                 s.into_super().into_super()
             }
             Kind::Edit => {
-                let t = NSTextField::textFieldWithString(&NSString::from_str(&i.text), mtm);
+                let t: Retained<Field> = unsafe { msg_send![<Field as objc2::ClassType>::class(), textFieldWithString: &*NSString::from_str(&i.text)] };
                 t.setBezeled(false);
                 t.setDrawsBackground(false);
                 t.setFont(Some(&NSFont::systemFontOfSize(13.0)));
