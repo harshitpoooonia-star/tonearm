@@ -1,4 +1,4 @@
-//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [paused] [cutout] [nolamp] [noalbum] [vivid] [pile=COVER,COVER]
+//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [horn|glass|upright] [at=0.3] [paused] [cutout] [nolamp] [noalbum] [vivid] [pile=COVER,COVER]
 use tonearm::{light::*, room::*, scene::*};
 
 fn main() {
@@ -10,11 +10,14 @@ fn main() {
     };
     let art = load(&a[0]);
     let pile: Vec<Art> = a.iter().filter_map(|x| x.strip_prefix("pile=")).flat_map(|x| x.split(',')).map(load).collect();
-    let look = Look { scene: has("morning") as usize + 2 * has("bar") as usize, lamp: !has("nolamp"), glow: if has("noalbum") { 0 } else { 2 + has("vivid") as u8 }, playing: !has("paused"), cutout: has("cutout") };
+    let player = ["classic", "horn", "glass", "upright"].iter().position(|n| has(n)).unwrap_or(0);
+    let p = &MACHINES[player];
+    let at = a.iter().find_map(|x| x.strip_prefix("at=")?.parse().ok()).unwrap_or(0.3);
+    let look = Look { player, scene: has("morning") as usize + 2 * has("bar") as usize, lamp: !has("nolamp"), glow: if has("noalbum") { 0 } else { 2 + has("vivid") as u8 }, playing: !has("paused"), cutout: has("cutout") };
     let t = std::time::Instant::now();
     let r = render_room(Some(&art), None, Some(&glow(&art)), look, &pile.iter().collect::<Vec<_>>());
     let t1 = t.elapsed();
-    let arm = render_arm(if look.playing { pose_at(0.3) } else { 0 }, &r.mix, look.scene, look.cutout);
+    let arm = render_arm(if look.playing { p.pose_at(at) } else { 0 }, &r.mix, look);
     eprintln!("room {t1:?}, arm {:?}", t.elapsed() - t1);
     let mut out = r.back;
     let mut over = |x: usize, y: usize, p: [u8; 4]| {
@@ -22,11 +25,8 @@ fn main() {
             *d = (s as u32 + *d as u32 * (255 - p[3] as u32) / 255).min(255) as u8;
         }
     };
-    for (i, p) in arm.bgra.as_chunks::<4>().0.iter().enumerate() {
-        over(CROP[0] + i % arm.w, CROP[1] + i / arm.w, *p);
-    }
     let n = LABEL_SIZE * 3;
-    let to = square_to_quad(&LABEL);
+    let to = square_to_quad(&p.label);
     let mut acc = std::collections::HashMap::<(usize, usize), ([u32; 4], u32)>::new();
     for i in 0..n * n {
         let (u, v) = ((i % n) as f64 / n as f64, (i / n) as f64 / n as f64);
@@ -39,8 +39,11 @@ fn main() {
     for ((x, y), (s, c)) in acc {
         over(x, y, s.map(|v| (v / c) as u8));
     }
-    for (i, p) in r.spindle.bgra.as_chunks::<4>().0.iter().enumerate() {
-        over(SPINDLE[0] + i % r.spindle.w, SPINDLE[1] + i / r.spindle.w, *p);
+    for (i, c) in r.spindle.bgra.as_chunks::<4>().0.iter().enumerate() {
+        over(p.spindle[0] + i % r.spindle.w, p.spindle[1] + i / r.spindle.w, *c);
+    }
+    for (i, c) in arm.bgra.as_chunks::<4>().0.iter().enumerate() {
+        over(p.crop[0] + i % arm.w, p.crop[1] + i / arm.w, *c);
     }
     let rgba = out.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
     image::RgbaImage::from_raw(W as u32, H as u32, rgba).unwrap().save(&a[1]).unwrap();

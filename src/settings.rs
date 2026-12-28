@@ -20,10 +20,11 @@ pub const OWN: usize = 5;
 /// The last two are about the app, not the room, so the web preview leaves them out.
 pub const DESKTOP: usize = 6;
 pub const UPDATES: usize = 7;
+pub const PLAYER: usize = 8;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 8] = [
+pub const ROWS: [Row; 9] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "Unless the player shares timed lyrics itself, sends title, artist and length of each track to lrclib.net to find them." },
@@ -33,6 +34,7 @@ pub const ROWS: [Row; 8] = [
     // a new name, so whoever had the room on the desktop by default is asked first
     Row { key: "Desktop", label: "Show the turntable on my desktop", options: ON_OFF, default: 0, note: "" },
     Row { key: "Updates", label: "Look for new versions when Tonearm starts", options: ON_OFF, default: 1, note: "" },
+    Row { key: "Player", label: "Record player", options: &["Classic", "Horn", "Glass", "Upright"], default: 0, note: "" },
 ];
 
 /// Saved once the introduction has been finished or skipped.
@@ -75,7 +77,7 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0]);
     }
 
     #[test]

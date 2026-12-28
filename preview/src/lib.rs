@@ -45,8 +45,8 @@ impl Stage for Page {
             None => unsafe { hush() },
         }
     }
-    fn spin(&mut self, on: bool) {
-        unsafe { turn(on as i32) }
+    fn spin(&mut self, on: Option<f32>) {
+        unsafe { turn(on.is_some() as i32) }
     }
     fn wake(&mut self, after: Option<Duration>) {
         unsafe { wake_in(after.map_or(-1.0, |t| t.as_secs_f64() * 1000.0)) }
@@ -120,7 +120,7 @@ pub extern "C" fn tick(now: f64) {
 /// 0 nothing, 1 record, 2 sleeve, 3 lamp, 4 to 5 the needle at that part of the track
 #[unsafe(no_mangle)]
 pub extern "C" fn hit(x: f64, y: f64) -> f32 {
-    match touch(x, y) {
+    match touch(&MACHINES[0], x, y) {
         None => 0.0,
         Some(Touch::PlayPause) => 1.0,
         Some(Touch::Next) => 2.0,
@@ -133,11 +133,12 @@ pub extern "C" fn hit(x: f64, y: f64) -> f32 {
 /// the lyric size and its perspective: 31 numbers.
 #[unsafe(no_mangle)]
 pub extern "C" fn geometry() -> *const f64 {
+    let p = &MACHINES[0]; // shortcut: the page has only the first deck, give it positions per player when it gets a picker
     let mut g = vec![W as f64, H as f64];
-    g.extend(CROP.iter().chain(&SPINDLE).map(|v| *v as f64));
+    g.extend(p.crop.iter().chain(&p.spindle).map(|v| *v as f64));
     g.push(LABEL_SIZE as f64);
-    g.extend(square_to_quad(&LABEL));
+    g.extend(square_to_quad(&p.label));
     g.extend([LYRIC_SIZE.0 as f64, LYRIC_SIZE.1 as f64]);
-    g.extend(square_to_quad(&LYRIC));
+    g.extend(square_to_quad(&p.lyric));
     Box::leak(g.into_boxed_slice()).as_ptr()
 }

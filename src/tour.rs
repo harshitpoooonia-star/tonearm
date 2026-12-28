@@ -111,7 +111,7 @@ mod tests {
         fn lyric(&mut self, p: Option<&Picture>) {
             self.words = p.is_some();
         }
-        fn spin(&mut self, _: bool) {}
+        fn spin(&mut self, _: Option<f32>) {}
         fn wake(&mut self, _: Option<Duration>) {}
     }
 

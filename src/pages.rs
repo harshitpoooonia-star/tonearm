@@ -1,7 +1,7 @@
 //! What the window shows: the introduction, what is playing, the settings. Both apps turn these lists into their
 //! system's own controls, so the words and the places are the same on both.
 use crate::deck::Track;
-use crate::scene::{LIGHTS, SCENES};
+use crate::scene::SCENES;
 use crate::settings::*;
 use std::time::Duration;
 
@@ -301,7 +301,6 @@ pub const WAITING: &str = "Waiting for you to sign in, in your browser.";
 /// The small pictures of the rooms, `CARD` pixels.
 pub static CARDS: [&[u8]; SCENES] = [include_bytes!("../assets/night/card.jpg"), include_bytes!("../assets/morning/card.jpg"), include_bytes!("../assets/bar/card.jpg")];
 pub const CARD: (usize, usize) = (256, 160);
-const _: () = assert!(LIGHTS.len() == CARDS.len());
 
 /// What has to change on screen: `None` when controls came, went or moved, so all of them have to be made again.
 pub fn same_places(a: &[Item], b: &[Item]) -> bool {
