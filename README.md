@@ -142,7 +142,7 @@ Measured by CI on build machines with a small display and a test track playing:
     packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
-CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
+CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, on Windows also straight from another window and with an icon in the way, plays a track in the real Music app on the Mac,
 and fails when two measurements in a row are above 0.1% app CPU (0.2% on the Mac with the window open), 1% added compositor
 CPU or 60 MB. The Windows 11 machine
 is an ARM one that translates the program and has no graphics card, so its CPU limits are twice that.

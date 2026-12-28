@@ -25,7 +25,7 @@ use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Web::Http::Filters::HttpBaseProtocolFilter;
 use windows::Web::Http::Headers::HttpCredentialsHeaderValue;
 use windows::Web::Http::{HttpClient, HttpMethod, HttpRequestMessage, HttpStringContent};
-use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW, HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::Accessibility::{AccessibleObjectFromPoint, HCF_HIGHCONTRASTON, HIGHCONTRASTW, HWINEVENTHOOK, ROLE_SYSTEM_LISTITEM, SetWinEventHook};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus};
@@ -512,6 +512,24 @@ fn is_shell(w: HWND) -> bool {
     matches!(class_of(w).as_str(), "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32" | "TonearmRoom")
 }
 
+/// True on an icon of the desktop, whose clicks are its own.
+fn on_icon(p: POINT) -> bool {
+    let (mut thing, mut part) = (None, Default::default());
+    let role = unsafe { AccessibleObjectFromPoint(p, &mut thing, &mut part).ok().and(thing).and_then(|t| t.get_accRole(&part).ok()) };
+    role.and_then(|r| i32::try_from(&r).ok()) == Some(ROLE_SYSTEM_LISTITEM as i32)
+}
+
+/// True while the window in front fills its whole display, as games and films do.
+fn full_screen() -> bool {
+    let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+    unsafe {
+        let w = GetForegroundWindow();
+        let known = GetWindowRect(w, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool();
+        let a = m.rcMonitor;
+        known && !is_shell(w) && !IsZoomed(w).as_bool() && r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom
+    }
+}
+
 /// Windows keeps suspended apps "visible" but cloaked.
 fn cloaked(w: HWND) -> bool {
     windows::core::link!("dwmapi.dll" "system" fn DwmGetWindowAttribute(w: HWND, a: u32, v: *mut u32, n: u32) -> HRESULT);
@@ -743,6 +761,9 @@ fn control(s: Option<GlobalSystemMediaTransportControlsSession>, c: Command) {
         let done = s.as_ref().is_some_and(|s| try_here(s).unwrap_or(false));
         // Another player that refuses must not make Spotify jump instead.
         let spotify = s.as_ref().is_none_or(|s| s.SourceAppUserModelId().is_ok_and(|i| i.to_string_lossy().contains("Spotify")));
+        if !done {
+            log(if s.is_some() { "the player on this computer did not do what it was asked" } else { "no player on this computer to ask" });
+        }
         if !done && spotify && SPOTIFY.connected() {
             SPOTIFY.send(c);
         }
@@ -1479,9 +1500,11 @@ impl App {
         let covered = self.screen.covered();
         self.deck.cover(covered, clock(), &mut self.screen);
         self.words();
-        // Watch the mouse only while the desktop itself has focus.
-        let on_desktop = self.screen.displays.iter().any(|d| !d.stage) && unsafe { is_shell(GetForegroundWindow()) };
-        match (on_desktop, self.clicks) {
+        // Watch the mouse while there is a room on the desktop. Waiting for the desktop to get the focus is too late:
+        // the click that gives it the focus is the click on the record. Nor does Windows tell when a maximised window
+        // becomes small again. Only games and films, which fill the screen, are left in peace.
+        let clickable = self.screen.displays.iter().any(|d| !d.stage) && !(covered && full_screen());
+        match (clickable, self.clicks) {
             (true, None) => self.clicks = listen(),
             (false, Some(thread)) => {
                 unsafe { _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
@@ -1528,7 +1551,7 @@ impl App {
     fn click(&mut self, p: POINT) {
         let under = unsafe { WindowFromPoint(p) };
         let inside = |d: &&Display| if d.window == under { true } else { !d.stage && class_of(under) != "TonearmRoom" && unsafe { PtInRect(&d.area, p).as_bool() } };
-        let Some(d) = self.screen.displays.iter().find(inside).map(Display::place) else { return };
+        let Some(d) = self.screen.displays.iter().find(inside).filter(|d| d.stage || !on_icon(p)).map(Display::place) else { return };
         let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64);
         if let Some(t) = touch(((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k) {
             match &mut self.tour {
@@ -1708,7 +1731,11 @@ unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code >= 0 && w.0 as u32 == WM_LBUTTONDOWN {
             let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
-            post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
+            // Asked now, before a window that this click closes is gone. The app's own window reports its clicks itself.
+            let under = WindowFromPoint(p);
+            if is_shell(under) && GetAncestor(under, GA_ROOT) != app_window() {
+                post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
+            }
         }
         CallNextHookEx(None, code, w, l)
     }
@@ -1860,9 +1887,7 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         MSG_CLICK => {
             let p = POINT { x: w.0 as u32 as i32, y: l.0 as i32 };
-            if is_shell(unsafe { WindowFromPoint(p) }) {
-                with(m, |a| a.click(p));
-            }
+            with(m, |a| a.click(p));
             LRESULT(0)
         }
         MSG_TRAY => {
