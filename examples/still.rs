@@ -22,7 +22,7 @@ fn main() {
     let t = std::time::Instant::now();
     let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &pile.iter().collect::<Vec<_>>(), &Own { photo: photo.as_ref(), chalk: &rings });
     let t1 = t.elapsed();
-    let arm = render_arm(if look.playing { pose_at(a.iter().find_map(|x| x.strip_prefix("at=")?.parse().ok()).unwrap_or(0.3)) } else { 0 }, &r.mix, look, &rings);
+    let arm = render_arm(if look.playing { pose_at(a.iter().find_map(|x| x.strip_prefix("at=")?.parse().ok()).unwrap_or(0.3)) } else { 0 }, &r.mix, look, &chalk_by_arm(&r.mix, look.scene, &rings));
     eprintln!("room {t1:?}, arm {:?}", t.elapsed() - t1);
     let mut out = r.back;
     let mut over = |x: usize, y: usize, p: [u8; 4]| {

@@ -69,7 +69,7 @@ fn main() {
     let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim="), deep: false, things: [num("left="), num("middle="), num("front=")] };
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
     let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art], &Own::default());
-    let arm = render_arm(pose_at(0.3), &r.mix, look, &[]);
+    let arm = render_arm(pose_at(0.3), &r.mix, look, &Chalk::default());
     let mut room = r.back;
     let behind = glass::Backdrop::new(&room);
     for (i, p) in arm.bgra.as_chunks::<4>().0.iter().enumerate() {

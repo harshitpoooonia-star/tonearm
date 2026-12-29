@@ -187,6 +187,8 @@ pub struct Deck {
     /// A finer picture for the sleeve, when there is one.
     sharp: Option<Art>,
     mix: Mix,
+    /// The chalk lines around the arm in the room that is drawn.
+    by_arm: Chalk,
     ink: Ink,
     /// Small copies of covers that have been played, newest last.
     pile: Vec<(u64, Art)>,
@@ -258,6 +260,7 @@ impl Deck {
             drawn: None,
             sharp: None,
             mix: Mix::default(),
+            by_arm: Chalk::default(),
             ink: Ink::default(),
             pile: vec![],
             played: false,
@@ -388,6 +391,7 @@ impl Deck {
             let room = render_room(self.track.art.as_ref().or(out.map(|o| &o.art)), sleeve, glow, want.0, &covers, &Own { photo: self.photo.as_deref(), chalk: &self.rings() });
             stage.room(&room);
             (self.mix, self.ink) = (room.mix, room.ink);
+            self.by_arm = chalk_by_arm(&self.mix, want.0.scene, &self.rings());
             self.drawn = Some(want);
             self.arm_drawn = false;
         }
@@ -584,7 +588,7 @@ impl Deck {
         if self.covered {
             if !self.arm_drawn {
                 // it belongs to the room that `refresh` has just drawn
-                stage.arm(&render_arm(self.pose, &self.mix, self.look(), &self.rings()), false);
+                stage.arm(&render_arm(self.pose, &self.mix, self.look(), &self.by_arm), false);
                 self.arm_drawn = true;
             }
             return stage.wake(side);
@@ -598,7 +602,7 @@ impl Deck {
         let next = if goal > self.pose { self.pose + 1 } else { self.pose - (goal < self.pose) as usize };
         let swinging = next != goal;
         if next != self.pose || !self.arm_drawn {
-            stage.arm(&render_arm(next, &self.mix, self.look(), &self.rings()), swinging);
+            stage.arm(&render_arm(next, &self.mix, self.look(), &self.by_arm), swinging);
             self.pose = next;
             self.arm_drawn = true;
         }
@@ -972,7 +976,7 @@ mod tests {
     /// The arm is whatever differs from the median of all poses. It has to be where a click means that pose.
     #[test]
     fn the_needle_is_drawn_where_the_clicks_are() {
-        let arms: Vec<Picture> = (LEAD_IN..POSES).map(|p| render_arm(p, &[[1.0; 3]; 8], Deck::new(SET).look(), &[])).collect();
+        let arms: Vec<Picture> = (LEAD_IN..POSES).map(|p| render_arm(p, &[[1.0; 3]; 8], Deck::new(SET).look(), &Chalk::default())).collect();
         let (w, h) = (arms[0].w, arms[0].h);
         let reach: Vec<(usize, f32)> = (0..w * h).filter_map(|i| Some((i, groove((CROP[0] + i % w) as f64, (CROP[1] + i / w) as f64)?))).collect();
         let mut seen = vec![vec![]; arms.len()];

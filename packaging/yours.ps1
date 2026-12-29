@@ -27,11 +27,11 @@ if ($music) {
   Need ([bool]((Get-Content $out) -match '^seek \d')) 'and one click goes back to one'
   Press 62; Press 63; Start-Sleep 1
 
-  Press 40; Press 59; Start-Sleep 2; Shot 'yours-dark' (App)
+  Press 40; Press 59; Start-Sleep 2; Shot 'yours-dark' (App); $dark = (Color 500 480).G
   Press 2; Need (-not ((Get-Content $out) -match '^button 6$')) 'an album in the dark has no Next'
   Set-Content $next 'now'; Start-Sleep 8; Shot 'yours-over' (App)
   Need ([bool]((Get-Content $out) -match '^button 1$')) 'when the album ends, the player is told to pause'
-  Need ((Has 45) -and (Has 40)) 'and the light is back'
+  Need ((Color 500 480).G -gt $dark + 20) 'and the light is back' # on the sleeve
   Press 45
 
   Press 62; Press 63; Start-Sleep 1

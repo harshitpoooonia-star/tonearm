@@ -32,6 +32,7 @@ fn main() {
     let words: String = (0..70).map(|i| format!("[00:{}]la la la {i}\\n", i * 3)).collect();
     let words = if std::env::args().any(|a| a == "lyrics") { format!("{{\"syncedLyrics\":\"{words}\"}}") } else { String::new() };
     let mut d = Deck::new(tonearm::settings::load(|k| (k == "Lyrics").then_some(if words.is_empty() { 0 } else { 2 })));
+    if std::env::args().any(|a| a == "chalk") { d.chalk = vec![0.3, 0.6]; }
     let (mut s, mut now, n) = (Count::default(), Duration::ZERO, 5);
     let t = cpu();
     for id in 1..=n {

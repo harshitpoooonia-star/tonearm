@@ -473,12 +473,24 @@ fn on_label(sum: &[u16], w: usize, at: (usize, usize)) -> Rgb {
     lit
 }
 
-/// Draws the chalk lines on the record. `bare` is the same part of the room without the arm, which hides them.
-fn chalk(sum: &mut [u16], w: usize, at: (usize, usize), rings: &[f32], bare: Option<&[u16]>) {
+/// The chalk lines in one part of a room, ready to be drawn there with the arm at any place.
+#[derive(Default)]
+pub struct Chalk {
+    lit: Rgb,
+    /// Which pixel, how much chalk, and how bright the record is there without the arm.
+    specks: Vec<(usize, f32, f32)>,
+}
+
+fn light_of(sum: &[u16], i: usize) -> f32 {
+    sum[i..i + 3].iter().map(|v| *v as f32).sum()
+}
+
+/// `bare` is this part of the room without the arm.
+fn chalk(bare: &[u16], w: usize, at: (usize, usize), rings: &[f32]) -> Chalk {
     const HALF: f32 = 0.0032;
-    let lit = on_label(bare.unwrap_or(sum), w, at);
+    let mut specks = vec![];
     let back = invert(&square_to_quad(&RECORD));
-    for y in (RECORD[0].1 as usize).max(at.1)..(RECORD[3].1 as usize).min(at.1 + sum.len() / 3 / w) {
+    for y in (RECORD[0].1 as usize).max(at.1)..(RECORD[3].1 as usize).min(at.1 + bare.len() / 3 / w) {
         for x in (RECORD[3].0 as usize).max(at.0)..(RECORD[2].0 as usize).min(at.0 + w) {
             let mut a = 0.0;
             // the record lies flat, so a line is thinnest from top to bottom
@@ -493,18 +505,32 @@ fn chalk(sum: &mut [u16], w: usize, at: (usize, usize), rings: &[f32], bare: Opt
                 let grain = (0.35 + 0.9 * wear::noise(5, around * 32.0, r * 500.0, 1.0)).min(1.0);
                 a += ((wide - off) / HALF * 2.5 + 0.5).clamp(0.0, 1.0) * grain * 0.9 / 8.0;
             }
-            if a == 0.0 {
-                continue;
+            if a > 0.0 {
+                let i = ((y - at.1) * w + x - at.0) * 3;
+                specks.push((i, a, light_of(bare, i)));
             }
-            let i = ((y - at.1) * w + x - at.0) * 3;
-            if let Some(b) = bare {
-                let of = |s: &[u16]| s[i..i + 3].iter().map(|v| *v as f32).sum::<f32>();
-                let (now, then) = (of(sum), of(b));
-                a *= 1.0 - (((now - then).abs() / (then + 0.004 * UNIT) - 0.25) / 0.5).clamp(0.0, 1.0);
-            }
-            (0..3).for_each(|k| sum[i + k] = (sum[i + k] as f32 * (1.0 - a) + 0.62 * lit[k] * UNIT * a).min(65535.0) as u16);
         }
     }
+    Chalk { lit: on_label(bare, w, at), specks }
+}
+
+impl Chalk {
+    /// The arm hides what lies under it.
+    fn draw(&self, sum: &mut [u16]) {
+        for &(i, a, then) in &self.specks {
+            let a = a * (1.0 - (((light_of(sum, i) - then).abs() / (then + 0.004 * UNIT) - 0.25) / 0.5).clamp(0.0, 1.0));
+            (0..3).for_each(|k| sum[i + k] = (sum[i + k] as f32 * (1.0 - a) + 0.62 * self.lit[k] * UNIT * a).min(65535.0) as u16);
+        }
+    }
+}
+
+/// The chalk lines around the arm. This costs as much as a step of the arm, so it is done once for a room.
+pub fn chalk_by_arm(mix: &Mix, scene: usize, rings: &[f32]) -> Chalk {
+    if rings.is_empty() {
+        return Chalk::default();
+    }
+    // at rest the arm is next to the record
+    chalk(&patch(ARMS[scene][0], scene, mix, CROP).0, CROP[2] - CROP[0], (CROP[0], CROP[1]), rings)
 }
 
 /// Lays the played records on the desk, bottom first. Returns their coverage.
@@ -595,7 +621,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
     }
     let lit = on_label(&sum, W, (0, 0));
     if !own.chalk.is_empty() {
-        chalk(&mut sum, W, (0, 0), own.chalk, None);
+        chalk(&sum, W, (0, 0), own.chalk).draw(&mut sum);
     }
     let mask = look.cutout.then(|| {
         let mut m = decode(MASKS[look.scene]);
@@ -685,15 +711,11 @@ pub fn letter(cover: &[u8], ink: &Ink, style: u8, halo: bool) -> Picture {
 }
 
 /// The tonearm over its patch of the room.
-pub fn render_arm(pose: usize, mix: &Mix, look: Look, rings: &[f32]) -> Picture {
+pub fn render_arm(pose: usize, mix: &Mix, look: Look, chalk: &Chalk) -> Picture {
     let pose = pose.min(POSES - 1);
     let (mut sum, cover) = patch(ARMS[look.scene][pose], look.scene, mix, CROP);
     let (w, h) = (CROP[2] - CROP[0], CROP[3] - CROP[1]);
-    if !rings.is_empty() {
-        // at rest the arm is next to the record
-        let bare = patch(ARMS[look.scene][0], look.scene, mix, CROP).0;
-        chalk(&mut sum, w, (CROP[0], CROP[1]), rings, Some(&bare));
-    }
+    chalk.draw(&mut sum);
     if look.deep {
         darken(&mut sum, w, (CROP[0], CROP[1]));
     }
@@ -779,14 +801,14 @@ mod tests {
             (0..H / 40).flat_map(|y| (0..CROP[2] - CROP[0]).map(move |x| (x, y))).filter(|(x, y)| p.bgra[((y0 + y) * p.w + x0 + x) * 4 + 3] > 250).count()
         };
         assert_eq!(solid(&r.back, CROP[1], CROP[0]), 0);
-        assert!(solid(&render_arm(LEAD_IN, &r.mix, Look { cutout: true, ..ON }, &[]), 0, 0) > 0);
+        assert!(solid(&render_arm(LEAD_IN, &r.mix, Look { cutout: true, ..ON }, &Chalk::default()), 0, 0) > 0);
     }
 
     #[test]
     fn arm_patch_has_no_seam() {
         for scene in 0..SCENES {
             let r = room([200, 120, 40], Look { scene, ..ON });
-            let arm = render_arm(0, &r.mix, Look { scene, ..ON }, &[]);
+            let arm = render_arm(0, &r.mix, Look { scene, ..ON }, &Chalk::default());
             let under = crop(&r.back, CROP);
             // just inside the feathered border the arm patch must match the room behind it
             let y = arm.h - W / 160 - 2;
