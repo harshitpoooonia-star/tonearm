@@ -50,6 +50,12 @@ need "after the introduction the desktop is still untouched" not on_desktop
 press Settings; sleep 1; shot settings; press Close
 press Rooms; shot rooms; press Close
 press "Take Your Time"; shot listen; press Close
+press "Record Players"; n=0
+for p in Horn Glass Upright Club Suitcase Classic; do
+  n=$(((n + 1) % 6)); press "$p"; sleep 2; shot "player-$p"
+  need "the $p can be picked" is "$(defaults read $id Player)" $n
+done
+press Close
 press "$button"; sleep 2
 need "the button at the top puts the turntable on the desktop" on_desktop
 shut; screencapture -x dist/desktop.png

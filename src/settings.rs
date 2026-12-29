@@ -26,26 +26,28 @@ pub const DAYLIGHT: usize = 8;
 pub const WALL: usize = 9;
 /// Whether what was played may be written down. Off until the user says so.
 pub const DIARY: usize = 10;
+/// Which record player stands in the room.
+pub const PLAYER: usize = 11;
 /// How the words on the wall are written.
-pub const LETTERING: usize = 11;
+pub const LETTERING: usize = 12;
 /// How near the desktop looks at the room.
-pub const FRAMING: usize = 12;
+pub const FRAMING: usize = 13;
 /// How large the things stand over the user's own wallpaper.
-pub const THEIR_SIZE: usize = 13;
+pub const THEIR_SIZE: usize = 14;
 /// Snow in front of everything, down to the taskbar or the Dock.
-pub const SNOW: usize = 14;
+pub const SNOW: usize = 15;
 /// What the diary is open at.
-pub const BOOK: usize = 15;
+pub const BOOK: usize = 16;
 pub const CRATE: u8 = 1;
 pub const YEAR: u8 = 2;
 pub const LETTER: u8 = 3;
 /// How the crate is sorted. `shelf` has the options.
-pub const ORDER: usize = 16;
+pub const ORDER: usize = 17;
 /// What stands on the desk: on the left, in front of the sleeve, in front of the player. The options of all three are
 /// nothing and the things of `scene::THINGS`.
-pub const PLACES: [usize; 3] = [17, 18, 19];
+pub const PLACES: [usize; 3] = [18, 19, 20];
 /// How the sleeve of a mixtape is painted. `tape` has the options.
-pub const DESIGN: usize = 20;
+pub const DESIGN: usize = 21;
 /// The options of `LETTERING` that the drawing knows more about than a typeface.
 pub const HANDWRITTEN: u8 = 1;
 pub const NEON: u8 = 2;
@@ -56,7 +58,7 @@ pub const QUESTIONS: u8 = 2;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 21] = [
+pub const ROWS: [Row; 22] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "To find lyrics, sends title, artist and length of each track to lrclib.net, unless the player has them itself." },
@@ -69,6 +71,7 @@ pub const ROWS: [Row; 21] = [
     Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
     Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first. Each song has its question." },
     Row { key: "Diary", label: "Keep a listening diary", options: ON_OFF, default: 0, note: "Writes down what you play and when, on this computer only. While it's off, nothing is written down." },
+    Row { key: "Player", label: "Record player", options: &["Classic", "Horn", "Glass", "Upright", "Club", "Suitcase"], default: 0, note: "" },
     Row { key: "Lettering", label: "Lettering on the wall", options: &["Clean", "Chalk", "Neon", "Print"], default: 0, note: "" },
     Row { key: "Framing", label: "View of the room", options: &["Whole room", "Closer", "Close-up"], default: 0, note: "" },
     Row { key: "Size", label: "Size on the desktop", options: &["Full", "Medium", "Small"], default: 0, note: "" },
@@ -121,7 +124,7 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

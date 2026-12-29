@@ -800,7 +800,7 @@ mod tests {
             vec![0; crate::scene::LYRIC_SIZE.0 * crate::scene::LYRIC_SIZE.1]
         }
         fn lyric(&mut self, _: Option<&Picture>) {}
-        fn spin(&mut self, _: bool) {}
+        fn spin(&mut self, _: Option<f32>) {}
         fn wake(&mut self, _: Option<Duration>) {}
         fn local(&self) -> u64 {
             self.0

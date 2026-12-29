@@ -4,7 +4,7 @@ use crate::deck::Track;
 use crate::mine::{self, DIARY_PAGE, LISTEN, MARK, Mine, SLEEVE, TAPE_PAGE, THINGS_PAGE};
 use crate::panels;
 use crate::side::Side;
-use crate::scene::LIGHTS;
+use crate::scene::{MACHINES, SCENES};
 use crate::settings::*;
 use std::time::Duration;
 
@@ -27,6 +27,7 @@ pub enum Page {
     Tour(usize),
     Now,
     Rooms,
+    Players,
     Settings,
     /// Taking your time: a side, an album, winding down, the light.
     Listen,
@@ -169,6 +170,7 @@ pub const NOW: usize = 18;
 pub const TOUR: usize = 19;
 pub const CLIENT: usize = 20;
 pub const ROOMS: usize = 21;
+pub const RECORD_PLAYERS: usize = 29;
 /// The window's own buttons, on Windows.
 pub const MINIMIZE: usize = 22;
 pub const CLOSE: usize = 23;
@@ -241,11 +243,11 @@ impl List {
     fn flip(&mut self, row: usize, at: [i32; 4], f: &Facts) -> &mut Item {
         self.add(FLIP + row, Kind::Check, at, ROWS[row].label, f.set[row] as usize)
     }
-    /// The rooms as pictures, two in a row or all of them.
-    fn rooms(&mut self, x: i32, y: i32, across: i32, f: &Facts) {
-        for (i, name) in ROWS[SCENE].options.iter().enumerate() {
+    /// The options of a setting as pictures, so many in a row. `first` is where its pictures start in `CARDS`.
+    fn cards(&mut self, row: usize, first: usize, x: i32, y: i32, across: i32, f: &Facts) {
+        for (i, name) in ROWS[row].options.iter().enumerate() {
             let n = i as i32;
-            self.add(choice(SCENE, i), Kind::Card(i), [x + n % across * (CARD_AT.0 + 8), y + n / across * (CARD_AT.1 + 8), CARD_AT.0, CARD_AT.1], *name, (f.set[SCENE] as usize == i) as usize);
+            self.add(choice(row, i), Kind::Card(first + i), [x + n % across * (CARD_AT.0 + 8), y + n / across * (CARD_AT.1 + 8), CARD_AT.0, CARD_AT.1], *name, (f.set[row] as usize == i) as usize);
         }
     }
     /// The panel on the right, for a page next to the room. Put its items in `PANEL_IN`.
@@ -320,6 +322,10 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
             player(&mut l, f, 24, p);
             rooms(&mut l, f);
         }
+        Page::Players => {
+            player(&mut l, f, 24, p);
+            players(&mut l, f);
+        }
         Page::Listen | Page::Things | Page::Tape | Page::Sleeve | Page::Diary => {
             player(&mut l, f, 24, p);
             match p {
@@ -345,7 +351,7 @@ pub fn page(p: Page, f: &Facts) -> Vec<Item> {
 
 /// The pages behind the symbols at the top. One line for each.
 fn tools(f: &Facts) -> Vec<(Page, usize, Sym, &'static str)> {
-    let mut t = vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Things, THINGS_PAGE, Sym::Chair, "Your Things"), (Page::Tape, TAPE_PAGE, Sym::Tape, "Mixtape"), (Page::Listen, LISTEN, Sym::Timer, "Take Your Time"), (Page::Diary, DIARY_PAGE, Sym::Book, "Listening Diary"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")];
+    let mut t = vec![(Page::Rooms, ROOMS, Sym::Rooms, "Rooms"), (Page::Players, RECORD_PLAYERS, Sym::Record, "Record Players"), (Page::Things, THINGS_PAGE, Sym::Chair, "Your Things"), (Page::Tape, TAPE_PAGE, Sym::Tape, "Mixtape"), (Page::Listen, LISTEN, Sym::Timer, "Take Your Time"), (Page::Diary, DIARY_PAGE, Sym::Book, "Listening Diary"), (Page::Settings, SETTINGS, Sym::Settings, "Settings")];
     t.retain(|t| t.0 != Page::Diary || f.set[DIARY] == 1);
     t
 }
@@ -417,7 +423,7 @@ fn tour(l: &mut List, step: usize, f: &Facts) {
             }
             l.say(Kind::Small, [right, y + 98, 236, 32], hint);
         }
-        5 => l.rooms(x + w - 18 - 3 * CARD_AT.0 - 16, y + 16, 3, f),
+        5 => l.cards(SCENE, 0, x + w - 18 - 3 * CARD_AT.0 - 16, y + 16, 3, f),
         6 => {
             l.add(LOGIN, Kind::Check, [right, y + 12, 316, 28], LOGIN_LABEL, (f.login)() as usize);
             l.say(Kind::Small, [right, y + 40, 256, 16], "It opens this window then, too.");
@@ -484,13 +490,31 @@ fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
 fn rooms(l: &mut List, f: &Facts) {
     l.panel("Rooms");
     let [x, y, w, _] = PANEL_IN;
-    l.rooms(x, y, 2, f);
+    l.cards(SCENE, 0, x, y, 2, f);
     let mut c = Column { x, y: y + 2 * (CARD_AT.1 + 8) + 12, w };
     c.group(l, 1);
     c.flip(l, DESKTOP, f);
     c.note(l, 1, "Behind your icons, in place of the wallpaper.");
     c.y += 10;
     c.wide(l, if f.set[OWN] == 1 { THEIR_SIZE } else { FRAMING }, f).live = f.set[DESKTOP] == 1;
+}
+
+/// What each one does besides turning, in the order of the setting.
+const TOUCH: [&str; 6] = [
+    "Click the record to play or pause. Click the needle's path to jump.",
+    "Click the crank to wind it up or stop it. The needle's path works too.",
+    "Click the motor beside it to start or stop the belt. The needle's path works too.",
+    "Click a key, or the record. The arm slides: click its rail or the groove to jump.",
+    "Click the square button to start or stop. Its row of lights counts through the song.",
+    "Click the big knob to switch it on or off. The needle's path works too.",
+];
+
+fn players(l: &mut List, f: &Facts) {
+    l.panel("Record Players");
+    let [x, y, w, _] = PANEL_IN;
+    l.cards(PLAYER, SCENES, x, y, 2, f);
+    let rows = (MACHINES.len() as i32 + 1) / 2;
+    l.say(Kind::Small, [x, y + rows * (CARD_AT.1 + 8) + 6, w, 32], TOUCH[f.set[PLAYER] as usize]);
 }
 
 fn settings(l: &mut List, f: &Facts) {
@@ -574,10 +598,20 @@ fn settings(l: &mut List, f: &Facts) {
 
 pub const WAITING: &str = "Waiting for you to sign in, in your browser.";
 
-/// The pictures to pick by, `CARD` pixels. The rooms come first.
-pub static CARDS: &[&[u8]] = & [include_bytes!("../assets/night/card.jpg"), include_bytes!("../assets/morning/card.jpg"), include_bytes!("../assets/bar/card.jpg")];
+/// The pictures to pick by, `CARD` pixels: the rooms, then the record players.
+pub static CARDS: &[&[u8]] = &[
+    include_bytes!("../assets/night/card.jpg"),
+    include_bytes!("../assets/morning/card.jpg"),
+    include_bytes!("../assets/bar/card.jpg"),
+    include_bytes!("../assets/night/classic.jpg"),
+    include_bytes!("../assets/night/horn/card.jpg"),
+    include_bytes!("../assets/night/glass/card.jpg"),
+    include_bytes!("../assets/night/upright/card.jpg"),
+    include_bytes!("../assets/night/club/card.jpg"),
+    include_bytes!("../assets/night/suitcase/card.jpg"),
+];
 pub const CARD: (usize, usize) = (256, 160);
-const _: () = assert!(LIGHTS.len() <= CARDS.len());
+const _: () = assert!(CARDS.len() == SCENES + MACHINES.len() && TOUCH.len() == MACHINES.len() && ROWS[PLAYER].options.len() == MACHINES.len());
 
 /// What has to change on screen: `None` when controls came, went or moved, so all of them have to be made again.
 pub fn same_places(a: &[Item], b: &[Item]) -> bool {
@@ -597,7 +631,7 @@ mod tests {
                 let displays = || (0..n).map(|i| (format!("Display {} (2560×1440)", i + 1), true)).collect();
                 for refused in [false, true] {
                     let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2], mine: &mine, side: None, now: Duration::ZERO, today: 20_815 };
-                    for p in (0..STEPS).map(Page::Tour).chain([Page::Now, Page::Rooms, Page::Settings]) {
+                    for p in (0..STEPS).map(Page::Tour).chain([Page::Now, Page::Rooms, Page::Players, Page::Settings]) {
                         check(&format!("{p:?} mac {mac}"), page(p, &f));
                     }
                 }
@@ -677,7 +711,7 @@ mod tests {
             if name.starts_with("Tour") || name.starts_with("Now") {
                 for i in items {
                     let [x, y, w, h] = i.at;
-                    let at = |x: i32, y: i32| touch(x as f64 * 8.0 / 3.0, y as f64 * 8.0 / 3.0);
+                    let at = |x: i32, y: i32| MACHINES.iter().find_map(|p| touch(p, x as f64 * 8.0 / 3.0, y as f64 * 8.0 / 3.0));
                     assert!((x..x + w).step_by(4).all(|x| (y..y + h).step_by(4).all(|y| at(x, y).is_none())), "{name}: {i:?} covers something to click");
                 }
             }

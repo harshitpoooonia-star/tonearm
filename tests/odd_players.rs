@@ -1,6 +1,6 @@
 //! Players say strange things. None of it may stop the app, since a panic closes it.
 use std::time::Duration;
-use tonearm::{deck::*, light::Art, room::*, scene::*, settings::SCENE};
+use tonearm::{deck::*, light::Art, room::*, scene::*, settings::{PLAYER, SCENE}};
 
 struct Quiet;
 impl Stage for Quiet {
@@ -12,7 +12,7 @@ impl Stage for Quiet {
         vec![255; LYRIC_SIZE.0 * LYRIC_SIZE.1]
     }
     fn lyric(&mut self, _: Option<&Picture>) {}
-    fn spin(&mut self, _: bool) {}
+    fn spin(&mut self, _: Option<f32>) {}
     fn wake(&mut self, _: Option<Duration>) {}
 }
 
@@ -26,6 +26,7 @@ fn nothing_a_player_says_can_stop_the_app() {
             for position in [Duration::ZERO, length / 2, length, length.saturating_mul(3)] {
                 let now = Duration::from_secs((i * 60 + j) as u64);
                 d.set[SCENE] = (i % 3) as u8;
+                d.set[PLAYER] = (i % MACHINES.len()) as u8;
                 let art = (j != 2 || i % 2 == 0).then(|| Art { size, rgb: vec![grey; size * size * 3] });
                 let art_id = if art.is_some() { (i * 3 + j + 1) as u64 } else { 0 };
                 let words = "[00:01.00]\u{1F3B5}\n[99999999:99.99]x\n[00:00.00]\n[-1:00]y".into();

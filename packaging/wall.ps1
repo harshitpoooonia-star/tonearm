@@ -17,9 +17,9 @@ Words (($scripts.Values | ForEach-Object { -join ($_ | ForEach-Object { [char]$_
 Open-Tonearm; Shot 'wall-scripts' (App); Quit-Tonearm
 Words 'There is a light that never goes out'
 Open-Tonearm; Press 61; Shot 'wall-clean' (App)
-Press 1111; Start-Sleep 1; Shot 'wall-chalk' (App)
-Press 1113; Start-Sleep 1; Shot 'wall-print' (App)
-Press 1112; Start-Sleep 1; Shot 'wall-neon' (App)
+Press 1121; Start-Sleep 1; Shot 'wall-chalk' (App)
+Press 1123; Start-Sleep 1; Shot 'wall-print' (App)
+Press 1122; Start-Sleep 1; Shot 'wall-neon' (App)
 Need ((Saved Lettering) -eq '2') 'the lettering is saved'
 
 Need (-not (Has 56)) 'nothing to take down yet'
@@ -34,14 +34,14 @@ Press 55; Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Slee
 Need ((App) -ne $none -and -not (Test-Path $photo)) 'and choosing none leaves the wall as it is'
 Press 55; Start-Sleep 3; Choose-File "$PWD\tests\photo.jpg"; Start-Sleep 3
 
-Press 21; Press 206; Start-Sleep 3; Press 1121; Start-Sleep 2; CloseApp; Shot 'wall-closer'
-Tell 0x111 1122 0; Shot 'wall-close-up'
+Press 21; Press 206; Start-Sleep 3; Press 1131; Start-Sleep 2; CloseApp; Shot 'wall-closer'
+Tell 0x111 1132 0; Shot 'wall-close-up'
 if ($music) {
   $before = @(@(Get-Content dist\wall-player.txt) -match '^button').Count
   ClickDesk 1200 1100 1.5 1020 850; Start-Sleep 2 # the record's front edge, which is no groove
   Need (@(@(Get-Content dist\wall-player.txt) -match '^button').Count -gt $before) 'a click meets the record in the close view'
 }
-Tell 0x111 205 0; Tell 0x111 1132 0; Shot 'wall-small'
+Tell 0x111 205 0; Tell 0x111 1142 0; Shot 'wall-small'
 Need (Room) 'the small turntable stands on the desktop'
 # snow: it lies on the taskbar at once, lets clicks through, and the pointer sweeps it away
 function Snows { [W.U]::FindWindow('TonearmSnow', $any) -ne $none }

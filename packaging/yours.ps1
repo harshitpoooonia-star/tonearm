@@ -12,10 +12,10 @@ Start-Sleep 4
 Open-Tonearm
 $music = [bool]((Get-Content $out) -match '^session')
 
-Press 61; Press 1171; Press 1182; Press 1194; Shot 'yours-things' (App)
+Press 61; Press 1181; Press 1192; Press 1204; Shot 'yours-things' (App)
 Need ((Saved PlaceLeft) -eq '1' -and (Saved PlaceMiddle) -eq '2' -and (Saved PlaceFront) -eq '4') 'the things on the desk are saved'
-Press 1173; Press 1184; Press 1191; Shot 'yours-other-things' (App)
-Press 1170; Press 1180; Press 1190
+Press 1183; Press 1194; Press 1201; Shot 'yours-other-things' (App)
+Press 1180; Press 1190; Press 1200
 
 if ($music) {
   Press 60; Shot 'yours-marked' (App)
@@ -37,8 +37,8 @@ if ($music) {
   Press 62; Press 63; Start-Sleep 1
   Need ((Has 360) -and (Has 361)) 'two songs are on the mixtape'
   Enter 64 'Sunday morning'; Enter 65 'Mia'; Shot 'yours-rings' (App)
-  Press 1201; Start-Sleep 1; Shot 'yours-brush' (App)
-  Press 1202; Start-Sleep 1; Shot 'yours-hills' (App)
+  Press 1211; Start-Sleep 1; Shot 'yours-brush' (App)
+  Press 1212; Start-Sleep 1; Shot 'yours-hills' (App)
   Need ((Kept "$files\mixtape.txt" 'Sunday morning') -and (Kept "$files\mixtape.txt" 'Second Pressing')) 'the mixtape is saved'
   Press 66; Start-Sleep 4; Shot 'yours-dialog'
   Choose-File $picture; Start-Sleep 6

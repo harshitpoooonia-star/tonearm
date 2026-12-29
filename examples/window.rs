@@ -1,4 +1,4 @@
-//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|settings|things|album|mixtape|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [solid] [edges] [notice] [silent]
+//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|players|settings|things|album|mixtape|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [horn|glass|upright|club|suitcase] [solid] [edges] [notice] [silent]
 #[path = "seed.rs"]
 mod seed;
 #[path = "tape.rs"]
@@ -66,14 +66,16 @@ fn main() {
     let mut set = load(|_| None);
     set[SCENE] = has("morning") as u8 + 2 * has("bar") as u8;
     let num = |s: &str| a.iter().find_map(|x| x.strip_prefix(s)).map_or(0, |v| v.parse().unwrap());
-    let look = Look { scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim="), deep: false, things: [num("left="), num("middle="), num("front=")] };
+    set[PLAYER] = ["classic", "horn", "glass", "upright", "club", "suitcase"].iter().position(|n| has(n)).unwrap_or(0) as u8;
+    let machine = &MACHINES[set[PLAYER] as usize];
+    let look = Look { player: set[PLAYER] as usize, scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim="), deep: false, things: [num("left="), num("middle="), num("front=")] };
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
     let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art], &Own::default());
-    let arm = render_arm(pose_at(0.3), &r.mix, look, &Chalk::default());
+    let arm = render_arm(machine.pose_at(0.3), &r.mix, look, &Chalk::default());
     let mut room = r.back;
     let behind = glass::Backdrop::new(&room);
     for (i, p) in arm.bgra.as_chunks::<4>().0.iter().enumerate() {
-        let at = ((CROP[1] + i / arm.w) * W + CROP[0] + i % arm.w) * 4;
+        let at = ((machine.crop[1] + i / arm.w) * W + machine.crop[0] + i % arm.w) * 4;
         room.bgra[at..][..4].iter_mut().zip(p).for_each(|(d, s)| *d = (*s as u32 + *d as u32 * (255 - p[3] as u32) / 255).min(255) as u8);
     }
     let (w, h) = ((SIZE.0 as f64 * k) as usize, (SIZE.1 as f64 * k) as usize);
@@ -90,6 +92,7 @@ fn main() {
     let name = a.get(2).map_or("now", |s| s.as_str());
     let p = match name {
         "rooms" => Page::Rooms,
+        "players" => Page::Players,
         "settings" => Page::Settings,
         "things" => Page::Things,
         "mixtape" => Page::Tape,

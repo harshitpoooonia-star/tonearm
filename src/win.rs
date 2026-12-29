@@ -98,6 +98,9 @@ struct Display {
     label: IDCompositionVisual,
     spindle: IDCompositionVisual,
     lyric: IDCompositionVisual,
+    tilt: IDCompositionVisual,
+    /// Its `fit`.
+    at: (f64, f64, f64),
     /// The controls and their glass, in the app's window.
     skin: Option<Skin>,
     /// Pictures on show, oldest first: `[back, arm, lyric]`.
@@ -144,7 +147,11 @@ struct Screen {
     missing: bool,
     singing: bool,
     still: bool,
+    /// Whose arm, label and lyrics the places below are for.
+    player: usize,
     angle: f32,
+    /// Degrees per second.
+    speed: f32,
     since: Option<Instant>,
 }
 
@@ -209,7 +216,7 @@ impl Screen {
             turn.SetCenterY2(LABEL_SIZE as f32 / 2.0)?;
             let mut animate = BOOL(1);
             _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut animate as _), Default::default());
-            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], missing: false, singing: false, still: !animate.as_bool(), angle: 0.0, since: None };
+            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], missing: false, singing: false, still: !animate.as_bool(), player: 0, angle: 0.0, speed: 0.0, since: None };
             if !window.is_invalid() {
                 let mut area = RECT::default();
                 GetClientRect(window, &mut area)?;
@@ -283,15 +290,9 @@ impl Screen {
             root.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
             root.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
             let (back, lyric, arm, tilt, label, spindle) = (c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?);
-            arm.SetOffsetX2(CROP[0] as f32)?;
-            arm.SetOffsetY2(CROP[1] as f32)?;
-            spindle.SetOffsetX2(SPINDLE[0] as f32)?;
-            spindle.SetOffsetY2(SPINDLE[1] as f32)?;
-            tilt.SetEffect(&self.lay(&LABEL, (LABEL_SIZE, LABEL_SIZE))?)?;
-            lyric.SetEffect(&self.lay(&wall(at), LYRIC_SIZE)?)?;
             label.SetTransform(&self.turn)?;
             tilt.AddVisual(&label, true, None)?;
-            for v in [&back, &lyric, &arm, &tilt, &spindle] {
+            for v in [&back, &lyric, &tilt, &spindle, &arm] {
                 // "above no one in particular" means last, so this is back to front
                 root.AddVisual(v, false, None)?;
             }
@@ -306,7 +307,22 @@ impl Screen {
                 target.SetRoot(&root)?;
                 None
             };
-            Ok(Display { window, stage, area, target, back, arm, label, spindle, lyric, skin, shown: Default::default() })
+            let d = Display { window, stage, area, target, back, arm, label, spindle, lyric, tilt, at, skin, shown: Default::default() };
+            self.arrange(&d)?;
+            Ok(d)
+        }
+    }
+
+    /// Puts arm, label, spindle and lyrics where this record player has them.
+    unsafe fn arrange(&self, d: &Display) -> Result<()> {
+        let p = &MACHINES[self.player];
+        unsafe {
+            d.arm.SetOffsetX2(p.crop[0] as f32)?;
+            d.arm.SetOffsetY2(p.crop[1] as f32)?;
+            d.spindle.SetOffsetX2(p.spindle[0] as f32)?;
+            d.spindle.SetOffsetY2(p.spindle[1] as f32)?;
+            d.tilt.SetEffect(&self.lay(&p.label, (LABEL_SIZE, LABEL_SIZE))?)?;
+            d.lyric.SetEffect(&self.lay(&wall(p, d.at), LYRIC_SIZE)?)
         }
     }
 
@@ -522,7 +538,15 @@ impl Screen {
     }
 
     fn try_room(&mut self, r: &Room) -> Result<()> {
-        self.show(0, &r.back, 0.8)?;
+        let other = r.player != self.player;
+        if other {
+            self.player = r.player;
+            self.prune(1, 0)?;
+            self.prune(2, 0)?;
+            self.singing = false;
+            self.displays.iter().try_for_each(|d| unsafe { self.arrange(d) })?;
+        }
+        self.show(0, &r.back, if other { 0.3 } else { 0.8 })?;
         let (label, spindle) = (self.upload(&r.label)?, self.upload(&r.spindle)?);
         for d in &self.displays {
             unsafe {
@@ -556,16 +580,16 @@ impl Screen {
         }
     }
 
-    fn try_spin(&mut self, on: bool) -> Result<()> {
-        const SPEED: f32 = 200.0; // 33 1/3 rpm in degrees per second
+    fn try_spin(&mut self, turn: Option<f32>) -> Result<()> {
         if let Some(t) = self.since.take() {
-            self.angle = (self.angle + t.elapsed().as_secs_f32() * SPEED) % 360.0;
+            self.angle = (self.angle + t.elapsed().as_secs_f32() * self.speed) % 360.0;
         }
         unsafe {
-            if on && !self.still {
+            if let Some(turn) = turn.filter(|_| !self.still) {
+                self.speed = 360.0 / turn;
                 let a = self.comp.CreateAnimation()?;
-                a.AddCubic(0.0, self.angle, SPEED, 0.0, 0.0)?;
-                a.AddRepeat(1.8, 1.8)?;
+                a.AddCubic(0.0, self.angle, self.speed, 0.0, 0.0)?;
+                a.AddRepeat(turn as f64, turn as f64)?;
                 self.turn.SetAngle(&a)?;
                 self.since = Some(Instant::now());
             } else {
@@ -642,8 +666,8 @@ impl Stage for Screen {
     fn lyric(&mut self, p: Option<&Picture>) {
         _ = self.try_lyric(p);
     }
-    fn spin(&mut self, on: bool) {
-        _ = self.try_spin(on);
+    fn spin(&mut self, turn: Option<f32>) {
+        _ = self.try_spin(turn);
     }
     fn wake(&mut self, after: Option<Duration>) {
         unsafe {
@@ -1834,13 +1858,14 @@ impl App {
     }
 
     fn choose(&mut self, row: usize, value: u8) {
+        let before = self.deck.set;
         self.deck.set[row] = value;
         self.save();
         match &mut self.tour {
             Some(t) => t.changed(row, &mut self.deck, clock(), &mut self.screen),
             None => self.deck.refresh(clock(), &mut self.screen),
         }
-        if row == DESKTOP || matches!(row, OWN | FRAMING | THEIR_SIZE) && self.deck.set[DESKTOP] == 1 {
+        if row == DESKTOP || self.deck.set[DESKTOP] == 1 && (row == OWN || moves(&before, &self.deck.set)) {
             self.arrange();
         }
         self.words();
@@ -2006,7 +2031,7 @@ impl App {
         let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64, set);
         let (x, y) = (((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k);
         if let Some(tour) = &mut self.tour {
-            if let Some(t) = touch(x, y) {
+            if let Some(t) = touch(self.deck.player(), x, y) {
                 tour.touch(t, &mut self.deck, clock(), &mut self.screen);
             }
         } else if let Some(t) = self.deck.aim(x, y) {
@@ -2067,11 +2092,12 @@ impl App {
             }
             MINIMIZE => unsafe { _ = ShowWindow(app_window(), SW_MINIMIZE) },
             CLOSE => unsafe { _ = PostMessageW(Some(app_window()), WM_CLOSE, WPARAM(0), LPARAM(0)) },
-            SETTINGS | ROOMS | NOW => {
+            SETTINGS | ROOMS | RECORD_PLAYERS | NOW => {
                 if self.tour.is_none() {
                     self.turn_to(match id {
                         NOW => Page::Now,
                         ROOMS => Page::Rooms,
+                        RECORD_PLAYERS => Page::Players,
                         _ => Page::Settings,
                     });
                 }
@@ -2172,6 +2198,10 @@ fn menu() {
         if let Ok(rooms) = CreatePopupMenu() {
             ROWS[SCENE].options.iter().enumerate().for_each(|(i, name)| add(rooms, choice(SCENE, i), name, set[SCENE] as usize == i));
             _ = AppendMenuW(m, MF_POPUP, rooms.0 as usize, w!("Room"));
+        }
+        if let Ok(players) = CreatePopupMenu() {
+            ROWS[PLAYER].options.iter().enumerate().for_each(|(i, name)| add(players, choice(PLAYER, i), name, set[PLAYER] as usize == i));
+            _ = AppendMenuW(m, MF_POPUP, players.0 as usize, w!("Record player"));
         }
         add(m, ON_DESKTOP, "Turntable on the desktop", set[DESKTOP] == 1);
         line();

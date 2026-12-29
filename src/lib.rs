@@ -15,6 +15,7 @@ pub mod pages;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod panels;
 pub mod photo;
+pub mod pics;
 pub mod room;
 pub mod scene;
 pub mod settings;

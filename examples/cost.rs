@@ -14,7 +14,7 @@ impl Stage for Count {
         (0..LYRIC_SIZE.0 * LYRIC_SIZE.1).map(|i| if i % 8 == 0 { 200 } else { 0 }).collect()
     }
     fn lyric(&mut self, _: Option<&Picture>) {}
-    fn spin(&mut self, _: bool) {}
+    fn spin(&mut self, _: Option<f32>) {}
     fn wake(&mut self, after: Option<Duration>) {
         self.next = after;
     }
@@ -31,7 +31,8 @@ fn main() {
     // a line every three seconds, the busiest a song usually gets
     let words: String = (0..70).map(|i| format!("[00:{}]la la la {i}\\n", i * 3)).collect();
     let words = if std::env::args().any(|a| a == "lyrics") { format!("{{\"syncedLyrics\":\"{words}\"}}") } else { String::new() };
-    let mut d = Deck::new(tonearm::settings::load(|k| (k == "Lyrics").then_some(if words.is_empty() { 0 } else { 2 })));
+    let player = std::env::args().filter_map(|a| a.parse().ok()).next().unwrap_or(0);
+    let mut d = Deck::new(tonearm::settings::load(|k| (k == "Lyrics").then_some(if words.is_empty() { 0 } else { 2 }).or((k == "Player").then_some(player))));
     if std::env::args().any(|a| a == "chalk") { d.chalk = vec![0.3, 0.6]; }
     let (mut s, mut now, n) = (Count::default(), Duration::ZERO, 5);
     let t = cpu();

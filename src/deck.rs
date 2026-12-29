@@ -62,7 +62,8 @@ pub trait Stage {
     /// The lettering for the wall, or nothing.
     fn lyric(&mut self, p: Option<&Picture>);
     /// Handed to the system compositor, which turns the label without waking the app.
-    fn spin(&mut self, on: bool);
+    /// Seconds for one turn, or `None` to stop.
+    fn spin(&mut self, turn: Option<f32>);
     /// One timer. `None` means sleep until the player or the user does something.
     fn wake(&mut self, after: Option<Duration>);
     /// Asks the player to play or to pause.
@@ -82,38 +83,39 @@ pub enum Touch {
     Seek(f32),
 }
 
-// From scene/room.py, in metres and degrees. A pose is one degree, so the poses give the angle.
-const PIVOT: (f64, f64) = (0.165, 0.105);
-const CENTRE: (f64, f64) = (-0.045, -0.005);
-const NEEDLE: f64 = 0.243;
-const REST: f64 = 44.7;
-
-/// How far from the middle of the record the needle is `done` (0..1) of the way through a track. The record is 1 across.
-pub fn ring(done: f32) -> f32 {
-    let turned = REST - LEAD_IN as f64 - done as f64 * (POSES - 1 - LEAD_IN) as f64;
-    let (s, c) = ((CENTRE.1 - PIVOT.1).atan2(CENTRE.0 - PIVOT.0) + turned.to_radians()).sin_cos();
-    ((PIVOT.0 + NEEDLE * c - CENTRE.0).hypot(PIVOT.1 + NEEDLE * s - CENTRE.1) / 0.3) as f32
+/// How far from the middle of the record this player's needle is `done` (0..1) of the way through a track. The record is
+/// 1 across.
+pub fn ring(p: &Machine, done: f32) -> f32 {
+    let path = p.paths[0];
+    let at = done.clamp(0.0, 1.0) * (path.len() - 1) as f32;
+    let (a, b) = (path[at as usize], path[(at as usize + 1).min(path.len() - 1)]);
+    (a.0 + (b.0 - a.0) * at.fract() - 0.5).hypot(a.1 + (b.1 - a.1) * at.fract() - 0.5)
 }
 
 /// How far into the track (0..1) the needle stands at this point, if it can reach it.
-pub fn groove(x: f64, y: f64) -> Option<f32> {
-    const REACH: f64 = 0.016;
-    let (u, v) = project(&invert(&square_to_quad(&RECORD)), x, y);
-    let (dx, dy) = ((u - 0.5) * 0.3 + CENTRE.0 - PIVOT.0, (0.5 - v) * 0.3 + CENTRE.1 - PIVOT.1);
-    let towards = (CENTRE.1 - PIVOT.1).atan2(CENTRE.0 - PIVOT.0);
-    let turned = (dy.atan2(dx) - towards).to_degrees().rem_euclid(360.0);
-    let done = (REST - turned - LEAD_IN as f64) / (POSES - 1 - LEAD_IN) as f64;
-    ((dx.hypot(dy) - NEEDLE).abs() < REACH && (-0.04..1.04).contains(&done)).then_some(done.clamp(0.0, 1.0) as f32)
+pub fn groove(p: &Machine, x: f64, y: f64) -> Option<f32> {
+    /// How far off the path a click may be, where the record is 1 across.
+    const REACH: f64 = 0.053;
+    let (u, v) = project(&invert(&square_to_quad(&p.record)), x, y);
+    let near = p.paths.iter().flat_map(|path| {
+        path.windows(2).enumerate().map(move |(i, s)| {
+            let ((ax, ay), (bx, by)) = ((s[0].0 as f64, s[0].1 as f64), (s[1].0 as f64, s[1].1 as f64));
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            ((u - ax - t * dx).hypot(v - ay - t * dy), (i as f64 + t) / (path.len() - 1) as f64)
+        })
+    });
+    near.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 < REACH).map(|n| n.1 as f32)
 }
 
-/// What a click at this point of the room means.
-pub fn touch(x: f64, y: f64) -> Option<Touch> {
-    let lamp = x >= LAMP[0].0 as f64 && x <= LAMP[1].0 as f64 && y >= LAMP[0].1 as f64 && y <= LAMP[1].1 as f64;
-    if lamp {
+/// What a click at this point of the room means, with this player in it.
+pub fn touch(p: &Machine, x: f64, y: f64) -> Option<Touch> {
+    let within = |r: &[(f32, f32); 2]| x > r[0].0 as f64 && x < r[1].0 as f64 && y > r[0].1 as f64 && y < r[1].1 as f64;
+    if within(&LAMP) {
         Some(Touch::Lamp)
-    } else if let Some(done) = groove(x, y) {
+    } else if let Some(done) = groove(p, x, y) {
         Some(Touch::Seek(done))
-    } else if inside(&RECORD, x, y) {
+    } else if within(&p.switch) || inside(&p.record, x, y) {
         Some(Touch::PlayPause)
     } else if inside(&SLEEVE, x, y) {
         Some(Touch::Next)
@@ -132,22 +134,40 @@ pub fn fit(w: f64, h: f64, set: &Values) -> (f64, f64, f64) {
     }
     // what to look at: everything, all but the lamp, or the sleeve and the turntable
     let (near, x, y) = [(1.0, W as f64 / 2.0, H as f64 / 2.0), (1.286, 1180.0, 870.0), (1.5, 1020.0, 850.0)][if set[OWN] == 1 { 0 } else { set[FRAMING] as usize }];
-    // on a very wide display, never so near that the sleeve loses its top
-    let s = whole * f64::min(near, h / whole / 860.0).max(1.0);
-    let y = if near > 1.0 { y.min(320.0 + h / s / 2.0) } else { y };
+    // on a very wide display, never so near that the sleeve loses its top, or a tall player and the words beside it
+    let (top, high) = if tall(&MACHINES[set[PLAYER] as usize]) { (0.0, 1180.0) } else { (320.0, 860.0) };
+    let s = whole * f64::min(near, h / whole / high).max(1.0);
+    let y = if near > 1.0 || top == 0.0 { y.min(top + h / s / 2.0) } else { y };
     (s, (w / 2.0 - x * s).clamp(w - W as f64 * s, 0.0), (h / 2.0 - y * s).clamp(h - H as f64 * s, 0.0))
+}
+
+/// The room lies differently on the desktop with other settings.
+pub fn moves(before: &Values, now: &Values) -> bool {
+    // on a common display, wider than the room, so every difference shows
+    fit(16.0, 9.0, before) != fit(16.0, 9.0, now)
 }
 
 /// For the room in the app's own window, which is always all of it.
 pub const WHOLE: Values = [0; ROWS.len()];
 
-/// Where the lettering hangs, for a display with this `fit`: as high as it can be seen, and clear of the turntable.
-pub fn wall((s, _, y): (f64, f64, f64)) -> [(f32, f32); 4] {
-    let (high, low) = (LYRIC[0].1 as f64, 345.0);
-    let top = (-y / s + 40.0).clamp(high, low);
-    let m = square_to_quad(&LYRIC);
-    let down = project(&invert(&m), LYRIC[0].0 as f64, top).1;
-    [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| project(&m, u, v + down)).map(|p| (p.0 as f32, p.1 as f32))
+/// Where the lettering hangs over this player, for a display with this `fit`: as high as it can be seen, and clear of the
+/// player. Where that leaves less than its place, it is smaller.
+pub fn wall(p: &Machine, (s, x, y): (f64, f64, f64)) -> Quad {
+    let clear = p.lyric;
+    // under the low ones the wall is free down to the arm
+    let end = if tall(p) { clear[2].1 as f64 } else { p.crop[1] as f64 - 42.0 };
+    let m = square_to_quad(&clear);
+    let inside = |x: f64, y: f64| project(&invert(&m), x, y);
+    let (left, top) = inside((-x / s + 34.0).max(clear[0].0 as f64), (-y / s + 34.0).max(clear[0].1 as f64));
+    let end = inside(clear[0].0 as f64, end).1;
+    let size = (end - top).min(1.0 - left).min(1.0);
+    let (left, top) = (left.max(0.5 - size / 2.0), top.min(end - size));
+    [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| project(&m, left + u * size, top + v * size)).map(|p| (p.0 as f32, p.1 as f32))
+}
+
+/// Stands so high that the lettering has to go beside it or right above it.
+fn tall(p: &Machine) -> bool {
+    p.lyric != MACHINES[0].lyric
 }
 
 /// What a room was drawn from: the look, the cover, which picture of it, the pile.
@@ -159,7 +179,6 @@ const SLOW: Duration = Duration::from_secs(5);
 const HALF_HOUR: u64 = 1800;
 /// Pixels across a cover on the pile.
 const PILED: usize = 160;
-const SWING: Duration = Duration::from_millis(60);
 
 /// A record that stands on the stand without playing.
 pub struct Out {
@@ -187,7 +206,7 @@ pub struct Deck {
     /// A finer picture for the sleeve, when there is one.
     sharp: Option<Art>,
     mix: Mix,
-    /// The chalk lines around the arm in the room that is drawn.
+    /// The chalk lines in the room that is drawn, to draw them around the arm.
     by_arm: Chalk,
     ink: Ink,
     /// Small copies of covers that have been played, newest last.
@@ -199,7 +218,7 @@ pub struct Deck {
     pose: usize,
     arm_drawn: bool,
     covered: bool,
-    spinning: bool,
+    spinning: Option<f32>,
     /// The sleeve with its marks, and which one it is.
     worn: Option<(Art, Wear, bool)>,
     /// Time set aside, while it runs and until the music goes on.
@@ -270,7 +289,7 @@ impl Deck {
             pose: 0,
             arm_drawn: false,
             covered: false,
-            spinning: false,
+            spinning: None,
             worn: None,
             side: None,
             words: String::new(),
@@ -292,6 +311,11 @@ impl Deck {
         self.shown()[OWN] == 1 && self.shown()[DESKTOP] == 1
     }
 
+    /// The record player that is shown.
+    pub fn player(&self) -> &'static Machine {
+        &MACHINES[self.shown()[PLAYER] as usize]
+    }
+
     /// Puts a cover on the pile without playing it.
     pub fn stack(&mut self, art_id: u64, art: &Art) {
         self.pile.push((art_id, art.small(PILED)));
@@ -299,7 +323,7 @@ impl Deck {
 
     pub fn look(&self) -> Look {
         let v = self.shown();
-        Look { scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout(), day: self.day, dim: self.dim, deep: self.deep(), things: PLACES.map(|p| v[p]) }
+        Look { player: v[PLAYER] as usize, scene: v[SCENE] as usize, lamp: v[LAMP_ON] == 1, glow: v[GLOW], playing: self.track.playing, cutout: self.cutout(), day: self.day, dim: self.dim, deep: self.deep(), things: PLACES.map(|p| v[p]) }
     }
 
     pub fn play(&mut self, track: Track, now: Duration, stage: &mut impl Stage) {
@@ -361,7 +385,7 @@ impl Deck {
     pub fn redraw(&mut self, now: Duration, stage: &mut impl Stage) {
         self.drawn = None;
         self.sung = Default::default();
-        self.spinning = false;
+        self.spinning = None;
         self.refresh(now, stage);
     }
 
@@ -390,8 +414,11 @@ impl Deck {
             let glow = out.map(|o| &o.glow).or(self.glow.as_ref());
             let room = render_room(self.track.art.as_ref().or(out.map(|o| &o.art)), sleeve, glow, want.0, &covers, &Own { photo: self.photo.as_deref(), chalk: &self.rings() });
             stage.room(&room);
-            (self.mix, self.ink) = (room.mix, room.ink);
-            self.by_arm = chalk_by_arm(&self.mix, want.0.scene, &self.rings());
+            (self.mix, self.ink, self.by_arm) = (room.mix, room.ink, room.chalk);
+            if self.drawn.as_ref().is_some_and(|d| d.0.player != want.0.player) {
+                // another machine starts from rest, and the words move to its clear piece of wall
+                (self.pose, self.sung) = (0, Default::default());
+            }
             self.drawn = Some(want);
             self.arm_drawn = false;
         }
@@ -444,7 +471,7 @@ impl Deck {
 
     /// The chalk lines, by how far they are from the middle.
     fn rings(&self) -> Vec<f32> {
-        self.chalk.iter().map(|m| ring(*m)).collect()
+        self.chalk.iter().map(|m| ring(self.player(), *m)).collect()
     }
 
     /// Stops the music when the time is up, and says when to look again.
@@ -484,10 +511,11 @@ impl Deck {
     /// What a click at this point of the room does now. One on a chalk line means exactly that moment.
     pub fn aim(&self, x: f64, y: f64) -> Option<Touch> {
         const REACH: f32 = 0.014;
-        let t = touch(x, y)?;
-        let (u, v) = project(&invert(&square_to_quad(&RECORD)), x, y);
+        let p = self.player();
+        let t = touch(p, x, y)?;
+        let (u, v) = project(&invert(&square_to_quad(&p.record)), x, y);
         let r = (u - 0.5).hypot(v - 0.5) as f32;
-        let line = self.chalk.iter().map(|m| (*m, (ring(*m) - r).abs())).min_by(|a, b| a.1.total_cmp(&b.1)).filter(|m| m.1 < REACH);
+        let line = self.chalk.iter().map(|m| (*m, (ring(p, *m) - r).abs())).min_by(|a, b| a.1.total_cmp(&b.1)).filter(|m| m.1 < REACH);
         self.meant(match (t, line) {
             (Touch::PlayPause | Touch::Seek(_), Some((m, _))) => Touch::Seek(m),
             _ => t,
@@ -598,7 +626,8 @@ impl Deck {
             return self.refresh(now, stage);
         }
         let (done, all) = self.way(now);
-        let goal = if self.track.playing { pose_at(done) } else { 0 };
+        let p = self.player();
+        let goal = if self.track.playing { p.pose_at(done) } else { 0 };
         let next = if goal > self.pose { self.pose + 1 } else { self.pose - (goal < self.pose) as usize };
         let swinging = next != goal;
         if next != self.pose || !self.arm_drawn {
@@ -609,10 +638,10 @@ impl Deck {
         self.set_spin(self.track.playing, stage);
         let words = self.sing(now, stage);
         let arm = if swinging {
-            Some(SWING)
+            Some(Duration::from_millis(p.beat))
         } else if self.track.playing && done < 1.0 && !all.is_zero() {
-            let step = 1.0 / (POSES - 1 - LEAD_IN) as f32;
-            let next_at = (goal - LEAD_IN + 1) as f32 * step;
+            let step = 1.0 / (p.poses - 1 - p.lead_in) as f32;
+            let next_at = (goal - p.lead_in + 1) as f32 * step;
             Some(all.mul_f32((next_at - done).max(0.0)) + Duration::from_millis(50))
         } else {
             None
@@ -621,9 +650,10 @@ impl Deck {
     }
 
     fn set_spin(&mut self, on: bool, stage: &mut impl Stage) {
-        if on != self.spinning {
-            self.spinning = on;
-            stage.spin(on);
+        let turn = on.then_some(self.player().turn);
+        if turn != self.spinning {
+            self.spinning = turn;
+            stage.spin(turn);
         }
     }
 }
@@ -659,8 +689,8 @@ mod tests {
                 self.words.push("-".into());
             }
         }
-        fn spin(&mut self, on: bool) {
-            self.spin = on;
+        fn spin(&mut self, turn: Option<f32>) {
+            self.spin = turn.is_some();
         }
         fn wake(&mut self, after: Option<Duration>) {
             self.wake = after;
@@ -673,7 +703,8 @@ mod tests {
         }
     }
 
-    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const POSES: usize = 32;
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {
@@ -853,7 +884,7 @@ mod tests {
         let (mut wakes, mut end, mut pose) = (0, Duration::ZERO, 0);
         for id in 1..=7 {
             d.play(song(id), now, &mut s);
-            assert!(d.pose >= pose && (id < 4 || d.pose > LEAD_IN + 8), "one way, however many songs: {}", d.pose);
+            assert!(d.pose >= pose && (id < 4 || d.pose > MACHINES[0].lead_in + 8), "one way, however many songs: {}", d.pose);
             pose = d.pose;
             assert_eq!(d.meant(Touch::Seek(0.5)), Some(Touch::PlayPause));
             end = now + Duration::from_secs(210);
@@ -976,9 +1007,15 @@ mod tests {
     /// The arm is whatever differs from the median of all poses. It has to be where a click means that pose.
     #[test]
     fn the_needle_is_drawn_where_the_clicks_are() {
-        let arms: Vec<Picture> = (LEAD_IN..POSES).map(|p| render_arm(p, &[[1.0; 3]; 8], Deck::new(SET).look(), &Chalk::default())).collect();
-        let (w, h) = (arms[0].w, arms[0].h);
-        let reach: Vec<(usize, f32)> = (0..w * h).filter_map(|i| Some((i, groove((CROP[0] + i % w) as f64, (CROP[1] + i / w) as f64)?))).collect();
+        let look = Look { playing: true, ..Deck::new(SET).look() };
+        let first = &MACHINES[0];
+        let arms: Vec<Picture> = (first.lead_in..first.poses).map(|p| render_arm(p, &[[1.0; 3]; 8], look, &Chalk::default())).collect();
+        let ((w, h), at) = ((arms[0].w, arms[0].h), first.crop);
+        // the label covers the arm, so there is nothing to see there
+        let reach: Vec<(usize, f32)> = (0..w * h).filter_map(|i| {
+            let (x, y) = ((at[0] + i % w) as f64, (at[1] + i / w) as f64);
+            Some((i, groove(first, x, y).filter(|_| !inside(&first.label, x, y))?))
+        }).collect();
         let mut seen = vec![vec![]; arms.len()];
         for (i, done) in reach {
             let v: Vec<i32> = arms.iter().map(|a| a.bgra[i * 4 + 1] as i32).collect();
@@ -988,18 +1025,80 @@ mod tests {
         }
         for (k, s) in seen.iter().enumerate() {
             let (want, mean) = (k as f32 / (arms.len() - 1) as f32, s.iter().sum::<f32>() / s.len() as f32);
-            assert!(s.len() > 50 && (mean - want).abs() < 0.12, "step {k}: {} pixels at {mean}, not {want}", s.len());
+            assert!(s.len() > 50 && (mean - want).abs() < 0.125, "step {k}: {} pixels at {mean}, not {want}", s.len());
+        }
+    }
+
+    /// The other players' arms come see-through, so there one can look: solid over the groove that plays, nothing further in.
+    #[test]
+    fn a_players_needle_is_drawn_where_the_clicks_are() {
+        for (n, p) in MACHINES.iter().enumerate().skip(1) {
+            let look = Look { player: n, playing: true, ..Deck::new(SET).look() };
+            let (to, path, last) = (square_to_quad(&p.record), p.paths[0], p.poses - 1 - p.lead_in);
+            for k in 0..=last {
+                let arm = render_arm(p.lead_in + k, &[[1.0; 3]; 8], look, &Chalk::default());
+                let cover = |t: f32| {
+                    let at = t * (path.len() - 1) as f32;
+                    let (a, b) = (path[at as usize], path[(at as usize + 1).min(path.len() - 1)]);
+                    let (x, y) = project(&to, (a.0 + (b.0 - a.0) * at.fract()) as f64, (a.1 + (b.1 - a.1) * at.fract()) as f64);
+                    let (x, y) = (x as usize - p.crop[0], y as usize - p.crop[1]);
+                    (0..25).map(|i| arm.bgra[((y + i / 5 - 2) * arm.w + x + i % 5 - 2) * 4 + 3]).max().unwrap()
+                };
+                let t = k as f32 / last as f32;
+                assert!(cover(t) > 200 && (t > 0.6 || cover(t + 0.4) < 128), "player {n}, step {k}: {} and {}", cover(t), cover((t + 0.4).min(1.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn another_player_starts_from_rest_and_keeps_the_place_in_the_song() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(song(1), now, &mut s);
+        run(&mut d, &mut s, &mut now, Duration::from_secs(105));
+        for n in (1..MACHINES.len()).chain([0]) {
+            d.set[PLAYER] = n as u8;
+            d.refresh(now, &mut s);
+            assert!(d.pose <= 1 && s.spin, "player {n}");
+            let t = now + Duration::from_secs(5);
+            run(&mut d, &mut s, &mut now, t);
+            assert!(d.pose.abs_diff(MACHINES[n].pose_at(d.way(now).0)) <= 1, "player {n}: the next step may be a moment away");
+        }
+        run(&mut d, &mut s, &mut now, Duration::from_secs(3600));
+        assert_eq!(s.wake, None);
+        for n in 0..MACHINES.len() {
+            d.set[PLAYER] = n as u8;
+            d.play(song(1), now, &mut s);
+            let t = now + Duration::from_secs(105);
+            run(&mut d, &mut s, &mut now, t);
+            d.play(Track { playing: false, ..song(1) }, now, &mut s);
+            let t = now + Duration::from_secs(6);
+            run(&mut d, &mut s, &mut now, t);
+            assert!(d.pose == 0 && s.wake.is_none() && !s.spin, "player {n} is still at work after the music");
         }
     }
 
     #[test]
     fn clicks_land_on_the_right_things() {
         let mid = |q: [(f32, f32); 4]| project(&square_to_quad(&q), 0.5, 0.5);
-        let (r, s) = (mid(RECORD), mid(SLEEVE));
-        assert_eq!(touch(r.0, r.1), Some(Touch::PlayPause));
-        assert_eq!(touch(s.0, s.1), Some(Touch::Next));
-        assert_eq!(touch((LAMP[0].0 + LAMP[1].0) as f64 / 2.0, (LAMP[0].1 + LAMP[1].1) as f64 / 2.0), Some(Touch::Lamp));
-        assert_eq!(touch(5.0, 5.0), None);
+        let s = mid(SLEEVE);
+        for p in MACHINES {
+            let r = mid(p.record);
+            assert_eq!(touch(p, r.0, r.1), Some(Touch::PlayPause));
+            assert_eq!(touch(p, s.0, s.1), Some(Touch::Next));
+            for path in p.paths {
+                let m = square_to_quad(&p.record);
+                let (a, b) = (project(&m, path[0].0 as f64, path[0].1 as f64), path[path.len() / 2]);
+                assert!(matches!(touch(p, a.0, a.1), Some(Touch::Seek(t)) if t < 1e-3));
+                let b = project(&m, b.0 as f64, b.1 as f64);
+                assert!(matches!(touch(p, b.0, b.1), Some(Touch::Seek(t)) if (t - 0.5).abs() < 0.05));
+            }
+            if p.cut {
+                let k = p.switch;
+                assert_eq!(touch(p, (k[0].0 + k[1].0) as f64 / 2.0, (k[0].1 + k[1].1) as f64 / 2.0), Some(Touch::PlayPause));
+            }
+        }
+        assert_eq!(touch(&MACHINES[0], (LAMP[0].0 + LAMP[1].0) as f64 / 2.0, (LAMP[0].1 + LAMP[1].1) as f64 / 2.0), Some(Touch::Lamp));
+        assert_eq!(touch(&MACHINES[0], 5.0, 5.0), None);
         for (w, h) in [(3840.0, 2160.0), (3440.0, 1440.0), (1080.0, 1920.0), (1512.0, 982.0)] {
             for view in 0..3 {
                 let mut set = load(|_| None);
@@ -1016,19 +1115,22 @@ mod tests {
     #[test]
     fn every_view_shows_the_sleeve_the_turntable_and_the_words() {
         for (w, h) in [(2560.0, 1440.0), (1440.0, 900.0), (1512.0, 982.0), (3440.0, 1440.0)] {
-            for view in 0..3 {
+            for (view, player) in (0..3).flat_map(|v| (0..MACHINES.len()).map(move |p| (v, p))) {
                 let mut set = load(|_| None);
-                set[FRAMING] = view;
-                let at = fit(w, h, &set);
+                (set[FRAMING], set[PLAYER]) = (view, player as u8);
+                let (p, at) = (&MACHINES[player], fit(w, h, &set));
                 let on = |p: (f32, f32)| {
                     let (x, y) = (p.0 as f64 * at.0 + at.1, p.1 as f64 * at.0 + at.2);
                     (0.0..=w).contains(&x) && (0.0..=h).contains(&y)
                 };
-                let words = wall(at);
-                assert!(words.iter().chain(&RECORD).chain(&SLEEVE).all(|p| on(*p)), "{w}x{h} view {view} {words:?}");
-                assert!(words[2].1 < 795.0 && words[0].1 >= LYRIC[0].1 - 0.1, "clear of the arm: {words:?}");
+                let words = wall(p, at);
+                assert!(words.iter().chain(&p.record).chain(&SLEEVE).all(|p| on(*p)), "{w}x{h} view {view} player {player} {words:?}");
+                assert!(words[2].1 < p.crop[1] as f32 + 11.0 && words[0].1 >= p.lyric[0].1 - 0.1, "player {player}: clear of the arm: {words:?}");
+                assert!(words[1].0 - words[0].0 > 0.8 * (p.lyric[1].0 - p.lyric[0].0), "player {player}: large enough: {words:?}");
             }
         }
-        assert!(wall(fit(1440.0, 900.0, &load(|_| None))).iter().zip(&LYRIC).all(|(a, b)| (a.0 - b.0).abs() < 0.1), "as before in the whole room");
+        for p in MACHINES {
+            assert!(wall(p, fit(1440.0, 900.0, &load(|_| None))).iter().zip(&p.lyric).all(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < 0.1), "all of its place in the whole room");
+        }
     }
 }

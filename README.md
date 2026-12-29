@@ -12,6 +12,8 @@ A turntable for whatever you play, lit by the album's cover. In its own window a
 |---|---|
 | ![The morning room, sunlight from a window on the wall](docs/morning.jpg) | ![The listening bar, a black turntable and bottles in front of a slatted wall](docs/bar.jpg) |
 
+![The six record players: classic, horn, glass, upright, club and suitcase](docs/players.jpg)
+
 ## Install
 
 Tonearm has no paid signing certificate yet, so both systems warn you once. Only go on if you downloaded it from this page.
@@ -60,6 +62,8 @@ Both of these are off until you switch them on:
 ## What it does
 
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
+- **Six record players:** the classic one, a gramophone with a horn and a crank, a glass one with a motor of its own, one that
+  stands upright, a DJ deck and a suitcase from the sixties. Each starts and stops in its own way, by the part made for it.
 - **Three rooms:** night, morning and a listening bar. On the desktop you can also keep
   your own wallpaper behind the turntable.
 - **Snow**, if you like. It falls while music plays and settles on the taskbar, or around the Dock. Brush it away with the
@@ -163,8 +167,9 @@ a real Mac or PC yet.
 
 | Path | What it is |
 |---|---|
-| `scene/room.py`, `scene/bake.py` | The 3D scene (Blender Cycles) and the step that packs it into `assets/` |
+| `scene/room.py`, `scene/players.py`, `scene/bake.py` | The 3D rooms and record players (Blender Cycles) and the step that packs it into `assets/` |
 | `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
+| `src/pics.rs` | The baked pictures, which a Mac app keeps once for both processors |
 | `src/deck.rs` | When to wake, tested with a fake player |
 | `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
 | `src/glass.rs`, `src/face.rs`, `src/letters.rs` | The glass, the controls and the lettering that Tonearm draws itself |

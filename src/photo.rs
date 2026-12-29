@@ -68,7 +68,7 @@ fn half(p: &Photo) -> (f64, f64) {
 pub(crate) fn hang(sum: &mut [u16], p: &Photo, scene: usize) {
     let f = &FRAMES[scene];
     // The wall leans a little in the picture. In here everything is upright, one unit to a pixel at the middle.
-    let wall = square_to_quad(&LYRIC);
+    let wall = square_to_quad(&MACHINES[0].lyric);
     let flat = invert(&wall);
     let mid = project(&flat, MIDDLE.0, MIDDLE.1);
     let step = |dx: f64, dy: f64| {
@@ -183,7 +183,7 @@ mod tests {
         for (w, h) in [(800, 600), (600, 800), (500, 500), (800, 100), (60, 800)] {
             let p = Photo { w, h, rgb: vec![0; w * h * 3] };
             let (hw, hh) = half(&p);
-            assert!(MIDDLE.1 + hh < LAMP[0].1 as f64 - 20.0 && MIDDLE.0 - hw > LYRIC[1].0 as f64 + 80.0 && MIDDLE.0 + hw < W as f64 - 80.0, "{w}x{h}");
+            assert!(MIDDLE.1 + hh < LAMP[0].1 as f64 - 20.0 && MIDDLE.0 - hw > MACHINES[0].lyric[1].0 as f64 + 80.0 && MIDDLE.0 + hw < W as f64 - 80.0, "{w}x{h}");
             let mut sum = vec![(0.3 * UNIT) as u16; W * H * 3];
             hang(&mut sum, &p, 0);
             let at = |x: usize, y: usize| sum[(y * W + x) * 3];

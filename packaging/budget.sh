@@ -29,10 +29,13 @@ turning=$(awk -F'[+%]' '/a bare turning dot/ { print $3 + 2 }' dist/budget.txt);
 # They come with Reduce Motion on, and then the record stands still.
 wish reduceMotion true; play 210; measure "window, record still" 0.2 1; kill $player; quit
 wish reduceMotion false; wish reduceTransparency true; play 110; measure "window without glass" 0.2 $turning; kill $player; quit
-wish reduceTransparency false; play 300
+wish reduceTransparency false; play 400
 shot main; measure window 0.2 $turning
 press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2 $turning
 shut; screencapture -x dist/playing.png; measure desktop 0.1 $turning
+# the player with the most to draw, with its lights that count
+open $app; sleep 2; press "Record Players"; press Club; press Close; $desk room 1532 1101; shut; sleep 3
+screencapture -x dist/playing-club.png; measure "desktop, Club" 0.1 $turning
 wait $player; sleep 6
 # stopped, nothing may keep coming back; something of the system's own can still fall into one of the measurements
 rest() {

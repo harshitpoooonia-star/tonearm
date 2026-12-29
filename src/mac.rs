@@ -71,10 +71,14 @@ struct Display {
     label: Retained<CALayer>,
     spindle: Retained<CALayer>,
     lyric: Retained<CALayer>,
+    tilt: Retained<CALayer>,
+    /// Its `fit`.
+    at: (f64, f64, f64),
 }
 
 struct Screen {
     displays: Vec<Display>,
+    player: usize,
     /// The room behind our own glass, and how often it has changed.
     behind: Option<Backdrop>,
     lit: usize,
@@ -176,21 +180,25 @@ fn letters(line: &str, next: &str, size: f64, style: u8) -> Option<Vec<u8>> {
     Some(px)
 }
 
-/// A flat layer laid into the room, in perspective.
-fn tilted(on: &[(f32, f32); 4], (w, h): (usize, usize), parent: &CALayer) -> Retained<CALayer> {
-    let (w, h, m) = (w as f64, h as f64, square_to_quad(on));
+/// A flat layer that `lay` puts into the room.
+fn tilted((w, h): (usize, usize), parent: &CALayer) -> Retained<CALayer> {
     let l = CALayer::new();
     l.setAnchorPoint(CGPoint::new(0.0, 0.0));
-    l.setBounds(rect(0.0, 0.0, w, h));
+    l.setBounds(rect(0.0, 0.0, w as f64, h as f64));
     l.setPosition(CGPoint::new(0.0, 0.0));
+    parent.addSublayer(&l);
+    l
+}
+
+/// Lays a flat layer into the room, in perspective.
+fn lay(l: &CALayer, on: &Quad, (w, h): (usize, usize)) {
+    let (w, h, m) = (w as f64, h as f64, square_to_quad(on));
     l.setTransform(CATransform3D {
         m11: m[0] / w, m12: m[3] / w, m13: 0.0, m14: m[6] / w,
         m21: m[1] / h, m22: m[4] / h, m23: 0.0, m24: m[7] / h,
         m31: 0.0, m32: 0.0, m33: 1.0, m34: 0.0,
         m41: m[2], m42: m[5], m43: 0.0, m44: 1.0,
     });
-    parent.addSublayer(&l);
-    l
 }
 
 impl Display {
@@ -254,19 +262,25 @@ impl Display {
             l
         };
         let back = layer(rect(0.0, 0.0, W as f64, H as f64), &room);
-        let lyric = tilted(&wall(at), LYRIC_SIZE, &room);
-        let [x0, y0, x1, y1] = CROP.map(|v| v as f64);
-        let arm = layer(rect(x0, y0, x1 - x0, y1 - y0), &room);
+        let (lyric, tilt) = (tilted(LYRIC_SIZE, &room), tilted((LABEL_SIZE, LABEL_SIZE), &room));
         let n = LABEL_SIZE as f64;
-        let tilt = tilted(&LABEL, (LABEL_SIZE, LABEL_SIZE), &room);
         let label = layer(rect(0.0, 0.0, n, n), &tilt);
-        let [x0, y0, x1, y1] = SPINDLE.map(|v| v as f64);
-        let spindle = layer(rect(x0, y0, x1 - x0, y1 - y0), &room);
+        let (spindle, arm) = (layer(rect(0.0, 0.0, 0.0, 0.0), &room), layer(rect(0.0, 0.0, 0.0, 0.0), &room));
 
         let view = NSView::initWithFrame(NSView::alloc(mtm), frame);
         view.setLayer(Some(&root));
         view.setWantsLayer(true);
-        Display { window, view, stage, back, arm, label, spindle, lyric }
+        Display { window, view, stage, back, arm, label, spindle, lyric, tilt, at }
+    }
+
+    /// Puts arm, label, spindle and lyrics where this record player has them.
+    fn arrange(&self, p: &Machine) {
+        for (l, r) in [(&self.arm, p.crop), (&self.spindle, p.spindle)] {
+            let [x0, y0, x1, y1] = r.map(|v| v as f64);
+            l.setFrame(rect(x0, y0, x1 - x0, y1 - y0));
+        }
+        lay(&self.lyric, &wall(p, self.at), LYRIC_SIZE);
+        lay(&self.tilt, &p.label, (LABEL_SIZE, LABEL_SIZE));
     }
 }
 
@@ -275,11 +289,18 @@ const TURN: &str = "transform.rotation.z";
 impl Stage for Screen {
     fn room(&mut self, r: &Room) {
         let (Some(back), Some(label), Some(spindle)) = (shared(&r.back), shared(&r.label), shared(&r.spindle)) else { return };
+        let other = std::mem::replace(&mut self.player, r.player) != r.player;
         plainly(|| {
             for d in &self.displays {
-                put(&d.back, &back, 0.8);
-                put(&d.label, &label, 0.8);
-                put(&d.spindle, &spindle, 0.8);
+                d.arrange(&MACHINES[r.player]);
+                if other {
+                    // the old arm and words don't belong in the new places
+                    unsafe { (d.arm.setContents(None), d.lyric.setContents(None)) };
+                }
+                let fade = if other { 0.3 } else { 0.8 };
+                put(&d.back, &back, fade);
+                put(&d.label, &label, if other { 0.0 } else { fade });
+                put(&d.spindle, &spindle, if other { 0.0 } else { fade });
             }
         });
         if !real_glass() && self.displays.iter().any(|d| d.stage) {
@@ -315,19 +336,19 @@ impl Stage for Screen {
         });
     }
 
-    fn spin(&mut self, on: bool) {
+    fn spin(&mut self, turn: Option<f32>) {
         let path = NSString::from_str(TURN);
         let still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         plainly(|| {
             for d in &self.displays {
-                if on && !still {
+                if let Some(turn) = turn.filter(|_| !still) {
                     let from = d.label.valueForKeyPath(&path).and_then(|v| v.downcast::<NSNumber>().ok()).map_or(0.0, |v| v.doubleValue());
                     let a = CABasicAnimation::animationWithKeyPath(Some(&path));
                     unsafe {
                         a.setFromValue(Some(&NSNumber::new_f64(from)));
                         a.setToValue(Some(&NSNumber::new_f64(from + std::f64::consts::TAU)));
                     }
-                    a.setDuration(1.8); // 33 1/3 rpm
+                    a.setDuration(turn as f64);
                     a.setRepeatCount(f32::INFINITY);
                     // Plenty for a slow label, and half the work of the default rate.
                     a.setPreferredFrameRateRange(CAFrameRateRange { minimum: 24.0, maximum: 30.0, preferred: 30.0 });
@@ -1476,13 +1497,14 @@ impl Controller {
         let mtm = self.mtm();
         let mut asks = false;
         self.with(|a| {
+            let before = a.deck.set;
             a.deck.set[row] = value;
             a.save();
             match &mut a.tour {
                 Some(t) => t.changed(row, &mut a.deck, clock(), &mut a.screen),
                 None => a.deck.refresh(clock(), &mut a.screen),
             }
-            if row == DESKTOP || matches!(row, OWN | FRAMING | THEIR_SIZE) && a.deck.set[DESKTOP] == 1 {
+            if row == DESKTOP || a.deck.set[DESKTOP] == 1 && (row == OWN || moves(&before, &a.deck.set)) {
                 a.rebuild(mtm);
             }
             if row == DIARY && a.tour.is_none() {
@@ -1578,7 +1600,7 @@ impl Controller {
         let rows = [
             ("Tonearm", vec![system("About Tonearm", sel!(orderFrontStandardAboutPanel:), ""), line, own("Settings…", SETTINGS, ","), line, system("Hide Tonearm", sel!(hide:), "h"), system("Quit Tonearm", sel!(terminate:), "q")]),
             ("Edit", vec![system("Undo", sel!(undo:), "z"), line, system("Cut", sel!(cut:), "x"), system("Copy", sel!(copy:), "c"), system("Paste", sel!(paste:), "v"), system("Select All", sel!(selectAll:), "a")]),
-            ("View", vec![own("The Room", NOW, "1"), own("Rooms", ROOMS, "2"), own("Take Your Time", LISTEN, "3"), own("Sleeve Notes", tonearm::mine::SLEEVE, "4"), own("Listening Diary", DIARY_PAGE, "5"), own("Your Things", THINGS_PAGE, "6"), own("Mixtape", TAPE_PAGE, "7"), line, own("Turntable on the Desktop", ON_DESKTOP, "d")]),
+            ("View", vec![own("The Room", NOW, "1"), own("Rooms", ROOMS, "2"), own("Record Players", RECORD_PLAYERS, "3"), own("Take Your Time", LISTEN, "4"), own("Sleeve Notes", tonearm::mine::SLEEVE, "5"), own("Listening Diary", DIARY_PAGE, "6"), own("Your Things", THINGS_PAGE, "7"), own("Mixtape", TAPE_PAGE, "8"), line, own("Turntable on the Desktop", ON_DESKTOP, "d")]),
             ("Controls", vec![own("Play or Pause", PLAY, "p"), own("Next", NEXT, "\u{f703}"), own("Previous", PREVIOUS, "\u{f702}"), line, own("Mark This Moment", MARK, "k"), own("Lamp", LAMP_SWITCH, "l")]),
             ("Window", vec![system("Minimize", sel!(performMiniaturize:), "m"), system("Close", sel!(performClose:), "w")]),
             ("Help", vec![own("Show Introduction", TOUR, "")]),
@@ -1652,9 +1674,9 @@ impl Controller {
                     Native.browse(&web);
                 }
             }
-            SETTINGS | NOW | ROOMS => {
+            SETTINGS | NOW | ROOMS | RECORD_PLAYERS => {
                 if !self.touring() {
-                    self.turn_to(match id { NOW => Page::Now, ROOMS => Page::Rooms, _ => Page::Settings });
+                    self.turn_to(match id { NOW => Page::Now, ROOMS => Page::Rooms, RECORD_PLAYERS => Page::Players, _ => Page::Settings });
                 }
                 self.open();
             }
@@ -1719,7 +1741,7 @@ impl Controller {
         });
         let off = d.stringForKey(ns_string!("DisplaysOff")).map(|s| s.to_string()).unwrap_or_default();
         let off = off.split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
-        let screen = Screen { displays: vec![], behind: None, lit: 0, target: self.retain(), timer: None };
+        let screen = Screen { displays: vec![], player: 0, behind: None, lit: 0, target: self.retain(), timer: None };
         *self.ivars().app.borrow_mut() = Some(App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, off, window: None, page: Page::Now, tour: None, signing: false, broke: BROKE.load(Relaxed) == 1, update: None });
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -2011,7 +2033,7 @@ impl Controller {
                 let (k, x, y) = fit(f.size.width, f.size.height, if d.stage { &WHOLE } else { &a.deck.set });
                 let covered = d.stage && self.ivars().glass.borrow().panes.iter().any(|(p, _)| holds(p.0, [px as i32, py as i32, 1, 1]));
                 let (x, y) = ((px - x) / k, (py - y) / k);
-                (within && !covered).then(|| if a.tour.is_some() { touch(x, y) } else { a.deck.aim(x, y) }).flatten()
+                (within && !covered).then(|| if a.tour.is_some() { touch(a.deck.player(), x, y) } else { a.deck.aim(x, y) }).flatten()
             })
         });
         let Some(t) = hit else { return };
@@ -2052,12 +2074,14 @@ impl Controller {
         menu.addItem(&item("Previous", PREVIOUS, false));
         line();
         menu.addItem(&item("Lamp", LAMP_SWITCH, look.lamp));
-        let (rooms, top) = (NSMenu::new(mtm), item("Room", ROOMS, false));
-        top.setImage(symbol(Sym::Rooms, "Room", 13.0).as_deref());
-        rooms.setAutoenablesItems(false);
-        ROWS[SCENE].options.iter().enumerate().for_each(|(i, name)| rooms.addItem(&item(name, choice(SCENE, i), set[SCENE] as usize == i)));
-        top.setSubmenu(Some(&rooms));
-        menu.addItem(&top);
+        for (row, id, sym, title) in [(SCENE, ROOMS, Sym::Rooms, "Room"), (PLAYER, RECORD_PLAYERS, Sym::Record, "Record Player")] {
+            let (options, top) = (NSMenu::new(mtm), item(title, id, false));
+            top.setImage(symbol(sym, title, 13.0).as_deref());
+            options.setAutoenablesItems(false);
+            ROWS[row].options.iter().enumerate().for_each(|(i, name)| options.addItem(&item(name, choice(row, i), set[row] as usize == i)));
+            top.setSubmenu(Some(&options));
+            menu.addItem(&top);
+        }
         menu.addItem(&item("Turntable on the Desktop", ON_DESKTOP, set[DESKTOP] == 1));
         line();
         if let Some(running) = own {
