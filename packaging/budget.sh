@@ -20,7 +20,7 @@ once() {
   return "${PIPESTATUS[0]}"
 }
 # A busy moment of the build machine is not the app: over budget means twice in a row. Both measurements are printed.
-measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
+measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; { vmmap --summary "$pid"; sample "$pid" 10 1 -mayDie; } > "dist/over-$1.txt" 2>&1 || true; }; }
 # These machines have no graphics card of their own. There each of the 30 pictures a second costs the window server a lot,
 # however little turns, and on macOS 26 more than on 15. So the limit is two percent over what a bare dot takes.
 $desk dot 45 & pid=$!; sleep 5; once "a bare turning dot" 100 100 || true; wait $pid
