@@ -26,6 +26,12 @@ click() {
 }
 shot() { screencapture -x -o -l "$($desk window)" "dist/$1.png"; }
 shut() { osascript -e 'tell application "System Events" to tell process "tonearm" to click (first button of window "Tonearm" whose subrole is "AXCloseButton")' > /dev/null; sleep 2; }
+# opens the system's dialog for files; on a slow machine macOS gives up on the first one, and Tonearm says so
+ask() {
+  press "$1"; $desk dialog && return
+  grep -q "didn't open its dialog" ~/Library/Logs/Tonearm/log.txt; echo "ok   Tonearm goes on when macOS opens no dialog" | tee -a dist/checks.txt
+  osascript -e 'tell application "System Events" to key code 36'; sleep 2; press "$1"; $desk dialog
+}
 # slow machines take a moment; ten seconds is a hang
 quit() {
   osascript -e "tell application \"$app\" to quit"; sleep 1; for t in 2 3 4 5 6 7 8 9 10; do sleep 1; pgrep -x tonearm > /dev/null || { [ $t = 2 ] || echo "quitting took $t seconds"; return 0; }; done

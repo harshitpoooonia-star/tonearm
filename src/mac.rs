@@ -3,7 +3,7 @@
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_core_foundation::{CFData, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
@@ -279,9 +279,22 @@ impl Display {
             let [x0, y0, x1, y1] = r.map(|v| v as f64);
             l.setFrame(rect(x0, y0, x1 - x0, y1 - y0));
         }
-        lay(&self.lyric, &wall(p, self.at), LYRIC_SIZE);
+        lay(&self.lyric, &wall(p, self.view.frame().size.width, self.at), LYRIC_SIZE);
         lay(&self.tilt, &p.label, (LABEL_SIZE, LABEL_SIZE));
     }
+}
+
+/// Seen on a slow Mac: the system gives up on starting its dialog, and starts it the next time.
+fn no_dialog(mtm: MainThreadMarker) {
+    log("macOS didn't open its dialog for files");
+    sorry("macOS couldn't open its window for files.", "It often works the second time.", mtm);
+}
+
+fn sorry(what: &str, instead: &str, mtm: MainThreadMarker) {
+    let a = NSAlert::new(mtm);
+    a.setMessageText(&NSString::from_str(what));
+    a.setInformativeText(&NSString::from_str(instead));
+    a.runModal();
 }
 
 const TURN: &str = "transform.rotation.z";
@@ -1907,7 +1920,9 @@ impl Controller {
     /// Asks for a picture and hangs it on the wall.
     fn ask_for_photo(&self) {
         let mtm = self.mtm();
-        let ask = NSOpenPanel::openPanel(mtm);
+        // its own openPanel ends the app where macOS can't start the dialog
+        let ask: Option<Retained<NSOpenPanel>> = unsafe { msg_send![NSOpenPanel::class(), openPanel] };
+        let Some(ask) = ask else { return no_dialog(mtm) };
         ask.setMessage(Some(ns_string!("Choose a photo for the wall")));
         let kinds = NSImage::imageTypes();
         // its successor needs one more framework for the same list
@@ -1923,10 +1938,7 @@ impl Controller {
             }
             None => {
                 log("the photo can't be opened");
-                let a = NSAlert::new(mtm);
-                a.setMessageText(ns_string!("Tonearm can't open this picture."));
-                a.setInformativeText(ns_string!("Try another one, or save it as a JPEG first."));
-                a.runModal();
+                sorry("Tonearm can't open this picture.", "Try another one, or save it as a JPEG first.", mtm);
             }
         }
     }
@@ -1935,7 +1947,8 @@ impl Controller {
     fn save_tape(&self) {
         let mtm = self.mtm();
         let Some((tape, design)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.mine.tape.clone(), a.deck.set[DESIGN]))) else { return };
-        let ask = NSSavePanel::savePanel(mtm);
+        let ask: Option<Retained<NSSavePanel>> = unsafe { msg_send![NSSavePanel::class(), savePanel] };
+        let Some(ask) = ask else { return no_dialog(mtm) };
         ask.setMessage(Some(ns_string!("Save the mixtape as a picture")));
         ask.setNameFieldStringValue(&NSString::from_str(&tape.file()));
         if ask.runModal() != NSModalResponseOK {
@@ -1945,10 +1958,7 @@ impl Controller {
         let saved = ask.URL().zip(jpeg(&rgb, SHEET)).is_some_and(|(to, file)| file.writeToURL_atomically(&to, true));
         if !saved {
             log("the mixtape can't be saved as a picture");
-            let a = NSAlert::new(mtm);
-            a.setMessageText(ns_string!("Tonearm can't save the picture there."));
-            a.setInformativeText(ns_string!("Try another folder."));
-            a.runModal();
+            sorry("Tonearm can't save the picture there.", "Try another folder.", mtm);
         }
     }
 

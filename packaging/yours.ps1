@@ -25,9 +25,9 @@ if ($music) {
   Need ((Has 340) -and (Has 341)) 'both moments are on the back of the sleeve'
   Press 340; Start-Sleep 1
   Need ([bool]((Get-Content $out) -match '^seek \d')) 'and one click goes back to one'
-  Press 1181; Press 1115; Start-Sleep 2; Shot 'yours-suitcase' (App) # the marks and a plant beside another player
+  Press 61; Press 1181; Press 29; Press 1115; Start-Sleep 2; Shot 'yours-suitcase' (App) # the marks and a plant beside another player
   Need ((Saved Player) -eq '5') 'another player is on the desk with them'
-  Press 1110; Press 1180
+  Press 1110; Press 61; Press 1180
   Press 62; Press 63; Start-Sleep 1
 
   Press 40; Press 59; Start-Sleep 2; Shot 'yours-dark' (App); $dark = (Color 500 480).G

@@ -47,7 +47,7 @@ Need (Room) 'the small turntable stands on the desktop'
 # snow: it lies on the taskbar at once, lets clicks through, and the pointer sweeps it away
 function Snows { [W.U]::FindWindow('TonearmSnow', $any) -ne $none }
 Need (-not (Snows)) 'no snow until it is asked for'
-Tell 0x111 214 0; Start-Sleep 3; Need (Snows) 'the snow is there'; Shot 'snow'
+Tell 0x111 215 0; Start-Sleep 3; Need (Snows) 'the snow is there'; Shot 'snow'
 $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 function White { $i = New-Object Drawing.Bitmap 200, 3; [Drawing.Graphics]::FromImage($i).CopyFromScreen(($work.Left + $work.Width / 2 - 100), ($work.Bottom - 4), 0, 0, $i.Size); $n = 0; foreach ($x in 0..199) { $c = $i.GetPixel($x, 1); if ($c.R -gt 175 -and $c.G -gt 185 -and $c.B -gt 200) { $n++ } }; $i.Dispose(); $n }
 $before = White
@@ -55,6 +55,6 @@ foreach ($x in -160..160) { if ($x % 8 -eq 0) { [Windows.Forms.Cursor]::Position
 Start-Sleep 1; $after = White; Shot 'snow-swept'
 "white of 200: $before before, $after after" | Tee-Object dist\checks.txt -Append | Out-Host
 Need ($before -gt 150 -and $after -lt 60) 'the pointer sweeps it away'
-Tell 0x111 214 0; Start-Sleep 1; Need (-not (Snows)) 'and it is gone when switched off'
+Tell 0x111 215 0; Start-Sleep 1; Need (-not (Snows)) 'and it is gone when switched off'
 Quit-Tonearm; Stop-Process $player -ErrorAction SilentlyContinue
 if (Select-String -Quiet -Path "$folder\log.txt" -Pattern 'CRASH') { throw 'the log has a crash' }

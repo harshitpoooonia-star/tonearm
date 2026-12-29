@@ -40,7 +40,7 @@ pick Sleeve Brush; shot yours-brush
 pick Sleeve Hills; shot yours-hills
 need "the mixtape is saved" grep -q "Sunday morning" "$files/mixtape.txt"
 need "with both songs" is "$(grep -c "^song" "$files/mixtape.txt")" 2
-press "Save as Picture…"; $desk dialog; sleep 2
+ask "Save as Picture…"; sleep 2
 keys 'keystroke "g" using {command down, shift down}'; sleep 1; keys "keystroke \"$PWD/dist\""; keys 'key code 36'; sleep 1; screencapture -x dist/yours-dialog.png; keys 'key code 36'; sleep 4
 need "its picture is saved" test -s "dist/Sunday morning.jpg"
 need "in full size" is "$(sips -g pixelWidth "dist/Sunday morning.jpg" | awk '/pixelWidth/ { print $2 }')" 1600

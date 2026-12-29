@@ -150,18 +150,22 @@ pub fn moves(before: &Values, now: &Values) -> bool {
 /// For the room in the app's own window, which is always all of it.
 pub const WHOLE: Values = [0; ROWS.len()];
 
-/// Where the lettering hangs over this player, for a display with this `fit`: as high as it can be seen, and clear of the
-/// player. Where that leaves less than its place, it is smaller.
-pub fn wall(p: &Machine, (s, x, y): (f64, f64, f64)) -> Quad {
+/// Where the lettering hangs over this player, for a display this wide with this `fit`: as high as it can be seen, and clear
+/// of the player. Where that leaves less than its place, it is smaller.
+pub fn wall(p: &Machine, w: f64, (s, x, y): (f64, f64, f64)) -> Quad {
     let clear = p.lyric;
     // under the low ones the wall is free down to the arm
     let end = if tall(p) { clear[2].1 as f64 } else { p.crop[1] as f64 - 42.0 };
     let m = square_to_quad(&clear);
     let inside = |x: f64, y: f64| project(&invert(&m), x, y);
-    let (left, top) = inside((-x / s + 34.0).max(clear[0].0 as f64), (-y / s + 34.0).max(clear[0].1 as f64));
+    // 130: a column of desktop icons
+    let (left, top) = inside((-x / s + 130.0).max(clear[0].0 as f64), (-y / s + 34.0).max(clear[0].1 as f64));
+    // beside the horn and the suitcase's lid the wall goes on
+    let right = if clear[0].0 < 130.0 { 980.0 } else { clear[1].0 as f64 };
+    let right = inside(right.min((w - x) / s - 34.0), clear[0].1 as f64).0;
     let end = inside(clear[0].0 as f64, end).1;
-    let size = (end - top).min(1.0 - left).min(1.0);
-    let (left, top) = (left.max(0.5 - size / 2.0), top.min(end - size));
+    let size = (end - top).min(right - left).min(1.0);
+    let (left, top) = (left.max(0.5 - size / 2.0).min(right - size), top.min(end - size));
     [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| project(&m, left + u * size, top + v * size)).map(|p| (p.0 as f32, p.1 as f32))
 }
 
@@ -1114,7 +1118,7 @@ mod tests {
 
     #[test]
     fn every_view_shows_the_sleeve_the_turntable_and_the_words() {
-        for (w, h) in [(2560.0, 1440.0), (1440.0, 900.0), (1512.0, 982.0), (3440.0, 1440.0)] {
+        for (w, h) in [(2560.0, 1440.0), (1440.0, 900.0), (1512.0, 982.0), (3440.0, 1440.0), (1280.0, 960.0)] {
             for (view, player) in (0..3).flat_map(|v| (0..MACHINES.len()).map(move |p| (v, p))) {
                 let mut set = load(|_| None);
                 (set[FRAMING], set[PLAYER]) = (view, player as u8);
@@ -1123,14 +1127,16 @@ mod tests {
                     let (x, y) = (p.0 as f64 * at.0 + at.1, p.1 as f64 * at.0 + at.2);
                     (0.0..=w).contains(&x) && (0.0..=h).contains(&y)
                 };
-                let words = wall(p, at);
-                assert!(words.iter().chain(&p.record).chain(&SLEEVE).all(|p| on(*p)), "{w}x{h} view {view} player {player} {words:?}");
+                let words = wall(p, w, at);
+                // an old 4:3 display never had room for the sleeve's outer edge
+                assert!(words.iter().chain(&p.record).chain(SLEEVE.iter().filter(|_| w / h > 1.5)).all(|p| on(*p)), "{w}x{h} view {view} player {player} {words:?}");
                 assert!(words[2].1 < p.crop[1] as f32 + 11.0 && words[0].1 >= p.lyric[0].1 - 0.1, "player {player}: clear of the arm: {words:?}");
-                assert!(words[1].0 - words[0].0 > 0.8 * (p.lyric[1].0 - p.lyric[0].0), "player {player}: large enough: {words:?}");
+                assert!(words[0].0 as f64 * at.0 + at.1 >= 129.0 * at.0 && words[1].0 < 990.0_f32.max(p.lyric[1].0 + 0.1), "player {player}: beside the icons and the lid: {words:?}");
+                assert!(words[1].0 - words[0].0 > 0.7 * (p.lyric[1].0 - p.lyric[0].0), "player {player}: large enough: {words:?}");
             }
         }
         for p in MACHINES {
-            assert!(wall(p, fit(1440.0, 900.0, &load(|_| None))).iter().zip(&p.lyric).all(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < 0.1), "all of its place in the whole room");
+            assert!(wall(p, 1440.0, fit(1440.0, 900.0, &load(|_| None))).iter().zip(&p.lyric).all(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < if p.lyric[0].0 < 130.0 { 100.0 } else { 0.1 }), "all of its place in the whole room");
         }
     }
 }

@@ -322,7 +322,7 @@ impl Screen {
             d.spindle.SetOffsetX2(p.spindle[0] as f32)?;
             d.spindle.SetOffsetY2(p.spindle[1] as f32)?;
             d.tilt.SetEffect(&self.lay(&p.label, (LABEL_SIZE, LABEL_SIZE))?)?;
-            d.lyric.SetEffect(&self.lay(&wall(p, d.at), LYRIC_SIZE)?)
+            d.lyric.SetEffect(&self.lay(&wall(p, (d.area.right - d.area.left) as f64, d.at), LYRIC_SIZE)?)
         }
     }
 

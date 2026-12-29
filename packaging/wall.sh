@@ -9,7 +9,7 @@ keys() { osascript -e "tell application \"System Events\" to $1"; sleep 1; }
 start() { open $app; sleep 5; }
 words() { mkdir -p "$files"; printf 'words\t%s\n' "$1" > "$files/notes.txt"; }
 photo() { # by the dialog's own shortcut for typing a path
-  press "Choose a photo for the wall"; $desk dialog; sleep 2
+  ask "Choose a photo for the wall"; sleep 2
   keys 'keystroke "g" using {command down, shift down}'; sleep 1; keys "keystroke \"$PWD/tests/photo.jpg\""; keys 'key code 36'; sleep 1; [ -z "${1:-}" ] || screencapture -x "dist/$1.png"; keys 'key code 36'; sleep 2
 }
 defaults delete $id 2> /dev/null || true; defaults write $id Toured -bool true; defaults write $id Wall -int 1
@@ -30,7 +30,7 @@ shot wall-photo
 quit; start; shot wall-photo-again; press "Your Things"
 press "Take Down"
 need "the photo can be taken down" not test -e "$files/photo.rgb"
-press "Choose a photo for the wall"; $desk dialog; sleep 1; keys 'key code 53'
+ask "Choose a photo for the wall"; sleep 1; keys 'key code 53'
 need "and choosing none leaves the wall as it is" not test -e "$files/photo.rgb"
 photo
 

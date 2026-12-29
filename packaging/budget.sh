@@ -8,7 +8,8 @@ ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 defaults delete app.tonearm.desktop 2> /dev/null || true; defaults write app.tonearm.desktop Toured -bool true
 # macOS has its own things to do with an app that just opened; those settle first
-play() { open $app; sleep 5; target/release/examples/fake_player tests/covers/sun.png "$1" & player=$!; sleep 25; pid=$(pgrep -x tonearm); }
+rm -f dist/turn
+play() { open $app; sleep 5; target/release/examples/fake_player tests/covers/sun.png "$1" next=dist/turn & player=$!; sleep 25; pid=$(pgrep -x tonearm); }
 over=0
 # once WHAT LIMIT SERVER: the clock and the slider in an open window cost AppKit more than the whole room does
 once() {
@@ -34,10 +35,11 @@ wish reduceTransparency false; play 400
 shot main; measure window 0.2 $window
 press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2 $window
 shut; screencapture -x dist/playing.png; measure desktop 0.1 $turning
-# the player with the most to draw, with its lights that count
+# the player with the most to draw, with its lights that count, and a new song: the first may be over by now
+touch dist/turn
 open $app; sleep 2; press "Record Players"; press Club; press Close; $desk room 1532 1101; shut; sleep 3
 screencapture -x dist/playing-club.png; measure "desktop, Club" 0.1 $turning
-wait $player; sleep 6
+kill $player || true; target/release/examples/fake_player tests/covers/sun.png 0; sleep 6 # it says that the music has stopped
 # stopped, nothing may keep coming back; something of the system's own can still fall into one of the measurements
 rest() {
   r0=$(secs "$pid"); sleep 20; r1=$(secs "$pid")

@@ -81,7 +81,7 @@ fn main() {
             }
         }
         let words = letter(&cover, &r.ink, style, look.cutout);
-        let m = invert(&square_to_quad(&wall(p, at)));
+        let m = invert(&square_to_quad(&wall(p, screen.0, at)));
         for y in 0..H * 3 / 5 {
             for x in 0..W {
                 let (u, v) = project(&m, x as f64 + 0.5, y as f64 + 0.5);
