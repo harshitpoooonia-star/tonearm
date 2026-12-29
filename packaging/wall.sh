@@ -24,7 +24,7 @@ need "the lettering is saved" is "$(defaults read $id Lettering)" 2
 
 need "nothing to take down yet" not has "Take Down"
 photo wall-dialog
-need "the photo is kept as a copy" test -e "$files/photo.rgb"
+need "the photo is kept as a copy" there "$files/photo.rgb"
 need "and stands upright" is "$(od -An -tu4 -N8 "$files/photo.rgb" | xargs)" "800 533"
 shot wall-photo
 quit; start; shot wall-photo-again; press "Your Things"
