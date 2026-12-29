@@ -298,7 +298,12 @@ impl Stage for Screen {
     }
 
     fn lyric(&mut self, p: Option<&Picture>) {
-        let words = p.and_then(shared);
+        // macOS cuts off light that is brighter than its own opacity, and with it the glow of the neon
+        let words = p.and_then(|p| {
+            let mut bgra = p.bgra.clone();
+            bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c[3] = c[0].max(c[1]).max(c[2]).max(c[3]));
+            shared(&Picture { w: p.w, h: p.h, bgra })
+        });
         plainly(|| {
             for d in &self.displays {
                 let t = CATransition::new();
@@ -2224,7 +2229,7 @@ fn fill(v: &NSView, i: &Item) {
                 let looks = NSDictionary::<NSString, AnyObject>::from_slices(&keys, &[font.as_ref(), ink.as_ref(), centred.as_ref()]);
                 let title = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(&i.text), &looks) };
                 b.setAttributedTitle(&title);
-                b.setAccessibilityLabel(Some(&NSString::from_str(&i.text)));
+                b.setAccessibilityLabel(Some(&NSString::from_str(i.label())));
             }
             _ => {}
         }

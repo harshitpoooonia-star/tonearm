@@ -3,6 +3,7 @@
 . packaging/desk.sh
 secs() { ps -o time= -p "$1" | awk -F: '{ t = 0; for (i = 1; i <= NF; i++) t = t * 60 + $i; print t }'; }
 osascript -e 'tell application "System Events" to set visible of every process whose name is not "Finder" to false' || true
+caffeinate -du -w $$ & # nothing turns on a display that has gone to sleep
 ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 defaults delete app.tonearm.desktop 2> /dev/null || true; defaults write app.tonearm.desktop Toured -bool true
@@ -20,7 +21,7 @@ once() {
   return "${PIPESTATUS[0]}"
 }
 # A busy moment of the build machine is not the app: over budget means twice in a row. Both measurements are printed.
-measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
+measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; screencapture -x "dist/over-$1.png"; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
 # These machines have no graphics card of their own. There each of the 30 pictures a second costs the window server a lot,
 # however little turns, and on macOS 26 more than on 15. So the limit is two percent over what a bare dot takes.
 $desk dot 45 & pid=$!; sleep 5; once "a bare turning dot" 100 100 || true; wait $pid

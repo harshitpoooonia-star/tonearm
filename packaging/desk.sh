@@ -2,6 +2,7 @@
 set -eu
 app=/Applications/Tonearm.app
 desk=target/desk
+pkill -x tonearm && sleep 2 || true # a check that failed leaves it open
 [ -x $desk ] || swiftc -O -o $desk packaging/desk.swift
 ui() { osascript -e 'tell application "System Events" to tell process "tonearm" to tell window "Tonearm"' -e "$1" -e 'end tell'; }
 named() { echo "(first UI element whose (name is \"$1\" or description is \"$1\" or value is \"$1\"))"; }
@@ -15,7 +16,7 @@ press() { click "$(control "$1")"; }
 pick() { click "$(option "$1" "$2")"; }
 # a real click in the middle of it
 click() {
-  [ "$(ui "exists $1")" = true ] || { echo "the window has no \"$1\""; screencapture -x dist/missing.png || true; ui 'get {role, name, description} of UI elements'; exit 1; }
+  [ "$(ui "exists $1")" = true ] || { echo "the window has no \"$1\""; screencapture -x "dist/missing-$(basename "$0" .sh).png" || true; ui 'get {role, name, description} of UI elements'; exit 1; }
   # shellcheck disable=SC2046
   set -- $(ui "set e to $1
     set {x, y} to position of e
@@ -29,7 +30,7 @@ quit() { osascript -e "tell application \"$app\" to quit"; sleep 2; if pgrep -x 
 # need WHAT COMMAND...: says whether it holds, and stops if not
 need() {
   what=$1; shift
-  if "$@"; then echo "ok   $what"; else echo "FAIL $what"; screencapture -x dist/failed.png; cat ~/Library/Logs/Tonearm/log.txt; exit 1; fi | tee -a dist/checks.txt
+  if "$@"; then echo "ok   $what"; else echo "FAIL $what"; screencapture -x "dist/failed-$(basename "$0" .sh).png"; cat ~/Library/Logs/Tonearm/log.txt; exit 1; fi | tee -a dist/checks.txt
   return "${PIPESTATUS[0]}"
 }
 # sets a wish in Accessibility > Display; the build machines start with less transparency
