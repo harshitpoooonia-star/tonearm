@@ -21,7 +21,7 @@ once() {
   return "${PIPESTATUS[0]}"
 }
 # A busy moment of the build machine is not the app: over budget means twice in a row. Both measurements are printed.
-measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; screencapture -x "dist/over-$1.png"; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
+measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; screencapture -x "dist/over-$1.png"; { vmmap --summary "$pid"; sample "$pid" 10 1 -mayDie; } > "dist/over-$1.txt" 2>&1 || true; }; }
 # These machines have no graphics card of their own. There each of the 30 pictures a second costs the window server a lot,
 # however little turns, and on macOS 26 more than on 15. So the limit is two percent over what a bare dot takes.
 $desk dot 45 & pid=$!; sleep 5; once "a bare turning dot" 100 100 || true; wait $pid
@@ -34,9 +34,14 @@ shot main; measure window 0.2 $turning
 press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2 $turning
 shut; screencapture -x dist/playing.png; measure desktop 0.1 $turning
 wait $player; sleep 6
-r0=$(secs "$pid"); sleep 20; r1=$(secs "$pid")
+# stopped, nothing may keep coming back; something of the system's own can still fall into one of the measurements
+rest() {
+  r0=$(secs "$pid"); sleep 20; r1=$(secs "$pid")
+  awk -v r="$r0" -v s="$r1" 'BEGIN { printf "CPU while stopped %.2fs\n", s - r; exit (s - r > 0.02) }' | tee -a dist/budget.txt
+  return "${PIPESTATUS[0]}"
+}
+rest || rest || { over=1; sample "$pid" 20 -mayDie > dist/over-stopped.txt 2>&1 || true; }
 screencapture -x dist/stopped.png
 quit
 cat ~/Library/Logs/Tonearm/log.txt; if grep -q CRASH ~/Library/Logs/Tonearm/log.txt; then exit 1; fi
-awk -v r="$r0" -v s="$r1" 'BEGIN { printf "CPU while stopped %.2fs\n", s - r; exit (s - r > 0.02) }' | tee -a dist/budget.txt
-[ "${PIPESTATUS[0]}" = 0 ] && [ $over = 0 ] || { echo "over budget"; exit 1; }
+[ $over = 0 ] || { echo "over budget"; exit 1; }
