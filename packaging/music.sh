@@ -23,6 +23,7 @@ set artist of t to \"Somebody\"
 set data of artwork 1 of t to (read (POSIX file \"$PWD/tests/covers/sun.png\") as picture)
 play t"
 osascript -e 'tell application "System Events" to set visible of process "Music" to false' || true
+rm -f "$HOME/Library/Application Support/Tonearm/notes.txt" # with moments of the other checks
 sleep 3; defaults write app.tonearm.desktop Toured -bool true; defaults write app.tonearm.desktop Desktop -int 1
 $desk display 1280 800; open --env TONEARM_HURRY=44 $app; sleep 10
 screencapture -x dist/music.png; shot music-window
