@@ -4,6 +4,7 @@
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $files = "$env:LOCALAPPDATA\Tonearm"; $out = "$PWD\dist\yours-player.txt"; $next = "$PWD\dist\next.txt"; $picture = "$PWD\dist\mixtape.jpg"
 function Kept($file, $what) { foreach ($i in 1..10) { if ((Test-Path $file) -and (Select-String -Quiet -Path $file -Pattern $what)) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
+function Gone($id) { foreach ($i in 1..20) { if (-not (Has $id)) { return $true }; Start-Sleep -Milliseconds 500 }; $false } # the page draws anew slowly on a slow machine
 function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 2 }
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
 Remove-Item "$files\notes.txt", "$files\mixtape.txt", $next, $picture -ErrorAction SilentlyContinue
@@ -48,7 +49,7 @@ if ($music) {
   Need ((Test-Path $picture) -and (Get-Item $picture).Length -gt 100000) 'its picture is saved'
   $i = [Drawing.Image]::FromFile($picture); $w = $i.Width; $i.Dispose(); Need ($w -eq 1600) 'in full size'
   Press 381; Need ([bool]((Get-Content "$files\mixtape.txt")[2] -match 'Second Pressing')) 'a song moves up'
-  Press 360; Need (-not (Has 361)) 'and comes off'
+  Press 360; Need (Gone 361) 'and comes off'
   Press 67; Need (Test-Path "$files\mixtape.txt") 'starting over asks once more'
   Press 67; Need (-not (Test-Path "$files\mixtape.txt")) 'and then the tape is empty'
 } else { '::warning::NOT CHECKED with music: this Windows shows no player to any app' | Out-Host }
