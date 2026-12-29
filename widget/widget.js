@@ -1,5 +1,5 @@
 // Tonearm on the iPhone's Home Screen. The rooms are Tonearm's own pictures, baked by pictures.py; the arm crosses the record over one side of 22 minutes.
-const PICTURES = "https://raw.githubusercontent.com/harshitpoooonia-star/tonearm/0000000000000000000000000000000000000000/widget/pictures/";
+const PICTURES = "https://raw.githubusercontent.com/harshitpoooonia-star/tonearm/8298f495c58104d9f5da9b0634abdbdc05447c39/widget/pictures/";
 const FULL = { maxWidth: "infinity", maxHeight: "infinity" };
 const box = (x, y, w, h, ...kids) => ZStack({ align: "topLeading", width: w, height: h, frameAlign: "topLeading", offset: { x, y } }, kids);
 const DAY = 86400000;
@@ -190,7 +190,7 @@ widget = {
     if (f === "medium") {
       const [k, y] = PLAYERS[player][2], z = h / 162 * k, wide = 342 * z;
       return root([box(0, 0, w, h, Rectangle({ width: w, height: h, fill: GROUND })), room(ctx, "tall", w - wide, -y * z, z), shade(w - wide - 1, 0, 90, h, "leading", "trailing", [GROUND, "#17110D00"]),
-        box(20, 20, 128, 76, g ? VStack({ align: "leading", spacing: 7, width: 128 }, t(g.title, 20, "semibold", { privacy: true, lineLimit: 2, minScale: 0.75 }), t15(g.artist, { privacy: true, lineLimit: 1 })) : VStack({ align: "leading", spacing: 4, width: 128 }, time(28, 128), t(title || PLAYERS[player][0], 15, "regular", { color: GRAY }))),
+        box(20, 20, 128, 76, g && !n.on ? VStack({ align: "leading", spacing: 7, width: 128 }, t(g.title, 20, "semibold", { privacy: true, lineLimit: 2, minScale: 0.75 }), t15(g.artist, { privacy: true, lineLimit: 1 })) : VStack({ align: "leading", spacing: 4, width: 128 }, time(28, 128), t15(g?.title ?? (title || PLAYERS[player][0]), g ? { privacy: true } : {}))),
         box(16, h - 56, 88, 40, HStack({ spacing: 8 }, main({ width: 40 }), round("player", "vinyl-record", "Record player: " + PLAYERS[player][0])))]);
     }
     if (f === "extraLarge") {
