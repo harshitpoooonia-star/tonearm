@@ -2,7 +2,8 @@
 set -eu
 app=/Applications/Tonearm.app
 desk=target/desk
-pkill -x tonearm && sleep 2 || true # a check that failed leaves it open
+pkill -x tonearm && sleep 2 || true # a check that failed leaves it open, and its music, which would later say that it stops
+pkill -x fake_player || true
 [ -x $desk ] || swiftc -O -o $desk packaging/desk.swift
 ui() { osascript -e 'tell application "System Events" to tell process "tonearm" to tell window "Tonearm"' -e "$1" -e 'end tell'; }
 named() { echo "(first UI element whose (name is \"$1\" or description is \"$1\" or value is \"$1\"))"; }
