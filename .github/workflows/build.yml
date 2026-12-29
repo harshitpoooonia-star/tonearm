@@ -17,13 +17,17 @@ jobs:
       - run: rustup target add x86_64-pc-windows-msvc
       - run: cargo test --release --target x86_64-pc-windows-msvc
       - run: cargo build --release --target x86_64-pc-windows-msvc --bin tonearm --example fake_player --example seed
+        if: ${{ !cancelled() }}
       - run: mkdir dist; copy target\x86_64-pc-windows-msvc\release\tonearm.exe dist\Tonearm.exe
+        if: ${{ !cancelled() }}
       - run: if (Select-String -Quiet -Path dist\Tonearm.exe -Pattern 'VCRUNTIME|api-ms-win-crt') { throw 'needs a runtime that a clean Windows may not have' }
       - run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress | Out-Null }
           & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
+        if: ${{ !cancelled() }}
       - run: packaging\tour.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\mine.ps1
         if: ${{ !cancelled() }} # one failed check shouldn't hide the others
       - run: packaging\wall.ps1
@@ -53,7 +57,9 @@ jobs:
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version; xcrun --show-sdk-version # with an older SDK, macOS 26 shows the old controls
       - run: cargo test --release
       - run: cargo build --release --example fake_player --example seed
+        if: ${{ !cancelled() }}
       - run: packaging/mac.sh
+        if: ${{ !cancelled() }}
       - run: codesign --verify --deep --strict --verbose=2 dist/Tonearm.app; lipo -archs dist/Tonearm.app/Contents/MacOS/tonearm; otool -L dist/Tonearm.app/Contents/MacOS/tonearm | head -20
       - run: packaging/gate.sh
         timeout-minutes: 3

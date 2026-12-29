@@ -123,11 +123,12 @@ pub fn check_letters(draw: impl Fn(&str, &str, f64, u8) -> Option<Vec<u8>>) {
         let (a, b) = (shape(a), shape(b));
         assert!(a.iter().any(|v| *v > 60) && a != b && a != missing && b != missing, "{name}");
     }
-    // Arabic and Hebrew run from the right: the long letter that comes first stands on the right.
+    // Arabic and Hebrew run from the right: the long word comes first and stands on the right, so the gap is left of the middle.
     for line in ["שששש ווו", "سسسس ااا"] {
         let px = draw(line, "", 60.0, 0).expect("drawn");
-        let side = |from: usize, to: usize| (0..h).flat_map(|y| &px[y * w + from..y * w + to]).map(|v| *v as u32).sum::<u32>();
-        assert!(side(w / 2, w) > side(0, w / 2), "{line}");
+        let inked: Vec<usize> = (0..w).filter(|x| (0..h).any(|y| px[y * w + x] > 60)).collect();
+        let gap = inked.windows(2).max_by_key(|p| p[1] - p[0]).expect("two words");
+        assert!(gap[1] - gap[0] > 5 && gap[0] + gap[1] < w - 10, "{line}: from {} to {}, the gap at {gap:?}", inked[0], inked[inked.len() - 1]);
     }
 }
 
