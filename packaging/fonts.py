@@ -27,7 +27,7 @@ for weight in ["Regular", "SemiBold"]:
 
 # In the order of `Sym` in src/pages.rs. A star takes the outline, bold: the filled ones are boxes.
 SYMBOLS = """play pause rewind fast-forward lamp image-square desktop gear-six x* minus* caret-left* caret-right* check*
-vinyl-record note-pencil heart hourglass-medium sun-horizon moon-stars quotes book-open calendar-blank clock arrow-counter-clockwise*
+vinyl-record note-pencil bookmark-simple hourglass-medium sun-horizon moon-stars quotes book-open calendar-blank clock arrow-counter-clockwise*
 music-notes microphone-stage speaker-high trash plus* armchair text-t* shuffle* repeat* cassette-tape caret-up*""".split()
 fonts = {s: TTFont(f"{phosphor}/src/{s}/Phosphor-{s.title()}.ttf") for s in ["fill", "bold"]}
 codes = {s: {i["properties"]["name"].split(",")[0]: i["properties"]["code"] for i in json.load(open(f"{phosphor}/src/{s}/selection.json"))["icons"]} for s in fonts}

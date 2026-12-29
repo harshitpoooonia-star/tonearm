@@ -2308,7 +2308,7 @@ mod tests {
     #[test]
     fn the_system_has_every_symbol() {
         use Sym::*;
-        for s in [Play, Pause, Previous, Next, Lamp, Rooms, Desktop, Settings, Close, Minimize, Back, Forward, Check, Record, Write, Heart, Timer, Horizon, Moon, Quote, Book, Calendar, Clock, Reset, Music, Microphone, Speaker, Trash, Plus, Chair, Text, Shuffle, Repeat] {
+        for s in [Play, Pause, Previous, Next, Lamp, Rooms, Desktop, Settings, Close, Minimize, Back, Forward, Check, Record, Write, Bookmark, Timer, Horizon, Moon, Quote, Book, Calendar, Clock, Reset, Music, Microphone, Speaker, Trash, Plus, Chair, Text, Shuffle, Repeat] {
             assert!(super::symbol(s, "", 15.0).is_some(), "{}", s.sf());
         }
     }

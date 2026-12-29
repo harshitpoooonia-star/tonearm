@@ -101,7 +101,7 @@ impl Kind {
 #[repr(u8)]
 pub enum Sym {
     Play, Pause, Previous, Next, Lamp, Rooms, Desktop, Settings, Close, Minimize, Back, Forward, Check, Record, Write,
-    Heart, Timer, Horizon, Moon, Quote, Book, Calendar, Clock, Reset, Music, Microphone, Speaker, Trash, Plus, Chair,
+    Bookmark, Timer, Horizon, Moon, Quote, Book, Calendar, Clock, Reset, Music, Microphone, Speaker, Trash, Plus, Chair,
     Text, Shuffle, Repeat, Tape, Up,
 }
 
@@ -115,7 +115,7 @@ impl Sym {
     pub fn sf(self) -> &'static str {
         const NAMES: [&str; 35] = [
             "play.fill", "pause.fill", "backward.fill", "forward.fill", "lamp.table.fill", "photo", "desktopcomputer", "gearshape", "xmark", "minus",
-            "chevron.left", "chevron.right", "checkmark", "opticaldisc", "square.and.pencil", "heart.fill", "timer", "sun.and.horizon.fill", "moon.stars.fill",
+            "chevron.left", "chevron.right", "checkmark", "opticaldisc", "square.and.pencil", "bookmark.fill", "timer", "sun.and.horizon.fill", "moon.stars.fill",
             "quote.opening", "book.fill", "calendar", "clock.fill", "arrow.counterclockwise", "music.note", "music.mic", "speaker.wave.2.fill", "trash", "plus",
             "sofa.fill", "textformat", "shuffle", "repeat", "recordingtape", "chevron.up",
         ];
@@ -476,7 +476,7 @@ fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
     (s.live, s.name) = (known && !deep, "Position in the track");
     l.say(Kind::Time, [x + 510, 621, 48, 16], time(t.length));
     let marked = f.mine.line_at(t, f.at).is_some();
-    l.symbol(MARK, Sym::Heart, [x + 572, 611, 36, 36], "Mark This Moment", marked).live = known && (marked || f.mine.lines(t).len() < mine::LINES);
+    l.symbol(MARK, Sym::Bookmark, [x + 572, 611, 36, 36], "Mark This Moment", marked).live = known && (marked || f.mine.lines(t).len() < mine::LINES);
     l.symbol(if p == Page::Sleeve { NOW } else { SLEEVE }, Sym::Write, [x + 610, 611, 36, 36], "Sleeve Notes", p == Page::Sleeve || f.mine.has_note(t)).live = mine::record(t).is_some();
     l.symbol(LAMP_SWITCH, Sym::Lamp, [x + 648, 611, 36, 36], "Lamp", f.set[LAMP_ON] == 1);
 }
