@@ -89,7 +89,7 @@ function Color($x, $y) {
 }
 # a control in the window, by its command in pages.rs
 function Control($id) {
-  $c = [W.U]::GetDlgItem((App), 3000 + $id)
+  foreach ($n in 1..20) { $c = [W.U]::GetDlgItem((App), 3000 + $id); if ($c -ne $none) { break }; Start-Sleep -Milliseconds 500 } # a page opens slowly on a slow machine
   if ($c -eq $none) { Shot 'missing'; throw "the window has no control $id" }
   $c
 }

@@ -73,13 +73,13 @@ jobs:
         timeout-minutes: 6
       - run: packaging/wall.sh
         if: ${{ !cancelled() }}
-        timeout-minutes: 5
+        timeout-minutes: 12
       - run: packaging/crate.sh
         if: ${{ !cancelled() }}
         timeout-minutes: 5
       - run: packaging/yours.sh
         if: ${{ !cancelled() }}
-        timeout-minutes: 6
+        timeout-minutes: 14
       - run: packaging/wishes.sh
         if: ${{ !cancelled() }}
         timeout-minutes: 4

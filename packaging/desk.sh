@@ -34,7 +34,8 @@ ask() {
     [ "$(grep -c "didn't open its dialog" ~/Library/Logs/Tonearm/log.txt)" -ge $t ] || return 1
     echo "ok   Tonearm goes on when macOS opens no dialog" | tee -a dist/checks.txt
     osascript -e 'tell application "System Events" to key code 36'
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 2; has "$1" 2> /dev/null && break; done # scripts see no window for a while after it
+    sample tonearm 2 -mayDie > "dist/over-dialog-$t.txt" 2>&1 || true # the message can hang on the same service of macOS, for minutes
+    for _ in $(seq 60); do sleep 2; has "$1" 2> /dev/null && break; done
   done
   false
 }
