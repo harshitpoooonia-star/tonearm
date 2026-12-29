@@ -24,8 +24,14 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress | Out-Null }
           & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
       - run: packaging\tour.ps1
+      - run: packaging\mine.ps1
+        if: ${{ !cancelled() }} # one failed check shouldn't hide the others
+      - run: packaging\wishes.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\survive.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\budget.ps1
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: dist }
@@ -33,11 +39,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-15-intel]
+        os: [macos-15, macos-26, macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version; xcrun --show-sdk-version # with an older SDK, macOS 26 shows the old controls
       - run: cargo test --release
       - run: cargo build --release --example fake_player
       - run: packaging/mac.sh
@@ -45,12 +52,20 @@ jobs:
       - run: packaging/gate.sh
         timeout-minutes: 3
       - run: packaging/tour.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
+      - run: packaging/mine.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+      - run: packaging/wishes.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
       - run: packaging/budget.sh
-        timeout-minutes: 8
+        if: ${{ !cancelled() }}
+        timeout-minutes: 14
       - run: packaging/music.sh
         timeout-minutes: 10
-        if: matrix.os == 'macos-15' # knows where that system's dialogs appear
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }} # knows where that system's dialogs appear
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: "dist/*.*" }

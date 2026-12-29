@@ -3,9 +3,6 @@
 & "$PSScriptRoot\clear.ps1"
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $NEXT = 24; $SKIP = 26; $NIGHT = 1000; $MORNING = 1001; $DESKTOP = 206; $LOGIN = 7
-# Windows on ARM translates the program at its very first start, which has taken from 5 to over 8 seconds there
-function Open-Tonearm { $script:app = Start-Process dist\Tonearm.exe -PassThru; foreach ($i in 1..30) { if ((App) -ne $none) { break }; Start-Sleep 1 }; Start-Sleep 5; & "$PSScriptRoot\clear.ps1" }
-function Quit-Tonearm { Tell 0x111 8 0; if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' } }
 
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue
 Open-Tonearm
@@ -33,8 +30,9 @@ Need ((Has 1) -and -not (Has $NEXT)) 'the introduction ends in the main window'
 Need (-not (Room)) 'after the introduction the desktop is still untouched'
 Shot 'main-silent' (App)
 Press 17; Start-Sleep 1; Shot 'settings' (App); Press 18; Start-Sleep 1
-Press $DESKTOP; Start-Sleep 3
-Need (Room) 'ticking the box puts the turntable on the desktop'
+foreach ($p in @(21, 'rooms'), @(40, 'listen'), @(42, 'diary')) { if (Has $p[0]) { Press $p[0]; Start-Sleep 1; Shot $p[1] (App); Press 18; Start-Sleep 1 } }
+Press 6; Start-Sleep 3
+Need (Room) 'the button at the top puts the turntable on the desktop'
 CloseApp; Start-Sleep 2; Shot 'desktop'
 Need ((Running) -eq 1 -and (Room)) 'closing the window keeps Tonearm and the turntable'
 Tell 0x111 5 0; Need ((App) -ne $none) 'the tray icon opens the window again'
@@ -53,6 +51,8 @@ Set-ItemProperty $key Scene '2'; Set-ItemProperty $key Place '0'
 Open-Tonearm
 Need ((Has $NEXT) -and -not (Room)) 'after an update from 0.4 the introduction shows, and the desktop is free'
 Press $SKIP; Start-Sleep 2; Shot 'updated-from-0.4' (App)
-Need ((Has 1) -and (Checked 1002) -and -not (Room)) 'skipping it keeps the room that was picked in 0.4'
+Need ((Has 1) -and -not (Room)) 'skipping it opens the main window'
+Press 21; Start-Sleep 1; Shot 'rooms-bar' (App)
+Need ((Checked 1002) -and -not (Room)) 'skipping it keeps the room that was picked in 0.4'
 Quit-Tonearm
 if (Select-String -Quiet -Path "$env:LOCALAPPDATA\Tonearm\log.txt" -Pattern 'CRASH') { throw 'the log has a crash' }

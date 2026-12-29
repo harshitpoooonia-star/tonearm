@@ -42,8 +42,11 @@ To remove Tonearm, quit it and drag it from Applications to the Trash.
 Tonearm always opens as a window. The first time, a short introduction shows what it can do on made-up records, asks what it
 needs to ask and lets you pick a room. You can skip it, and see it again from Settings.
 
-After that the window has the turntable, what is playing, the controls, the rooms and the settings. Close it and Tonearm stays
-by the clock (Windows) or in the menu bar (Mac), where you can also play, skip, open the window and quit.
+After that the room fills the window, and what you need floats on it as glass: the player at the bottom, the rooms and the
+settings at the top right. On macOS 26 that is Apple's own Liquid Glass. Older Macs and Windows get glass that Tonearm draws
+from the room behind it. If your system is set to less transparency or more contrast, the glass turns solid and gets clear edges.
+Close it and Tonearm stays by the clock (Windows) or in the menu bar (Mac), where you can also play, skip, open the window
+and quit.
 
 Both of these are off until you switch them on:
 
@@ -52,7 +55,7 @@ Both of these are off until you switch them on:
 
 ![Tonearm's window](docs/window.jpg)
 
-**Something wrong?** Click Open log folder in Settings and send `log.txt`. It holds no track names.
+**Something wrong?** Click Open Log Folder in Settings and send `log.txt`. It holds no track names.
 
 ## What it does
 
@@ -63,6 +66,14 @@ Both of these are off until you switch them on:
   the track jumps to that moment.
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
 - **Synced lyrics on the wall**, if you turn them on in Settings.
+- **Sleeve notes.** Turn the sleeve over and write on the back. The note is there again whenever that record plays.
+- **Loved records.** Their sleeves show the wear of being taken out often, and no two wear alike.
+- **One side.** Set aside 22 minutes, for reading or for nothing. The arm crosses the record once, the music stops with
+  the song, and you can turn the record over.
+- **Winding down.** Half an hour in which the room goes dark, and then the music stops.
+- **A room that follows your day**, from the first light to the last, if you like. By your computer's clock.
+- **Your own words on the wall**, or a quiet question for each song.
+- **A listening diary, off by default.** What you played on a day, and a line about it.
 - **Works with** any Windows player that shows up in the system media controls, and with Spotify and Apple Music on the Mac.
 
 | On macOS | On Windows |
@@ -71,7 +82,11 @@ Both of these are off until you switch them on:
 
 ## Privacy
 
-No account needed and no telemetry. It goes online only for:
+No account needed and no telemetry. Sleeve notes, your words and the diary stay in two files on your computer
+(`%LOCALAPPDATA%\Tonearm` or `~/Library/Application Support/Tonearm`). The diary is off until you switch it on, nothing you
+play is written down while it is off, and switching it off offers to delete what it has. The notes carry no names of records.
+
+Tonearm goes online only for:
 
 - **Covers on the Mac:** Spotify's own link or, when the Music app has no picture, a search of Apple's catalogue by artist and title.
 - **Lyrics, off by default:** artist, title and length go to [lrclib.net](https://lrclib.net), unless the Mac's Music app has
@@ -110,14 +125,20 @@ the arm is parked or the desktop is covered it does not wake at all. `cargo run 
 `-- lyrics`) measures the shared core on Linux: about 1 s of CPU per track, 0.45% of one core, with or without lyrics.
 Peak memory there is about 71 MB, over the 60 MB goal.
 
-Measured by CI on build machines with a small display and a test track playing:
+Measured by CI on build machines with a small display and a test track playing, added to what the system uses anyway:
 
 | | App CPU, on the desktop | App CPU, window open | Compositor CPU | Memory |
 |---|---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | 0.04% | 0.04 to 0.07% | up to 0.46% | 12 to 22 MB |
-| macOS 26, Apple silicon | 0.04 to 0.07% | 0.14 to 0.21% | up to 0.83% | 45 to 47 MB |
-| macOS 15, Apple silicon | 0.06% | 0.12 to 0.18% | up to 0.37% | 36 to 40 MB |
-| macOS 15, Intel | 0.03 to 0.05% | 0.08 to 0.16% | up to 0.35% | 34 to 37 MB |
+| Windows Server 2025 (the Windows 11 desktop) | 0.03 to 0.05% | 0.04 to 0.17% | up to 0.5% | 14 to 21 MB |
+| Windows 11, ARM, no graphics card | 0.08 to 0.14% | 0.10 to 0.26% | up to 2.7% | 31 to 36 MB |
+| macOS 26, Apple silicon | 0.08 to 0.09% | 0.16 to 0.24% | up to 5.1% | 45 to 47 MB |
+| macOS 26, Intel | 0.04 to 0.05% | 0.13 to 0.29% | up to 3.6% | 38 to 40 MB |
+| macOS 15, Apple silicon | 0.04 to 0.08% | 0.11 to 0.18% | up to 2.5% | 43 to 47 MB |
+| macOS 15, Intel | 0.04 to 0.05% | 0.10 to 0.26% | up to 2.3% | 40 to 42 MB |
+
+The Macs' compositor numbers are for a turning record on machines without a real graphics card, where a small dot turning
+alone already costs 1.3 to 2.5%. While the record stands still, as with Reduce Motion, it is up to 1%. Nobody has measured
+a real Mac or PC yet.
 
 ## For developers
 
@@ -127,8 +148,11 @@ Measured by CI on build machines with a small display and a test track playing:
 | `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
 | `src/deck.rs` | When to wake, tested with a fake player |
 | `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
+| `src/glass.rs`, `src/face.rs`, `src/letters.rs` | The glass, the controls and the lettering that Tonearm draws itself |
+| `src/mine.rs`, `src/panels.rs` | Sleeve notes, loved records, words for the wall and the diary; their pages |
+| `src/side.rs`, `src/wear.rs` | Time set aside for music; how a sleeve ages |
 | `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |
-| `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and five commands |
+| `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and a few commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
 | `src/win.rs`, `src/mac.rs` | The two native apps |
 | `src/log.rs` | The log file |
@@ -142,7 +166,9 @@ Measured by CI on build machines with a small display and a test track playing:
     packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
-CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the needle's path, plays a track in the real Music app on the Mac,
-and fails when two measurements in a row are above 0.1% app CPU (0.2% on the Mac with the window open), 1% added compositor
-CPU or 60 MB. The Windows 11 machine
-is an ARM one that translates the program and has no graphics card, so its CPU limits are twice that.
+CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the
+needle's path, plays a track in the real Music app on the Mac, and fails when two measurements in a row are above 60 MB,
+0.1% app CPU (0.2% on the Mac with the window open) or 1% added compositor CPU. Two machines without a graphics card have
+higher limits: the Windows 11 one is an ARM machine that translates the program, with 0.2% and 2%, or 3% while two records
+turn at once, and a Mac's window server may use 2% more than it takes for a bare turning dot,
+or 3% with the window open.

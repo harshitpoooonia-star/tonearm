@@ -25,19 +25,19 @@ $over = $false
 # Windows on ARM translates this x64 program, and that machine draws without a graphics card. Its limits are twice as high.
 $slow = if ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64' -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 2 } else { 1 }
 # A busy moment of the build machine is not the app: over budget means twice in a row. Both measurements are printed.
-function Measure-Tonearm($what, $again = $true) {
+function Measure-Tonearm($what, $limit = $slow, $again = $true) {
   $a = Cpu $app; $d = Cpu $dwm; Start-Sleep 30
   $cpu = ((Cpu $app) - $a) / 30 / $cores * 100
   $sys = (((Cpu $dwm) - $d) / 30 - $idle / 20) / $cores * 100
   $mb = $app.PrivateMemorySize64 / 1MB
   "{0}: app CPU {1:n3}%  compositor +{2:n3}%  private memory {3:n1} MB" -f $what, $cpu, $sys, $mb | Tee-Object dist\budget.txt -Append | Out-Host
-  if ($cpu -gt 0.1 * $slow -or $sys -gt 1 * $slow -or $mb -gt 60) {
-    if ($again) { Measure-Tonearm "$what, again" $false } else { $script:over = $true }
+  if ($cpu -gt 0.1 * $slow -or $sys -gt $limit -or $mb -gt 60) {
+    if ($again) { Measure-Tonearm "$what, again" $limit $false } else { $script:over = $true }
   }
 }
 Measure-Tonearm 'window'
 ClickRoom 1300 1000; ClickRoom 1412 1062; Press 1 # the record, late on the needle's path, the Play or Pause button
-Press 206; Start-Sleep 2; Measure-Tonearm 'window and desktop'
+Press 6; Start-Sleep 2; Measure-Tonearm 'window and desktop' $(if ($slow -eq 2) { 3 } else { 1 }) # two records turn at once
 CloseApp; & "$PSScriptRoot\clear.ps1"; Shot 'playing'
 Measure-Tonearm 'desktop'
 # the build machine's own notice about its paging file likes to sit on the record

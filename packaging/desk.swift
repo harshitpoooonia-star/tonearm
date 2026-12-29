@@ -19,11 +19,29 @@ case "click": click(v[0], v[1])
 case "desktop": // a place of the 2880 x 1800 room on the desktop
     let b = CGDisplayBounds(CGMainDisplayID()), s = max(b.width / 2880, b.height / 1800)
     click(v[0] * s + (b.width - 2880 * s) / 2, v[1] * s + (b.height - 1800 * s) / 2)
-case "room": // the same in Tonearm's window, where the room is 680 x 425 points below the title bar
-    let w = window!.at, s = 680.0 / 2880
-    click(w.minX + v[0] * s, w.maxY - 560 + v[1] * s)
+case "room": // the same in Tonearm's window, which the room fills
+    let w = window!.at, s = w.width / 2880
+    click(w.minX + v[0] * s, w.minY + v[1] * s)
+case "display": // at least so many points, the smallest there is
+    let modes = (CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as! [CGDisplayMode]).sorted { $0.width * $0.height < $1.width * $1.height }
+    print("display modes", modes.map { "\($0.width)x\($0.height)" })
+    if let m = modes.first(where: { Double($0.width) >= v[0] && Double($0.height) >= v[1] }) {
+        var c: CGDisplayConfigRef?
+        CGBeginDisplayConfiguration(&c); CGConfigureDisplayWithDisplayMode(c, CGMainDisplayID(), m, nil)
+        print("now \(m.width)x\(m.height)", CGCompleteDisplayConfiguration(c, .forSession) == .success)
+    }
 case "window": print(window.map { "\($0.id)" } ?? "")
 case "on-desktop": print(ours.contains { $0.layer < 0 } ? "yes" : "no")
+case "dot": // a small picture turning like the record, for so many seconds: what the system takes for that alone
+    _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
+    let w = NSWindow(contentRect: CGRect(x: 200, y: 200, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
+    w.contentView!.wantsLayer = true
+    let dot = CALayer(), turn = CABasicAnimation(keyPath: "transform.rotation.z")
+    dot.frame = CGRect(x: 60, y: 60, width: 80, height: 80); dot.contents = NSImage(contentsOfFile: "tests/covers/sun.png")
+    turn.toValue = Double.pi * 2; turn.duration = 1.8; turn.repeatCount = .infinity
+    turn.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+    w.contentView!.layer!.addSublayer(dot); dot.add(turn, forKey: nil)
+    w.orderFrontRegardless(); RunLoop.main.run(until: Date(timeIntervalSinceNow: v[0]))
 case "allow": // the button on the right of macOS's question about permission
     for _ in 0..<45 {
         if let w = windows().first(where: { $0.owner == "UserNotificationCenter" }) {
