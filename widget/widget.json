@@ -1,8 +1,8 @@
 {
- "skill": "f578aba9.d0d949e7",
+ "skill": "f578aba9.061eb394",
  "harness": "1.1",
  "name": "Tonearm",
- "prompt": "I need only the widget: the largest widget possible, same quality as the Tonearm Mac app, its real rooms and all its record players, same features, access to both Spotify and Apple Music on my iPhone. It keeps Tonearm's One Side, where the arm crosses the record once while I listen",
+ "prompt": "I need only the widget: the largest widget possible, same quality as the Tonearm Mac app, its real rooms and all its record players, same features, access to both Spotify and Apple Music on my iPhone. It keeps Tonearm's One Side, where the arm crosses the record once while I listen, and I can read the lyrics of the song in the widget",
  "look": {
   "level": 3,
   "use": "personal",
@@ -18,7 +18,8 @@
   "api.listenbrainz.org",
   "itunes.apple.com",
   "is1-ssl.mzstatic.com",
-  "music.apple.com"
+  "music.apple.com",
+  "lrclib.net"
  ],
  "location": false,
  "settings": [],

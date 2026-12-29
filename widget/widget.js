@@ -65,6 +65,33 @@ const match = (results, g) => {
   const hits = (Array.isArray(results) ? results : []).filter(r => plain(r.trackName) === plain(g.title) && by(r.artistName) === by(g.artist));
   return hits.find(r => plain(r.collectionName) === plain(g.album)) ?? hits[0];
 };
+/** The lines of lrclib.net's answer as [start, end, words] in seconds; without times both are null. */
+const linesOf = (a, length) => {
+  const timed = String(a?.syncedLyrics ?? "").split("\n").flatMap(row => {
+    const stamps = [...row.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)], words = row.replace(/^\s*(\[[^\]]*\]\s*)+/, "").trim();
+    return stamps.map(([, m, sec]) => [m * 60 + +sec, words]);
+  }).sort((x, y) => x[0] - y[0]);
+  const all = timed.length ? timed.map(([at, words], i) => [at, Math.max(at + 0.5, timed[i + 1]?.[0] ?? length), words]) : String(a?.plainLyrics ?? "").split("\n").map(words => [null, null, words.trim()]);
+  return all.filter(l => l[2]).slice(0, 200).map(l => [l[0], l[1], l[2].slice(0, 120)]);
+};
+// Nobody tells the widget how far a song is, so the lines keep time only from a tap on the line that is on, until the song ends.
+// shortcut: a pause or a skip in the player goes unseen until the next look at ListenBrainz; a tap sets it right
+const inTime = (ctx, g) => !!g?.start && ctx.now < g.start + g.length * 1000;
+const wordsIn = ctx => { const g = songOf(ctx); return ctx.state.words && g?.lines?.length && /large|wide/i.test(ctx.family) ? g : null; };
+/** How many rows of text a line takes at 15 points; a letter of Chinese, Japanese or Korean is as wide as two. */
+const rowsOf = words => Math.min(4, Math.ceil([...words].reduce((n, c) => n + (c >= "\u2E80" ? 2 : 1), 0) / 34));
+const tallOf = words => 13 + 19 * rowsOf(words);
+/** The first line of each page, as many whole lines as fit between the top and the song. */
+const pagesOf = (ctx, g) => {
+  const room = ctx.height - 172, starts = [0]; let used = 0;
+  g.lines.forEach(([, , words], i) => { const tall = tallOf(words); if (used + tall > room) { starts.push(i); used = 0; } used += tall; });
+  return starts;
+};
+/** The page that shows now: the one with the line that is on, or the one last turned to. */
+const pageOf = (ctx, g) => {
+  const sung = (ctx.now - g.start) / 1000 + 0.05, at = inTime(ctx, g) ? g.lines.findLastIndex(l => l[0] <= sung) : ctx.state.from ?? 0;
+  return Math.max(0, pagesOf(ctx, g).findLastIndex(first => first <= at));
+};
 const get = async (what, url) => { const r = await fetch(url); if (!r.ok) throw new Error("HTTP " + r.status + " for " + what); return r; };
 
 const t = (s, font, weight, o = {}) => Text(String(s), { font, weight, color: INK, lineLimit: 1, ...o });
@@ -93,8 +120,8 @@ widget = {
     title: { title: "Title", type: "text", default: "" },
     name: { title: "Name", type: "text", default: "", reload: true },
   },
-  perSettings: ["song"],
-  initialState: { side: "A", start: 0, end: 0, day: 0, log: {}, player: 0, room: 0, dark: false, song: null },
+  perSettings: ["song", "from"],
+  initialState: { side: "A", start: 0, end: 0, day: 0, log: {}, player: 0, room: 0, dark: false, song: null, words: false, from: 0 },
   refreshMinutes: 15,
   async load(ctx) {
     const name = settingsOf(ctx).name.trim(), old = ctx.state.song;
@@ -131,6 +158,18 @@ widget = {
       }
     } catch (e) { console.log(e.message); } // the song shows without its cover, and the next look tries again
     if (/spotify/i.test([info.music_service, info.listening_from, info.submission_client, info.origin_url].join(" "))) g.url = /^https:\/\/open\.spotify\.com\//.test(info.origin_url) ? info.origin_url : "https://open.spotify.com/search/" + encodeURIComponent(g.artist + " " + g.title);
+    // a song that stopped, or another one, is not in time any more
+    if (same && old.length) Object.assign(g, { lines: old.lines, length: old.length, start: live || !old.until ? old.start : 0 });
+    else {
+      ctx.state.from = 0;
+      try {
+        const length = Math.round(Number(info.duration_ms) / 1000) || 0;
+        const r = await fetch("https://lrclib.net/api/get?artist_name=" + encodeURIComponent(g.artist) + "&track_name=" + encodeURIComponent(g.title) + (length ? "&duration=" + length : ""));
+        if (!r.ok && r.status !== 404) throw new Error("HTTP " + r.status + " for the lyrics");
+        const a = r.ok ? await r.json() : null;
+        g.length = length || Math.round(Number(a?.duration)) || 240; g.start = 0; g.lines = linesOf(a, g.length);
+      } catch (e) { console.log(e.message); }
+    }
     ctx.state.song = g;
   },
   actions: {
@@ -150,12 +189,25 @@ widget = {
     player(ctx, args) { ctx.state.player = args?.to ?? (lookOf(ctx).player + 1) % PLAYERS.length; },
     room(ctx, args) { ctx.state.room = args?.to ?? (lookOf(ctx).room + 1) % ROOMS.length; },
     lamp(ctx) { ctx.state.dark = !lookOf(ctx).dark; },
+    words(ctx) { ctx.state.words = !ctx.state.words; },
+    /** The line that is on now; without one the lines stop keeping time. */
+    sync(ctx, args) {
+      const g = ctx.state.song, line = g?.lines?.[args?.at];
+      if (!g?.lines) return;
+      if (!line) { ctx.state.from = pagesOf(ctx, g)[pageOf(ctx, g)]; g.start = 0; return; }
+      if (line[0] === null) return;
+      g.start = ctx.now - line[0] * 1000; ctx.state.from = args.at;
+      if (g.until) g.until = g.start + g.length * 1000;
+    },
+    turn(ctx, args) { const g = ctx.state.song; if (!g?.lines) return; const starts = pagesOf(ctx, g); ctx.state.from = starts[(pageOf(ctx, g) + (args?.by ?? 1) + starts.length) % starts.length]; },
     async refresh(ctx) { return widget.load(ctx); },
   },
   timeline(ctx) {
     const s = ctx.state, on = s.end > ctx.now, third = (s.end - s.start) / 3, at = on ? [1, 2, 3].map(i => s.start + i * third) : [];
     const turns = [0, 1, 2].flatMap(d => [0, 6, 18].map(h => { const x = new Date(ctx.now); return new Date(x.getFullYear(), x.getMonth(), x.getDate() + d, h).getTime() + 1000; }));
-    return [...at, s.end + REST, s.song?.until ?? 0, ...turns].filter(x => x > ctx.now).sort((a, b) => a - b).map(x => ({ at: x, state: {} }));
+    // each line's bar is counted by iOS itself; an entry is needed only where a page is over
+    const g = wordsIn(ctx), pages = g && inTime(ctx, g) ? [...pagesOf(ctx, g).slice(1).map(i => g.start + g.lines[i][0] * 1000), g.start + g.length * 1000] : [];
+    return [...at, ...pages, s.end + REST, s.song?.until ?? 0, ...turns.slice(0, pages.length ? 1 : 9)].filter(x => x > ctx.now).sort((a, b) => a - b).map(x => ({ at: x, state: {} }));
   },
   relevantNow(ctx) { const n = now(ctx); return n.on || n.over || !!songOf(ctx)?.live; },
   render(ctx) {
@@ -164,8 +216,8 @@ widget = {
     const clock = (font, o = {}) => n.on ? Text({ timerInterval: [s.start, s.end], countsDown: true, monospacedDigit: true, font, weight: "bold", color: INK, lineLimit: 1, maxWidth: "infinity", frameAlign: "leading", accentable: true, ...o })
       : t(n.over ? (n.side === "A" ? "Flip it" : "The end") : SIDE + " min", font, "bold", { maxWidth: "infinity", frameAlign: "leading", accentable: true, ...o });
     const time = (font, width) => VStack({ align: "leading", spacing: 0, width }, t("Side " + n.side, 15, "semibold", { height: 19 }), clock(font, { height: font * 1.2 }));
-    const word = n.on ? "Lift the needle" : "Play side " + n.next, act = { action: n.on ? "lift" : "drop", label: word };
-    const main = (o, text) => Button(act, HStack({ spacing: 6, height: 40, background: INK, clip: "capsule", ...o }, Icon(n.on ? "stop" : "play", { font: 17, style: "fill", color: GROUND }), text ? t(text, 15, "semibold", { color: GROUND, padding: { trailing: 4 } }) : null));
+    const word = n.on ? "Lift the needle" : n.over && n.next === "B" ? "Flip to side B" : "Drop the needle", act = { action: n.on ? "lift" : "drop", label: word };
+    const main = (o, text) => Button(act, HStack({ spacing: 6, height: 40, background: INK, clip: "capsule", ...o }, Icon(n.on ? "arrow-up" : "arrow-down", { font: 17, weight: "bold", color: GROUND }), text ? t(text, 15, "semibold", { color: GROUND, padding: { trailing: 4 } }) : null));
     const round = (action, icon, label, on, size = 40) => Button({ action, label }, ZStack({ width: size, height: size, background: on ? INK : GLASS, clip: "circle", border: { color: RIM, width: 1 } }, Icon(icon, { font: 17, style: "fill", color: on ? GROUND : INK })));
     const three = [round("player", "vinyl-record", "Record player: " + PLAYERS[player][0]), round("room", ROOMS[r][1], "Room: " + ROOMS[r][0]), round("lamp", "lamp", dark ? "Lamp off" : "Lamp on", !dark)];
     const controls = HStack({ spacing: 8, height: 40, maxWidth: "infinity" }, main({ maxWidth: "infinity" }, word), three);
@@ -180,6 +232,21 @@ widget = {
       : HStack({ spacing: 8, height: 44, maxWidth: "infinity", padding: { leading: 4 } },
         line(t(title || PLAYERS[player][0], 17, "semibold", { maxWidth: "infinity", frameAlign: "leading" }), t15(name.trim() ? (s.song?.missing ? "Name not found" : "No song yet") : ROOMS[r][0], { maxWidth: "infinity", frameAlign: "leading" })),
         open("Spotify", "https://open.spotify.com/collection"), open("Music", "https://music.apple.com/library"));
+    const lyric = wordsIn(ctx), has = !!g?.lines?.length;
+    const song = pic => has ? HStack({ spacing: 8, height: 44, maxWidth: "infinity" }, playing(pic), round("words", "microphone-stage", lyric ? "Hide the lyrics" : "Lyrics", !!lyric)) : playing(pic);
+    const foot = tall => lyric ? 116 : tall; // the lines end where the shade under the song begins
+    const sheet = width => {
+      const starts = pagesOf(ctx, lyric), page = pageOf(ctx, lyric), first = starts[page], on = inTime(ctx, lyric), timed = lyric.lines[0][0] !== null;
+      const turn = (by, icon, label) => Button({ action: "turn", args: { by }, label }, ZStack({ width: 32, height: 32, background: GLASS, clip: "circle" }, Icon(icon, { font: 17, color: INK })));
+      return [box(0, 0, width, h, Rectangle({ width, height: h, fill: "#17110DA6" })),
+        box(20, 16, width - 36, 32, HStack({ spacing: 8, width: width - 36, height: 32 }, t(on ? "In time from your tap" : timed ? "Which line is on?" : "Lyrics", 15, "semibold", { maxWidth: "infinity", frameAlign: "leading" }),
+          on ? Button({ action: "sync", label: "Stop keeping time" }, HStack({ height: 32, padding: { horizontal: 12 }, background: GLASS, clip: "capsule" }, t("Stop", 15, "semibold")))
+            : starts.length > 1 ? [turn(-1, "caret-left", "Lines before"), turn(1, "caret-right", "Lines after")] : null)),
+        box(20, 56, width - 40, h - 172, VStack({ align: "leading", spacing: 0, width: width - 40 }, lyric.lines.slice(first, starts[page + 1]).map(([from, to, words], i) => {
+          const over = on && lyric.start + to * 1000 <= ctx.now, text = t(words, 15, "semibold", { opacity: over ? 0.6 : 1, privacy: true, lineLimit: 4, lineGap: 1, maxWidth: "infinity", frameAlign: "leading" }), height = tallOf(words);
+          return timed ? Button({ action: "sync", args: { at: first + i } }, VStack({ align: "leading", spacing: 3, height, maxWidth: "infinity", frameAlign: "topLeading" }, text, on && !over ? Progress({ timerInterval: [lyric.start + from * 1000, lyric.start + to * 1000], countsDown: false, tint: GOLD }) : null)) : VStack({ height, maxWidth: "infinity", frameAlign: "topLeading" }, text);
+        })))];
+    };
     const top = (width, height, corner = width, font = 34) => [shade(0, 0, width, height, "top", "bottom", ["#17110D99", "#17110D00"]), box(20, 16, 140, 64, time(font, 140)), name.trim() ? box(corner - 48, 16, 32, 32, refresh) : null];
 
     if (f === "small") {
@@ -195,11 +262,11 @@ widget = {
     }
     if (f === "extraLarge") {
       const k = Math.max(w / 342, h / 554);
-      return root([room(ctx, "tall", (w - 342 * k) / 2, (h - 554 * k) / 2, k), top(w, 150), shade(0, h - 200, w, 200, "top", "bottom", ["#17110D00", "#17110DCC", "#17110DF2"]),
-        box(16, h - 112, w - 32, 96, VStack({ spacing: 12, width: w - 32 }, playing(true), controls))]);
+      return root([room(ctx, "tall", (w - 342 * k) / 2, (h - 554 * k) / 2, k), lyric ? null : top(w, 150), shade(0, h - foot(200), w, foot(200), "top", "bottom", ["#17110D00", "#17110DCC", "#17110DF2"]), lyric ? sheet(w) : null,
+        box(16, h - 112, w - 32, 96, VStack({ spacing: 12, width: w - 32 }, song(true), controls))]);
     }
     const lw = f === "extraWide" ? w / 2 : w, k = Math.max(lw / 342, h / 358);
-    const large = [room(ctx, "wide", (lw - 342 * k) / 2, 0, k), top(lw, 110, w, 28), shade(0, h - 150, lw, 150, "top", "bottom", ["#17110D00", "#17110DCC", "#17110DF2"]), box(16, h - 108, lw - 32, 92, VStack({ spacing: 8, width: lw - 32 }, playing(false), controls))];
+    const large = [room(ctx, "wide", (lw - 342 * k) / 2, 0, k), lyric ? null : top(lw, 110, w, 28), shade(0, h - foot(150), lw, foot(150), "top", "bottom", ["#17110D00", "#17110DCC", "#17110DF2"]), lyric ? sheet(lw) : null, box(16, h - 108, lw - 32, 92, VStack({ spacing: 8, width: lw - 32 }, song(false), controls))];
     if (f === "large") return root(large);
 
     const today = dayOf(ctx.now, ctx.timeZone), week = weekOf(today, 1), made = week.map(d => sidesOn(ctx, d)), sum = made.reduce((a, b) => a + b, 0), most = Math.max(3, ...made);
@@ -214,7 +281,7 @@ widget = {
     return root(HStack({ spacing: 0, align: "top", ...FULL }, box(0, 0, lw, h, large), VStack({ align: "leading", spacing: 0, padding: 20, width: lw, height: h }, strip, Spacer({ minLength: 8 }),
       t("Record player", 15, "semibold", { padding: { bottom: 8 } }), pick("player", PLAYERS.map(p => p[0]), player, 3), Spacer({ minLength: 8 }), t("Room", 15, "semibold", { padding: { bottom: 8 } }), pick("room", ROOMS.map(p => p[0]), r, 2))));
   },
-  leftOut: { small: ["player", "room", "lamp", "refresh"], medium: ["room", "lamp", "refresh"] },
+  leftOut: { small: ["player", "room", "lamp", "refresh", "words", "sync", "turn"], medium: ["room", "lamp", "refresh", "words", "sync", "turn"] },
   extraWide: ctx => widget.render(ctx),
   lockScreen: {
     circular: ctx => { const n = now(ctx); return Gauge({ value: n.gone, min: 0, max: 1, label: "Side", valueLabel: n.side, style: "circularCapacity" }); },
@@ -223,5 +290,5 @@ widget = {
       n.on ? Progress({ timerInterval: [s.start, s.end], countsDown: false }) : Progress({ value: n.gone, total: 1 })); },
     inline: ctx => { const n = now(ctx); return n.on ? HStack(Text("Side " + n.side), Text({ date: ctx.state.end, style: "timer" })) : Text(n.over ? "Side " + n.side + " is over" : "Side " + n.side + ", " + SIDE + " min"); },
   },
-  control: ctx => { const n = now(ctx); return { title: "Play or lift", value: "Side " + n.next, icon: "music-note", action: "toggle" }; },
+  control: ctx => { const n = now(ctx); return { title: "Drop or lift", value: "Side " + n.next, icon: "music-note", action: "toggle" }; },
 };

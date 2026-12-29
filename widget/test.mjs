@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert";
 const code = readFileSync(new URL("widget.js", import.meta.url), "utf8");
-const { widget, lightOf } = new Function("fetch", "let widget;" + code + ";return { widget, lightOf }")((...a) => answer(...a));
+const { widget, lightOf, linesOf, pageOf, inTime } = new Function("fetch", "let widget;" + code + ";return { widget, lightOf, linesOf, pageOf, inTime }")((...a) => answer(...a));
 let answer;
 const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => body });
 const listens = (...songs) => reply({ payload: { listens: songs.map(track_metadata => ({ track_metadata })) } });
@@ -34,4 +34,26 @@ answer = async () => reply("", 500);
 await assert.rejects(load({ song: { title: "kept" } }));
 answer = () => assert.fail("no name, so nothing is asked");
 assert.equal(await load({ song: { title: "old" } }, " "), null);
+
+// lyrics: stamps, repeats, a gap that ends a line, and words without times
+assert.deepEqual(linesOf({ syncedLyrics: "[ar:x]\n[00:10.50] one\n[00:20][01:00.00]again\n[00:30.00]\n" }, 90), [[10.5, 20, "one"], [20, 30, "again"], [60, 90, "again"]]);
+assert.deepEqual(linesOf({ syncedLyrics: null, plainLyrics: "a\n\nb" }, 90), [[null, null, "a"], [null, null, "b"]]);
+assert.deepEqual(linesOf(null, 90), []);
+
+// the lines keep time only from a tap, only while that song is on, and turn their pages by themselves
+const lrc = Array.from({ length: 20 }, (_, i) => `[00:${String(10 + i * 2).padStart(2, "0")}.00]line ${i}`).join("\n");
+let playing = song;
+answer = async url => url.endsWith("playing-now") ? (playing ? listens(playing) : listens()) : url.includes("listens?") ? listens(song) : url.includes("lrclib") ? reply({ duration: 240, syncedLyrics: lrc }) : reply("", 503);
+const ctx = { state: structuredClone(widget.initialState), now: 1e12, family: "large", width: 342, height: 358, locale: "en", timeZone: "UTC", settings: { title: "", name: "someone" } }, g = () => ctx.state.song;
+await widget.load(ctx); widget.actions.words(ctx);
+assert.equal(inTime(ctx, g()), false);
+ctx.now += 5000; widget.actions.sync(ctx, { at: 3 });
+assert.equal(g().start, ctx.now - 16000);
+assert.equal(inTime(ctx, g()), true);
+assert.ok(widget.timeline(ctx).some(e => e.at === g().start + 20000), "the page turns with its sixth line");
+ctx.now += 5000; assert.equal(pageOf(ctx, g()), 1);
+await widget.load(ctx); assert.equal(inTime(ctx, g()), true, "a new look at the same song keeps the time");
+ctx.now = g().start + 240000; assert.equal(inTime(ctx, g()), false, "the song is over");
+ctx.now -= 100000; playing = null; await widget.load(ctx); assert.equal(inTime(ctx, g()), false, "the player stopped");
+widget.actions.sync(ctx, { at: 0 }); playing = { ...song, track_name: "Another" }; await widget.load(ctx); assert.equal(inTime(ctx, g()), false, "another song");
 console.log("ok");
