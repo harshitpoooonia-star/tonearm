@@ -99,6 +99,7 @@ fn main() {
         wait(None, a[2].parse().unwrap());
     }
     send("Test Pressing", "", "Paused");
+    std::thread::sleep(std::time::Duration::from_secs(1)); // what is said right before the end can get lost
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
