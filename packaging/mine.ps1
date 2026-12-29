@@ -4,9 +4,9 @@
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $NOTE = 53; $LOVE = 46; $DAYLIGHT = 208; $KEEP = 210; $FORGET = 50
 $notes = "$env:LOCALAPPDATA\Tonearm\notes.txt"; $diary = "$env:LOCALAPPDATA\Tonearm\diary.txt"
-function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 1 }
-# slow machines are still typing when the keys are sent
-function Kept($file, $what) { foreach ($i in 1..10) { if ((Test-Path $file) -and (Select-String -Quiet -Path $file -SimpleMatch $what)) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
+function Enter($id, $keys) { Press $id; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 4 } # the ARM machine shows some 40 letters a second
+# slow machines are still typing when the keys are sent: at worst six letters a second
+function Kept($file, $what) { foreach ($i in 1..20) { if ((Test-Path $file) -and (Select-String -Quiet -Path $file -SimpleMatch $what)) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
 Remove-Item $notes, $diary -ErrorAction SilentlyContinue
 $env:TONEARM_HURRY = '44' # a side takes half a minute

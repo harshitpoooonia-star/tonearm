@@ -22,6 +22,10 @@ need "a moment is marked" grep -q "^chalk" "$files/notes.txt"
 need "without the name of the song" not grep -qE "Pressing|Nobody|Record" "$files/notes.txt"
 sleep 8; press "Mark This Moment"; press "Sleeve Notes"; shot yours-marks
 need "both moments are on the back of the sleeve" is "$(grep "^chalk" "$files/notes.txt" | tr -cd , | wc -c | tr -d ' ')" 1
+press "Your Things"; pick "Left on the desk" Plant
+press "Record Players"; press Suitcase; sleep 2; shot yours-suitcase # the marks and a plant beside another player
+need "another player is on the desk with them" is "$(defaults read $id Player)" 5
+press Classic; press "Your Things"; pick "Left on the desk" Empty
 press Mixtape; press "Add This Song"
 
 press "Take Your Time"; press "Listen in the Dark"; sleep 2; shot yours-dark

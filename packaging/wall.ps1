@@ -35,6 +35,7 @@ Need ((App) -ne $none -and -not (Test-Path $photo)) 'and choosing none leaves th
 Press 55; Start-Sleep 3; Choose-File "$PWD\tests\photo.jpg"; Start-Sleep 3
 
 Press 21; Press 206; Start-Sleep 3; Press 1131; Start-Sleep 2; CloseApp; Shot 'wall-closer'
+Tell 0x111 1111 0; Start-Sleep 2; Shot 'wall-closer-horn'; Tell 0x111 1110 0
 Tell 0x111 1132 0; Shot 'wall-close-up'
 if ($music) {
   $before = @(@(Get-Content dist\wall-player.txt) -match '^button').Count

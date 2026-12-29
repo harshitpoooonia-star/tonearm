@@ -35,7 +35,8 @@ need "and choosing none leaves the wall as it is" not test -e "$files/photo.rgb"
 photo
 
 press Rooms; press "Turntable on my desktop"; sleep 2; pick "View of the room" Closer; shut; screencapture -x dist/wall-closer.png
-start; press Rooms; pick "View of the room" Close-up; shut; screencapture -x dist/wall-close-up.png
+start; press "Record Players"; press Horn; shut; sleep 1; screencapture -x dist/wall-closer-horn.png; start; press "Record Players"; press Classic
+press Rooms; pick "View of the room" Close-up; shut; screencapture -x dist/wall-close-up.png
 need "the view is saved" is "$(defaults read $id Framing)" 2
 start; press Settings; press "Keep my wallpaper behind it"; press Rooms; pick "Size on the desktop" Small; shut; screencapture -x dist/wall-small.png
 need "the small turntable stands on the desktop" on_desktop
