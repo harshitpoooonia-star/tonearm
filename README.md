@@ -193,57 +193,9 @@ a real Mac or PC yet.
     packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
     cargo run --release --example still tests/covers/sun.png out.png
 
-
-Peak memory there is about 71 MB, over the 60 MB goal.
-
-Measured by CI on build machines with a small display and a test track playing, added to what the system uses anyway:
-
-| | App CPU, on the desktop | App CPU, window open | Compositor CPU | Memory |
-|---|---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | 0.03 to 0.05% | 0.04 to 0.17% | up to 0.5% | 14 to 21 MB |
-| Windows 11, ARM, no graphics card | 0.08 to 0.14% | 0.10 to 0.26% | up to 2.7% | 31 to 36 MB |
-| macOS 26, Apple silicon | 0.08 to 0.09% | 0.16 to 0.24% | up to 5.1% | 45 to 47 MB |
-| macOS 26, Intel | 0.04 to 0.05% | 0.13 to 0.29% | up to 3.6% | 38 to 40 MB |
-| macOS 15, Apple silicon | 0.04 to 0.08% | 0.11 to 0.18% | up to 2.5% | 43 to 47 MB |
-| macOS 15, Intel | 0.04 to 0.05% | 0.10 to 0.26% | up to 2.3% | 40 to 42 MB |
-
-The Macs' compositor numbers are for a turning record on machines without a real graphics card, where a small dot turning
-alone already costs 1.3 to 2.5%. While the record stands still, as with Reduce Motion, it is up to 1%. Nobody has measured
-a real Mac or PC yet.
-
-## For developers
-
-| Path | What it is |
-|---|---|
-| `scene/room.py`, `scene/players.py`, `scene/bake.py` | The 3D rooms and record players (Blender Cycles) and the step that packs it into `assets/` |
-| `src/light.rs`, `src/room.rs` | Cover to colours, colours to picture |
-| `src/pics.rs` | The baked pictures, which a Mac app keeps once for both processors |
-| `src/deck.rs` | When to wake, tested with a fake player |
-| `src/pages.rs`, `src/tour.rs` | What the window shows on both systems, and the introduction's made-up records |
-| `src/glass.rs`, `src/face.rs`, `src/letters.rs` | The glass, the controls and the lettering that Tonearm draws itself |
-| `src/mine.rs`, `src/panels.rs` | Sleeve notes, loved records, words for the wall and the diary; their pages |
-| `src/shelf.rs` | What a diary adds up to: records, kept covers, the year, the letter |
-| `src/snow.rs` | The flakes, and a drift that grows and can be brushed away |
-| `src/photo.rs` | The frame on the wall and the light on it |
-| `src/side.rs`, `src/wear.rs` | Time set aside for music; how a sleeve ages |
-| `src/lyrics.rs`, `src/settings.rs` | Lyrics lookup and timing; the table of every setting |
-| `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and a few commands |
-| `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
-| `src/win.rs`, `src/mac.rs` | The two native apps; `win_snow.rs` and `mac_snow.rs` belong to them |
-| `src/log.rs` | The log file |
-| `packaging/` | Installers, and the checks CI runs on real desktops |
-| `preview/` | The same core compiled for the browser |
-
-### Build
-
-    cargo test --release
-    cargo build --release                                  # Windows
-    packaging/mac.sh                                       # macOS, makes dist/Tonearm.dmg
-    cargo run --release --example still tests/covers/sun.png out.png
-
 CI runs the real app on Windows and macOS, goes through the introduction with a real mouse, clicks the record and the
-needle's path, on Windows also straight from another window and with an icon in the way, plays a track in the real Music app on the Mac, and fails when two measurements in a row are above 60 MB,
-0.1% app CPU (0.2% on the Mac with the window open) or 1% added compositor CPU. Two machines without a graphics card have
-higher limits: the Windows 11 one is an ARM machine that translates the program, with 0.2% and 2%, or 3% while two records
-turn at once, and a Mac's window server may use 2% more than it takes for a bare turning dot,
-or 3% with the window open.
+needle's path, on Windows also straight from another window and with an icon in the way, plays a track in the real
+Music app on the Mac, and fails when two measurements in a row are above 60 MB, 0.1% app CPU (0.2% on the Mac with the
+window open) or 1% added compositor CPU. Two machines without a graphics card have higher limits: the Windows 11 one
+is an ARM machine that translates the program, with 0.2% and 2%, or 3% while two records turn at once, and a Mac's
+window server may use 2% more than it takes for a bare turning dot, or 3% with the window open.
