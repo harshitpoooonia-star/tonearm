@@ -37,9 +37,9 @@ Press 55; Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait("$PWD\tests\photo.jp
 Press 21; Press 206; Start-Sleep 3; Press 1121; Start-Sleep 2; CloseApp; Shot 'wall-closer'
 Tell 0x111 1122 0; Shot 'wall-close-up'
 if ($music) {
-  $before = @((Get-Content dist\wall-player.txt) -match '^button').Count
+  $before = @(@(Get-Content dist\wall-player.txt) -match '^button').Count
   ClickDesk 1200 1100 1.5 1020 850; Start-Sleep 2 # the record's front edge, which is no groove
-  Need (@((Get-Content dist\wall-player.txt) -match '^button').Count -gt $before) 'a click meets the record in the close view'
+  Need (@(@(Get-Content dist\wall-player.txt) -match '^button').Count -gt $before) 'a click meets the record in the close view'
 }
 Tell 0x111 205 0; Tell 0x111 1132 0; Shot 'wall-small'
 Need (Room) 'the small turntable stands on the desktop'

@@ -413,8 +413,10 @@ impl Deck {
 
     /// A side of a record from now on, or the end of the evening.
     pub fn set_aside(&mut self, side: Side, now: Duration, stage: &mut impl Stage) {
-        self.side = Some(side);
-        if !self.track.playing {
+        let s = self.side.insert(side);
+        if self.track.playing {
+            s.leaves(&self.track, &self.track); // only learns which album it is
+        } else {
             stage.player(true);
         }
         self.refresh(now, stage);
@@ -580,6 +582,11 @@ impl Deck {
     pub fn tick(&mut self, now: Duration, stage: &mut impl Stage) {
         let side = self.keep_time(now, stage);
         if self.covered {
+            if !self.arm_drawn {
+                // it belongs to the room that `refresh` has just drawn
+                stage.arm(&render_arm(self.pose, &self.mix, self.look(), &self.rings()), false);
+                self.arm_drawn = true;
+            }
             return stage.wake(side);
         }
         let clock = self.look_at_the_clock(now, stage);
@@ -750,6 +757,26 @@ mod tests {
         assert_eq!((s.rooms, s.arms, s.spin, s.wake), (before.0, before.1, false, None));
         d.cover(false, now, &mut s);
         assert_eq!((s.rooms, s.spin), (before.0 + 1, true));
+    }
+
+    #[test]
+    fn an_album_in_the_dark_knows_what_plays_from_the_start() {
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        let on = |id, album: &str| Track { album: album.into(), ..song(id) };
+        d.play(on(1, "Blue"), now, &mut s);
+        d.set_aside(Side::album(now), now, &mut s);
+        d.play(on(2, "Red"), now, &mut s);
+        assert_eq!(s.asked, [false], "the first change is to another album");
+    }
+
+    #[test]
+    fn a_room_drawn_behind_something_has_its_arm() {
+        let (mut d, mut s, now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.play(song(1), now, &mut s);
+        d.cover(true, now, &mut s);
+        let arms = s.arms;
+        d.redraw(now, &mut s); // new graphics
+        assert_eq!((s.arms, s.spin), (arms + 1, false));
     }
 
     #[test]

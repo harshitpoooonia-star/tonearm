@@ -50,9 +50,9 @@ const FRAMES: [Frame; SCENES] = [
     Frame { wood: [0.50, 0.30, 0.10], wall: 0.075, shadow: (4.0, -10.0) },
 ];
 
-/// The middle of the frame in the room, and the space there is for it.
-const MIDDLE: (f64, f64) = (2566.0, 268.0);
-const SPACE: (f64, f64) = (410.0, 272.0);
+/// The middle of the frame in the room, and the space there is for it: under the window's toolbar and above the lamp.
+const MIDDLE: (f64, f64) = (2566.0, 280.0);
+const SPACE: (f64, f64) = (410.0, 248.0);
 /// Widths of the moulding and the paper around the photo, in room pixels.
 const WOOD: f64 = 11.0;
 const PAPER: f64 = 24.0;

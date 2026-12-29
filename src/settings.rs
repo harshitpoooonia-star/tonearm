@@ -67,7 +67,7 @@ pub const ROWS: [Row; 21] = [
     Row { key: "Desktop", label: "Turntable on my desktop", options: ON_OFF, default: 0, note: "" },
     Row { key: "Updates", label: "Look for new versions when Tonearm starts", options: ON_OFF, default: 1, note: "" },
     Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
-    Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first when a song has them." },
+    Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first. Each song has its question." },
     Row { key: "Diary", label: "Keep a listening diary", options: ON_OFF, default: 0, note: "Writes down what you play and when, on this computer only. While it's off, nothing is written down." },
     Row { key: "Lettering", label: "Lettering on the wall", options: &["Clean", "Chalk", "Neon", "Print"], default: 0, note: "" },
     Row { key: "Framing", label: "View of the room", options: &["Whole room", "Closer", "Close-up"], default: 0, note: "" },

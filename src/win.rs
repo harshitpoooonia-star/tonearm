@@ -2311,7 +2311,7 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             with(m, |a| {
                 if let Some(p) = PHOTOS.lock().unwrap().take() {
                     a.mine.hang(Some(p));
-                    a.show();
+                    a.turn_to(Page::Now); // it hangs behind the page
                 }
             });
             LRESULT(0)

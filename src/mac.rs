@@ -1890,7 +1890,10 @@ impl Controller {
         }
         let file = ask.URL().and_then(|u| NSData::dataWithContentsOfURL(&u));
         match file.and_then(|f| photo(&f)) {
-            Some(p) => self.with(|a| a.mine.hang(Some(p))),
+            Some(p) => {
+                self.with(|a| a.mine.hang(Some(p)));
+                self.turn_to(Page::Now); // it hangs behind the page
+            }
             None => {
                 log("the photo can't be opened");
                 let a = NSAlert::new(mtm);
