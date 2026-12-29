@@ -1,4 +1,4 @@
-//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [horn|glass|upright|club|suitcase] [paused] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [deep] [left=N] [middle=N] [front=N] [chalk=PART,PART] [at=PART] [worn] [pile=COVER,COVER] [photo=PICTURE] [line=WORDS font=FILE style=N] [view=N] [screen=WIDTHxHEIGHT]
+//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [horn|glass|upright|club|suitcase] [paused] [rest] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [deep] [left=N] [middle=N] [front=N] [chalk=PART,PART] [at=PART] [worn] [pile=COVER,COVER] [photo=PICTURE] [line=WORDS font=FILE style=N] [view=N] [screen=WIDTHxHEIGHT]
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use tonearm::{deck::{fit, ring, wall}, lyrics, settings::*, light::*, photo::*, room::*, scene::*, wear};
 
@@ -25,7 +25,7 @@ fn main() {
     let t = std::time::Instant::now();
     let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &pile.iter().collect::<Vec<_>>(), &Own { photo: photo.as_ref(), chalk: &rings });
     let t1 = t.elapsed();
-    let arm = render_arm(if look.playing { p.pose_at(at) } else { 0 }, &r.mix, look, &r.chalk);
+    let arm = render_arm(if look.playing && !has("rest") { p.pose_at(at) } else { 0 }, &r.mix, look, &r.chalk);
     eprintln!("room {t1:?}, arm {:?}", t.elapsed() - t1);
     let mut out = r.back;
     let mut over = |x: usize, y: usize, p: [u8; 4]| {

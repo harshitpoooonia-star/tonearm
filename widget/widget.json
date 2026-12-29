@@ -1,0 +1,40 @@
+{
+ "skill": "f578aba9.5a56c50a",
+ "harness": "1.1",
+ "name": "Tonearm",
+ "prompt": "I need only the widget: the largest widget possible, same quality as the Tonearm Mac app, its real rooms and all its record players, same features, access to both Spotify and Apple Music on my iPhone. It keeps Tonearm's One Side, where the arm crosses the record once while I listen",
+ "look": {
+  "level": 3,
+  "use": "personal",
+  "style": "Tonearm's own room",
+  "idea": "My record player, and what is on it",
+  "hero": "The turntable filling the widget, with the time left",
+  "verdict": "Side A",
+  "archetype": "picture",
+  "palette": "Tonearm's rendered rooms, white on a dark brown shade, gold accent",
+  "type": "default, time 34"
+ },
+ "hosts": [
+  "raw.githubusercontent.com",
+  "api.listenbrainz.org",
+  "itunes.apple.com",
+  "is1-ssl.mzstatic.com",
+  "music.apple.com"
+ ],
+ "location": false,
+ "settings": [],
+ "connector": null,
+ "updates": [
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": "second"
+  },
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": 1440
+  }
+ ],
+ "input": true
+}
