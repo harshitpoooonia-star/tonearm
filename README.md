@@ -152,12 +152,12 @@ Measured by CI on build machines with a small display and a test track playing, 
 
 | | App CPU, on the desktop | App CPU, window open | Compositor CPU | Memory |
 |---|---|---|---|---|
-| Windows Server 2025 (the Windows 11 desktop) | 0.03 to 0.05% | 0.04 to 0.17% | up to 0.5% | 14 to 21 MB |
-| Windows 11, ARM, no graphics card | 0.08 to 0.14% | 0.10 to 0.26% | up to 2.7% | 31 to 36 MB |
-| macOS 26, Apple silicon | 0.08 to 0.09% | 0.16 to 0.24% | up to 5.1% | 45 to 47 MB |
-| macOS 26, Intel | 0.04 to 0.05% | 0.13 to 0.29% | up to 3.6% | 38 to 40 MB |
-| macOS 15, Apple silicon | 0.04 to 0.08% | 0.11 to 0.18% | up to 2.5% | 43 to 47 MB |
-| macOS 15, Intel | 0.04 to 0.05% | 0.10 to 0.26% | up to 2.3% | 40 to 42 MB |
+| Windows Server 2025 (the Windows 11 desktop) | 0.03 to 0.05% | 0.04 to 0.17% | up to 0.5% | 14 to 22 MB |
+| Windows 11, ARM, no graphics card | 0.08 to 0.17% | 0.10 to 0.26% | up to 2.7% | 30 to 37 MB |
+| macOS 26, Apple silicon | 0.04 to 0.10% | 0.14 to 0.31% | up to 5.1% | 45 to 55 MB |
+| macOS 26, Intel | 0.04 to 0.07% | 0.12 to 0.29% | up to 3.6% | 38 to 45 MB |
+| macOS 15, Apple silicon | 0.04 to 0.08% | 0.11 to 0.21% | up to 2.7% | 43 to 47 MB |
+| macOS 15, Intel | 0.04 to 0.08% | 0.10 to 0.26% | up to 2.3% | 40 to 47 MB |
 
 The Macs' compositor numbers are for a turning record on machines without a real graphics card, where a small dot turning
 alone already costs 1.3 to 2.5%. While the record stands still, as with Reduce Motion, it is up to 1%. Nobody has measured

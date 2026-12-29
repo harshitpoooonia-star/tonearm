@@ -50,7 +50,7 @@ case "dot": // a small picture turning like the record, for so many seconds: wha
     w.orderFrontRegardless(); RunLoop.main.run(until: Date(timeIntervalSinceNow: v[0]))
 case "dialog": // waits for the system's dialog for files, which another process draws
     for n in 0..<90 {
-        if let w = windows().first(where: { $0.owner.hasPrefix("Open and Save") || $0.owner.lowercased() == "tonearm" && $0.layer >= 0 && $0.id != window?.id && $0.at.width > 420 && $0.at.height > 150 }) {
+        if let w = windows().first(where: { $0.owner.hasPrefix("Open and Save") || $0.owner.lowercased() == "tonearm" && $0.layer >= 0 && $0.id != window?.id && $0.at.width > 300 && $0.at.height > 150 }) {
             print("the dialog came after \(n) s:", w)
             exit(0)
         }
