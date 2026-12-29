@@ -26,7 +26,11 @@ click() {
 }
 shot() { screencapture -x -o -l "$($desk window)" "dist/$1.png"; }
 shut() { osascript -e 'tell application "System Events" to tell process "tonearm" to click (first button of window "Tonearm" whose subrole is "AXCloseButton")' > /dev/null; sleep 2; }
-quit() { osascript -e "tell application \"$app\" to quit"; sleep 2; if pgrep -x tonearm; then echo "Quit did not end the app"; exit 1; fi; }
+# slow machines take a moment; ten seconds is a hang
+quit() {
+  osascript -e "tell application \"$app\" to quit"; sleep 1; for t in 2 3 4 5 6 7 8 9 10; do sleep 1; pgrep -x tonearm > /dev/null || { [ $t = 2 ] || echo "quitting took $t seconds"; return 0; }; done
+  sample tonearm 2 -mayDie > dist/over-quit.txt 2>&1 || true; echo "Quit did not end the app"; exit 1
+}
 # need WHAT COMMAND...: says whether it holds, and stops if not
 need() {
   what=$1; shift
