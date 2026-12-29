@@ -197,4 +197,5 @@ CI runs the real app on Windows and macOS, goes through the introduction with a 
 needle's path, on Windows also straight from another window and with an icon in the way, plays a track in the real Music app on the Mac, and fails when two measurements in a row are above 60 MB,
 0.1% app CPU (0.2% on the Mac with the window open) or 1% added compositor CPU. Two machines without a graphics card have
 higher limits: the Windows 11 one is an ARM machine that translates the program, with 0.2% and 2%, or 3% while two records
-turn at once, and a Mac's window server may use 2% more than it takes for a bare turning dot.
+turn at once, and a Mac's window server may use 2% more than it takes for a bare turning dot,
+or 3% with the window open.

@@ -25,13 +25,14 @@ measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; scree
 # These machines have no graphics card of their own. There each of the 30 pictures a second costs the window server a lot,
 # however little turns, and on macOS 26 more than on 15. So the limit is two percent over what a bare dot takes.
 $desk dot 45 & pid=$!; sleep 5; once "a bare turning dot" 100 100 || true; wait $pid
-turning=$(awk -F'[+%]' '/a bare turning dot/ { print $3 + 2 }' dist/budget.txt); echo "limit for the window server: $turning%"
+turning=$(awk -F'[+%]' '/a bare turning dot/ { print $3 + 2 }' dist/budget.txt); window=$(awk "BEGIN { print $turning + 1 }")
+echo "limits for the window server: $turning% on the desktop, $window% in the window, which may also have the 1% for its clock and slider"
 # They come with Reduce Motion on, and then the record stands still.
-wish reduceMotion true; play 210; measure "window, record still" 0.2 1; kill $player; quit
-wish reduceMotion false; wish reduceTransparency true; play 110; measure "window without glass" 0.2 $turning; kill $player; quit
+wish reduceMotion true; play 240; measure "window, record still" 0.2 1; kill $player || true; quit
+wish reduceMotion false; wish reduceTransparency true; play 180; measure "window without glass" 0.2 $window; kill $player || true; quit
 wish reduceTransparency false; play 400
-shot main; measure window 0.2 $turning
-press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2 $turning
+shot main; measure window 0.2 $window
+press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2 $window
 shut; screencapture -x dist/playing.png; measure desktop 0.1 $turning
 # the player with the most to draw, with its lights that count
 open $app; sleep 2; press "Record Players"; press Club; press Close; $desk room 1532 1101; shut; sleep 3
