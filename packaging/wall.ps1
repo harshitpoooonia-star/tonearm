@@ -24,7 +24,7 @@ Need ((Saved Lettering) -eq '2') 'the lettering is saved'
 
 Need (-not (Has 56)) 'nothing to take down yet'
 Press 55; Start-Sleep 4; Shot 'wall-dialog'
-[Windows.Forms.SendKeys]::SendWait("$PWD\tests\photo.jpg"); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 4
+Choose-File "$PWD\tests\photo.jpg"; Start-Sleep 4
 Need (Test-Path $photo) 'the photo is kept as a copy'
 $b = [IO.File]::ReadAllBytes($photo); Need ([BitConverter]::ToUInt32($b, 0) -eq 800 -and [BitConverter]::ToUInt32($b, 4) -eq 533) 'and stands upright'
 Shot 'wall-photo' (App)
@@ -32,7 +32,7 @@ Quit-Tonearm; Open-Tonearm; Shot 'wall-photo-again' (App); Press 61
 Press 56; Start-Sleep 1; Need (-not (Test-Path $photo) -and -not (Has 56)) 'the photo can be taken down'
 Press 55; Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2
 Need ((App) -ne $none -and -not (Test-Path $photo)) 'and choosing none leaves the wall as it is'
-Press 55; Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait("$PWD\tests\photo.jpg{ENTER}"); Start-Sleep 3
+Press 55; Start-Sleep 3; Choose-File "$PWD\tests\photo.jpg"; Start-Sleep 3
 
 Press 21; Press 206; Start-Sleep 3; Press 1121; Start-Sleep 2; CloseApp; Shot 'wall-closer'
 Tell 0x111 1122 0; Shot 'wall-close-up'

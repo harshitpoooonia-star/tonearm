@@ -41,7 +41,7 @@ if ($music) {
   Press 1202; Start-Sleep 1; Shot 'yours-hills' (App)
   Need ((Kept "$files\mixtape.txt" 'Sunday morning') -and (Kept "$files\mixtape.txt" 'Second Pressing')) 'the mixtape is saved'
   Press 66; Start-Sleep 4; Shot 'yours-dialog'
-  [Windows.Forms.SendKeys]::SendWait($picture); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 6
+  Choose-File $picture; Start-Sleep 6
   Need ((Test-Path $picture) -and (Get-Item $picture).Length -gt 100000) 'its picture is saved'
   $i = [Drawing.Image]::FromFile($picture); $w = $i.Width; $i.Dispose(); Need ($w -eq 1600) 'in full size'
   Press 381; Need ([bool]((Get-Content "$files\mixtape.txt")[2] -match 'Second Pressing')) 'a song moves up'
