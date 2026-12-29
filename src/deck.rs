@@ -907,6 +907,16 @@ mod tests {
         }
         run(&mut d, &mut s, &mut now, Duration::from_secs(3600));
         assert_eq!(s.wake, None);
+        for n in 0..MACHINES.len() {
+            d.set[PLAYER] = n as u8;
+            d.play(song(1), now, &mut s);
+            let t = now + Duration::from_secs(105);
+            run(&mut d, &mut s, &mut now, t);
+            d.play(Track { playing: false, ..song(1) }, now, &mut s);
+            let t = now + Duration::from_secs(6);
+            run(&mut d, &mut s, &mut now, t);
+            assert!(d.pose == 0 && s.wake.is_none() && !s.spin, "player {n} is still at work after the music");
+        }
     }
 
     #[test]
