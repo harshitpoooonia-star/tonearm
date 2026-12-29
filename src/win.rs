@@ -425,25 +425,30 @@ impl Screen {
         }
     }
 
+    /// Fades a picture out, or takes it away at once if the user wants no motion.
+    unsafe fn drop_out(&self, on: &IDCompositionVisual, v: IDCompositionVisual, seconds: f32, gone: &mut Vec<(IDCompositionVisual, IDCompositionVisual)>) -> Result<()> {
+        unsafe {
+            if self.still {
+                return on.RemoveVisual(&v);
+            }
+            v.SetEffect(&self.fade(1.0, 0.0, seconds)?)?;
+        }
+        gone.push((on.clone(), v));
+        Ok(())
+    }
+
     unsafe fn try_dress(&self, skin: &mut Skin) -> Result<()> {
         const QUICK: f32 = 0.18;
         let Some((items, states, k, wish)) = SHOWN.with(|s| s.try_borrow().ok().map(|s| (s.items.clone(), s.states.clone(), s.k, s.wish))) else { return Ok(()) };
         let px = |v: f64| (v * k).round() as i32;
         let panes = panes(&items);
         unsafe {
-            let away = |on: &IDCompositionVisual, v: IDCompositionVisual, gone: &mut Vec<_>| -> Result<()> {
-                if self.still {
-                    return on.RemoveVisual(&v);
-                }
-                v.SetEffect(&self.fade(1.0, 0.0, QUICK)?)?;
-                gone.push((on.clone(), v));
-                Ok(())
-            };
+            let before = skin.gone.len();
             for (at, r, style, v) in std::mem::take(&mut skin.glass) {
                 if panes.iter().any(|p| (p.1, p.2, p.3) == (at, r, style)) {
                     skin.glass.push((at, r, style, v));
                 } else {
-                    away(&skin.panes, v, &mut skin.gone)?;
+                    self.drop_out(&skin.panes, v, QUICK, &mut skin.gone)?;
                 }
             }
             if let Some(behind) = &skin.behind {
@@ -459,7 +464,7 @@ impl Screen {
                 if items.iter().any(|i| same(i, &item)) {
                     skin.drawn.push((item, state, v, s));
                 } else {
-                    away(&skin.faces, v, &mut skin.gone)?;
+                    self.drop_out(&skin.faces, v, QUICK, &mut skin.gone)?;
                 }
             }
             for (n, item) in items.iter().enumerate() {
@@ -493,7 +498,8 @@ impl Screen {
                     }
                 }
             }
-            if !skin.gone.is_empty() {
+            // not on every tick of the clock, which would put the timer off for good
+            if skin.gone.len() > before {
                 SetTimer(Some(main_window()), TIMER_FADE, 1000, None);
             }
         }
@@ -509,7 +515,8 @@ impl Screen {
             let at = g.0;
             let p = pane(skin.behind.as_ref().unwrap(), at, g.1, k, g.2, wish);
             let new = unsafe { self.put(&skin.panes, &self.upload(&p)?, px(at[0] - MARGIN), px(at[1] - MARGIN), if first { 0.0 } else { 0.8 })? };
-            skin.gone.push((skin.panes.clone(), std::mem::replace(&mut g.3, new)));
+            // its shadow is see-through, so old ones left below would add up
+            unsafe { self.drop_out(&skin.panes, std::mem::replace(&mut g.3, new), 0.8, &mut skin.gone)? };
         }
         Ok(())
     }
@@ -858,6 +865,12 @@ static PHOTOS: Mutex<Option<Photo>> = Mutex::new(None);
 /// One question at a time.
 static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Does this on a plain thread and waits for it. Pictures are read and written by services whose answers never
+/// reach a thread that shows a dialog, while it waits.
+fn elsewhere<T: Send>(f: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|s| s.spawn(f).join()).unwrap_or(Err(E_FAIL.into()))
+}
+
 /// Asks for a picture. On a thread of its own, since the question stays open for as long as the user likes.
 fn ask_for_photo() {
     if ASKING.swap(true, Relaxed) {
@@ -875,7 +888,8 @@ fn ask_for_photo() {
                 let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
                 let path = name.to_string();
                 CoTaskMemFree(Some(name.0 as _));
-                photo(&std::fs::read(path?).map_err(|_| Error::from(E_FAIL))?)
+                let file = std::fs::read(path?).map_err(|_| Error::from(E_FAIL))?;
+                elsewhere(|| photo(&file))
             }
         };
         match ask() {
@@ -913,7 +927,7 @@ fn save_tape(tape: Tape, design: u8) {
                 let path = name.to_string();
                 CoTaskMemFree(Some(name.0 as _));
                 let rgb = tape.sheet(design, &mut |t, size, style| letters(t, "", size, style).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1]));
-                std::fs::write(path?, jpeg(&rgb, SHEET)?).map_err(|_| E_FAIL.into())
+                std::fs::write(path?, elsewhere(|| jpeg(&rgb, SHEET))?).map_err(|_| E_FAIL.into())
             }
         };
         match save() {
