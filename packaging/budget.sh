@@ -6,7 +6,8 @@ osascript -e 'tell application "System Events" to set visible of every process w
 ws=$(pgrep -x WindowServer)
 w0=$(secs "$ws"); sleep 20; w1=$(secs "$ws")
 defaults delete app.tonearm.desktop 2> /dev/null || true; defaults write app.tonearm.desktop Toured -bool true
-play() { open $app; sleep 5; target/release/examples/fake_player tests/covers/sun.png "$1" & player=$!; sleep 10; pid=$(pgrep -x tonearm); }
+# macOS has its own things to do with an app that just opened; those settle first
+play() { open $app; sleep 5; target/release/examples/fake_player tests/covers/sun.png "$1" & player=$!; sleep 25; pid=$(pgrep -x tonearm); }
 over=0
 # once WHAT LIMIT SERVER: the clock and the slider in an open window cost AppKit more than the whole room does
 once() {
@@ -20,11 +21,13 @@ once() {
 }
 # A busy moment of the build machine is not the app: over budget means twice in a row. Both measurements are printed.
 measure() { once "$1" "$2" "$3" || once "$1, again" "$2" "$3" || { over=1; vmmap --summary "$pid" > "dist/over-$1.txt"; }; }
-# These machines come with Reduce Motion on, and then the record stands still. Without a graphics card of their own, each of
-# the 30 pictures a second of a turning one costs their window server two percent and more, hence two limits.
-turning=4
-wish reduceMotion true; play 200; measure "window, record still" 0.2 1; kill $player; quit
-wish reduceMotion false; wish reduceTransparency true; play 100; measure "window without glass" 0.2 $turning; kill $player; quit
+# These machines have no graphics card of their own. There each of the 30 pictures a second costs the window server a lot,
+# however little turns, and on macOS 26 more than on 15. So the limit is two percent over what a bare dot takes.
+$desk dot 45 & pid=$!; sleep 5; once "a bare turning dot" 100 100 || true; wait $pid
+turning=$(awk -F'[+%]' '/a bare turning dot/ { print $3 + 2 }' dist/budget.txt); echo "limit for the window server: $turning%"
+# They come with Reduce Motion on, and then the record stands still.
+wish reduceMotion true; play 210; measure "window, record still" 0.2 1; kill $player; quit
+wish reduceMotion false; wish reduceTransparency true; play 110; measure "window without glass" 0.2 $turning; kill $player; quit
 wish reduceTransparency false; play 300
 shot main; measure window 0.2 $turning
 press "Turntable on the Desktop"; sleep 2; measure "window and desktop" 0.2 $turning
