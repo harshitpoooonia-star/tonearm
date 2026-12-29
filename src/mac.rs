@@ -284,12 +284,6 @@ impl Display {
     }
 }
 
-/// Seen on a slow Mac: the system gives up on starting its dialog, and starts it the next time.
-fn no_dialog(mtm: MainThreadMarker) {
-    log("macOS didn't open its dialog for files");
-    sorry("macOS couldn't open its window for files.", "It often works the second time.", mtm);
-}
-
 fn sorry(what: &str, instead: &str, mtm: MainThreadMarker) {
     let a = NSAlert::new(mtm);
     a.setMessageText(&NSString::from_str(what));
@@ -698,6 +692,8 @@ struct App {
     signing: bool,
     /// The run before this one ended without a goodbye.
     broke: bool,
+    /// macOS has just failed to open its dialog for files.
+    stuck: bool,
     update: Option<String>,
 }
 
@@ -745,6 +741,9 @@ impl App {
     }
 
     fn notice(&self) -> Option<(String, &'static str)> {
+        if self.stuck {
+            return Some(("macOS didn't open its window for files. It often works the second time.".into(), "OK"));
+        }
         notice(refused(), self.broke, self.update.as_deref(), self.deck.track.title.is_empty())
     }
 
@@ -1561,7 +1560,10 @@ impl Controller {
     fn help(&self) {
         let news = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.update.is_some()));
         let broke = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.broke));
-        if refused() {
+        let stuck = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.stuck));
+        if stuck {
+            self.with(|a| a.stuck = false);
+        } else if refused() {
             Native.browse(PRIVACY);
         } else if news {
             Native.browse(PAGE);
@@ -1755,7 +1757,7 @@ impl Controller {
         let off = d.stringForKey(ns_string!("DisplaysOff")).map(|s| s.to_string()).unwrap_or_default();
         let off = off.split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
         let screen = Screen { displays: vec![], player: 0, behind: None, lit: 0, target: self.retain(), timer: None };
-        *self.ivars().app.borrow_mut() = Some(App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, off, window: None, page: Page::Now, tour: None, signing: false, broke: BROKE.load(Relaxed) == 1, update: None });
+        *self.ivars().app.borrow_mut() = Some(App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, off, window: None, page: Page::Now, tour: None, signing: false, broke: BROKE.load(Relaxed) == 1, stuck: false, update: None });
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(b) = item.button(mtm) {
@@ -1917,12 +1919,20 @@ impl Controller {
         session.finishTasksAndInvalidate();
     }
 
+    /// Seen on a slow Mac: the system gives up on starting its dialog, and starts it the next time. Its alert would hang
+    /// for minutes then, since that waits for the same service for its icon.
+    fn no_dialog(&self) {
+        log("macOS didn't open its dialog for files");
+        self.with(|a| a.stuck = true);
+    }
+
     /// Asks for a picture and hangs it on the wall.
     fn ask_for_photo(&self) {
         let mtm = self.mtm();
         // its own openPanel ends the app where macOS can't start the dialog
         let ask: Option<Retained<NSOpenPanel>> = unsafe { msg_send![NSOpenPanel::class(), openPanel] };
-        let Some(ask) = ask else { return no_dialog(mtm) };
+        let Some(ask) = ask else { return self.no_dialog() };
+        self.with(|a| a.stuck = false);
         ask.setMessage(Some(ns_string!("Choose a photo for the wall")));
         let kinds = NSImage::imageTypes();
         // its successor needs one more framework for the same list
@@ -1948,7 +1958,8 @@ impl Controller {
         let mtm = self.mtm();
         let Some((tape, design)) = self.ivars().app.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.mine.tape.clone(), a.deck.set[DESIGN]))) else { return };
         let ask: Option<Retained<NSSavePanel>> = unsafe { msg_send![NSSavePanel::class(), savePanel] };
-        let Some(ask) = ask else { return no_dialog(mtm) };
+        let Some(ask) = ask else { return self.no_dialog() };
+        self.with(|a| a.stuck = false);
         ask.setMessage(Some(ns_string!("Save the mixtape as a picture")));
         ask.setNameFieldStringValue(&NSString::from_str(&tape.file()));
         if ask.runModal() != NSModalResponseOK {
