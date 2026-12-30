@@ -748,7 +748,27 @@ fn class_of(w: HWND) -> String {
 }
 
 fn is_shell(w: HWND) -> bool {
-    matches!(class_of(w).as_str(), "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32" | "TonearmRoom")
+    matches!(class_of(w).as_str(), "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32" | "TonearmRoom") || is_their_desktop(w)
+}
+
+/// True for the desktop of a program that stands in for Explorer. RustyFiles, for one, has its own window for the icons,
+/// see-through, over the one that Explorer would have. Its folders, Dock and menus are windows like any other.
+fn is_their_desktop(w: HWND) -> bool {
+    let of = |w: HWND| {
+        let mut id = 0;
+        unsafe { GetWindowThreadProcessId(w, Some(&mut id)) };
+        id
+    };
+    let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+    unsafe {
+        GetWindowLongW(w, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) == WS_EX_TOOLWINDOW.0
+            && FindWindowW(w!("Progman"), None).is_ok_and(|p| of(p) == of(w))
+            && GetWindowRect(w, &mut r).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
+            // RustyFiles leaves the last row free, or Windows would take it for a game
+            && r.right - r.left >= m.rcMonitor.right - m.rcMonitor.left
+            && r.bottom - r.top + 1 >= m.rcMonitor.bottom - m.rcMonitor.top
+    }
 }
 
 /// True on an icon of the desktop, whose clicks are its own.
@@ -2385,6 +2405,7 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             with(m, |a| {
                 if let Some((url, text)) = ANSWER.lock().unwrap().take() {
                     a.deck.answer(&url, &text, clock(), &mut a.screen);
+                    a.words();
                 }
             });
             LRESULT(0)

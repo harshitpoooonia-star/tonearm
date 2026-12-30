@@ -18,9 +18,22 @@ pub fn url(t: &Track) -> String {
     u
 }
 
-/// Takes the synced lyrics out of the service's answer; empty when it has none.
-pub fn synced(json: &str) -> String {
-    field(json, "syncedLyrics")
+/// The same song in any length, for when the service has nothing within two seconds of the player's.
+pub fn wider(t: &Track) -> String {
+    format!("https://lrclib.net/api/search?artist_name={}&track_name={}", enc(&t.artist), enc(&t.title))
+}
+
+/// Takes the synced lyrics out of the service's answer, of the recording nearest in length; empty when it has none.
+pub fn synced(json: &str, length: Duration) -> String {
+    /// Seconds. With more between them it is another version, sung at other times.
+    const NEAR: f64 = 10.0;
+    let off = |r: &str| {
+        let theirs = r.split_once("\"duration\":").and_then(|d| d.1.split([',', '}']).next()?.trim().parse::<f64>().ok());
+        theirs.filter(|_| !length.is_zero()).map_or(0.0, |d| (d - length.as_secs_f64()).abs())
+    };
+    // quotes inside words are escaped, so this can only be where a recording begins
+    let all = json.split("{\"id\":").map(|r| (off(r), field(r, "syncedLyrics")));
+    all.filter(|r| r.0 <= NEAR && !r.1.is_empty()).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(String::new(), |r| r.1)
 }
 
 /// The first text value under this name, or nothing.
@@ -152,8 +165,18 @@ mod tests {
     #[test]
     fn takes_the_words_out_of_the_answer() {
         let j = r#"{"trackName":"a \"syncedLyrics\":\"x","plainLyrics":"no","syncedLyrics":"[00:01.00] say \"hi\"\n[00:02.00] \u00e9\ud83c\udfb5 \\o/","z":1}"#;
-        assert_eq!(synced(j), "[00:01.00] say \"hi\"\n[00:02.00] é🎵 \\o/");
-        assert_eq!(synced(r#"{"syncedLyrics":null}"#) + &synced("") + &synced(r#"{"syncedLyrics":"\"#), "");
+        let any = Duration::ZERO;
+        assert_eq!(synced(j, any), "[00:01.00] say \"hi\"\n[00:02.00] é🎵 \\o/");
+        assert_eq!(synced(r#"{"syncedLyrics":null}"#, any) + &synced("", any) + &synced(r#"{"syncedLyrics":"\"#, any), "");
+    }
+
+    #[test]
+    fn takes_the_recording_that_is_nearest_in_length() {
+        let found = r#"[{"id":1,"duration":170.0,"syncedLyrics":"[00:01]far"},{"id":2,"duration":166.0,"syncedLyrics":null},{"id":3,"duration":168.0,"syncedLyrics":"[00:01]near"},{"id":4,"duration":240,"syncedLyrics":"[00:01]another"}]"#;
+        let of = |s: f64| synced(found, Duration::from_secs_f64(s));
+        assert_eq!((of(165.15), of(239.0)), ("[00:01]near".into(), "[00:01]another".into()));
+        assert_eq!(of(200.0), "", "a recording of another length has its words at other times");
+        assert_eq!(of(0.0), "[00:01]far", "a player that gives no length gets the first");
     }
 
     #[test]

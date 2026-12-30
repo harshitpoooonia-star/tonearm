@@ -218,6 +218,8 @@ pub struct Deck {
     played: bool,
     lines: Lines,
     asked: Option<String>,
+    /// The service has no lyrics for this song in this length.
+    missed: bool,
     sung: (String, String, (Ink, u8)),
     pose: usize,
     arm_drawn: bool,
@@ -289,6 +291,7 @@ impl Deck {
             played: false,
             lines: vec![],
             asked: None,
+            missed: false,
             sung: Default::default(),
             pose: 0,
             arm_drawn: false,
@@ -334,7 +337,7 @@ impl Deck {
         let next = (&track.title, &track.artist) != (&self.track.title, &self.track.artist);
         if next {
             self.lines = lyrics::parse(&track.words);
-            (self.asked, self.waiting) = (None, false);
+            (self.asked, self.missed, self.waiting) = (None, false, false);
         }
         let ended = self.track.playing && !track.playing && !self.track.length.is_zero() && self.at(now) + Duration::from_secs(3) > self.track.length;
         if let Some(s) = &mut self.side {
@@ -555,11 +558,12 @@ impl Deck {
         self.track.position + if self.track.playing { now.saturating_sub(self.seen) } else { Duration::ZERO }
     }
 
-    /// Where to look up the words, once per song and only if they are wanted and the player had none.
+    /// Where to look up the words, only if they are wanted and the player had none. Once per song, and once more in any
+    /// length when there are none in this one: players and the service often differ by some seconds.
     pub fn lookup(&mut self) -> Option<String> {
         let ask = self.shown()[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
         self.waiting |= ask;
-        ask.then(|| self.asked.insert(lyrics::url(&self.track)).clone())
+        ask.then(|| self.asked.insert(if self.missed { lyrics::wider(&self.track) } else { lyrics::url(&self.track) }).clone())
     }
 
     /// There are words, or an end, that depend on the exact position.
@@ -570,7 +574,11 @@ impl Deck {
     /// The answer to a `lookup`. Late answers for an earlier song are ignored.
     pub fn answer(&mut self, url: &str, json: &str, now: Duration, stage: &mut impl Stage) {
         if self.asked.as_deref() == Some(url) {
-            self.lines = lyrics::parse(&lyrics::synced(json));
+            self.lines = lyrics::parse(&lyrics::synced(json, self.track.length));
+            if self.lines.is_empty() && !self.missed {
+                (self.asked, self.missed) = (None, true);
+                return;
+            }
             self.waiting = false;
             self.tick(now, stage);
         }
@@ -982,6 +990,12 @@ mod tests {
         d.play(song(2), now, &mut s);
         let url = d.lookup().unwrap();
         d.answer(&url, "", now, &mut s);
+        d.tick(now, &mut s);
+        assert_eq!(s.words.last().unwrap(), "-", "still looking");
+        let wider = d.lookup().expect("nothing of this length, so any length");
+        assert!(wider.contains("/api/search?") && d.lookup().is_none(), "{wider}");
+        d.answer(&wider, "[]", now, &mut s);
+        assert_eq!(d.lookup(), None, "and that was all");
         let asked = s.words.last().unwrap().clone();
         assert!(asked.ends_with("?|"), "{asked}");
         assert_eq!(question("Song 2"), question("Song 2"));

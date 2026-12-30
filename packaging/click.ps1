@@ -3,7 +3,7 @@ param($exe = 'dist\Tonearm.exe')
 . "$PSScriptRoot\desk.ps1"
 & "$PSScriptRoot\clear.ps1"
 (New-Object -ComObject Shell.Application).MinimizeAll()
-$player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '400' -PassThru -NoNewWindow -RedirectStandardOutput dist\clicked.txt -RedirectStandardError dist\clicked-errors.txt
+$player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '600' -PassThru -NoNewWindow -RedirectStandardOutput dist\clicked.txt -RedirectStandardError dist\clicked-errors.txt
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null
 foreach ($k in 'Toured', 'Welcomed', 'Desktop', 'Lamp') { Set-ItemProperty $key $k '1' }
 $app = Start-Process $exe -PassThru; Start-Sleep 8
@@ -97,4 +97,27 @@ Need ((Saved Lamp) -eq $was) 'also with the desktop in front'
 Remove-Item $icon
 Tell 0x111 8 0
 if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' }
-Stop-Process $player, $other -ErrorAction SilentlyContinue
+
+# a program that stands in for Explorer has its own window over the desktop, and that one gets the clicks
+$shell = Start-Process target\x86_64-pc-windows-msvc\release\examples\other_shell.exe -PassThru -NoNewWindow; Start-Sleep 2
+$app = Start-Process $exe -PassThru; Start-Sleep 8
+CloseApp; Elsewhere
+$theirs = [W.U]::FindWindow('Progman', $any); $folder = [W.U]::FindWindow('OtherShell', 'A folder')
+Need ([W.U]::FindWindowEx($theirs, $none, 'TonearmRoom', $any) -ne $none) "the room is on the other shell's desktop"
+$p = New-Object W.U+P; $p.X = $x; $p.Y = $y
+Need ([W.U]::WindowFromPoint($p) -eq [W.U]::FindWindow('OtherShell', 'The desktop')) 'its own window lies over the lamp'
+Shot 'click-other-shell'
+foreach ($i in 1..2) {
+  $was = Saved Lamp; Elsewhere; ClickDesk 2480 750
+  Need ((Saved Lamp) -ne $was) "a click on the lamp switches it there too ($i)"
+}
+if (Heard '^session') {
+  $was = Heard '^button'; Elsewhere; ClickDesk 1300 1000
+  Need ((Heard '^button') -eq $was + 1) 'and a click on the record plays or pauses, once'
+}
+[W.U]::MoveWindow($folder, $x - 50, $y - 50, 100, 100, $true) | Out-Null; Start-Sleep 1
+$was = Saved Lamp; ClickDesk 2480 750
+Need ((Saved Lamp) -eq $was) 'one of its folders in front of the lamp keeps its clicks'
+Tell 0x111 8 0
+if (-not $app.WaitForExit(5000)) { throw 'Quit did not end the app' }
+Stop-Process $player, $other, $shell -ErrorAction SilentlyContinue
