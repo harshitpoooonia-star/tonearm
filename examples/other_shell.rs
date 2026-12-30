@@ -4,7 +4,13 @@
 fn main() -> windows::core::Result<()> {
     use windows::Win32::{Foundation::*, UI::{HiDpi::*, WindowsAndMessaging::*}};
     use windows::core::{PCWSTR, w};
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static READY: AtomicBool = AtomicBool::new(false);
     unsafe extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // a click brings a window to the front, but a desktop stays where it is
+        if msg == WM_WINDOWPOSCHANGING && READY.load(Relaxed) {
+            unsafe { (*(l.0 as *mut WINDOWPOS)).flags |= SWP_NOZORDER };
+        }
         unsafe { DefWindowProcW(h, msg, w, l) }
     }
     unsafe {
@@ -21,6 +27,7 @@ fn main() -> windows::core::Result<()> {
         for h in [folder, desk, progman] {
             SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
         }
+        READY.store(true, Relaxed);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             DispatchMessageW(&msg);
