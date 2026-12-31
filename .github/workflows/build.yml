@@ -16,15 +16,34 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup target add x86_64-pc-windows-msvc
       - run: cargo test --release --target x86_64-pc-windows-msvc
-      - run: cargo build --release --target x86_64-pc-windows-msvc --bin tonearm --example fake_player
+      - run: cargo build --release --target x86_64-pc-windows-msvc --bin tonearm --example fake_player --example seed --example other_shell
+        if: ${{ !cancelled() }}
       - run: mkdir dist; copy target\x86_64-pc-windows-msvc\release\tonearm.exe dist\Tonearm.exe
+        if: ${{ !cancelled() }}
       - run: if (Select-String -Quiet -Path dist\Tonearm.exe -Pattern 'VCRUNTIME|api-ms-win-crt') { throw 'needs a runtime that a clean Windows may not have' }
       - run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress | Out-Null }
           & $iscc /Q packaging\windows.iss; if ($LASTEXITCODE) { exit 1 }
+        if: ${{ !cancelled() }}
+      - run: packaging\tour.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\mine.ps1
+        if: ${{ !cancelled() }} # one failed check shouldn't hide the others
+      - run: packaging\wall.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\crate.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\yours.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\wishes.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\survive.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\budget.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\click.ps1
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: dist }
@@ -32,24 +51,44 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-15-intel]
+        os: [macos-15, macos-26, macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version; xcrun --show-sdk-version # with an older SDK, macOS 26 shows the old controls
       - run: cargo test --release
-      - run: cargo build --release --example fake_player
+      - run: cargo build --release --example fake_player --example seed
+        if: ${{ !cancelled() }}
       - run: packaging/mac.sh
+        if: ${{ !cancelled() }}
       - run: codesign --verify --deep --strict --verbose=2 dist/Tonearm.app; lipo -archs dist/Tonearm.app/Contents/MacOS/tonearm; otool -L dist/Tonearm.app/Contents/MacOS/tonearm | head -20
       - run: packaging/gate.sh
         timeout-minutes: 3
       - run: packaging/tour.sh
-        timeout-minutes: 5
-      - run: packaging/budget.sh
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
+      - run: packaging/mine.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+      - run: packaging/wall.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+      - run: packaging/crate.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+      - run: packaging/yours.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 14
+      - run: packaging/wishes.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+      - run: packaging/budget.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 14
       - run: packaging/music.sh
         timeout-minutes: 10
-        if: matrix.os == 'macos-15' # knows where that system's dialogs appear
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }} # knows where that system's dialogs appear
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: "dist/*.*" }

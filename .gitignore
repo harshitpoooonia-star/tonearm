@@ -1,3 +1,4 @@
 target
 dist
 preview/site/room.wasm
+__pycache__

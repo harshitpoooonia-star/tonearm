@@ -1,17 +1,16 @@
 //! Windows: a DirectComposition tree behind the desktop icons. The system compositor turns the
 //! record; this process only wakes for a new track, a click, or the arm's next step.
-use crate::win_window::{self, Window};
-use tonearm::pages::{self, Page, View};
-use tonearm::{apple, deck::*, light::Art, log::log, room::*, scene::*, settings::*, spotify::*};
+use crate::letters;
+use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, Photo, kept}, room::*, scene::*, settings::*, spotify::*, tape::{SHEET, Tape}, tour::Tour};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use windows::Foundation::{TypedEventHandler, Uri};
+use windows::Foundation::{PropertyType, PropertyValue, TypedEventHandler, Uri};
 use windows::Graphics::Imaging::*;
 use windows::Media::Control::*;
-use windows::Storage::Streams::{IRandomAccessStreamReference, RandomAccessStreamReference};
+use windows::Storage::Streams::{DataReader, DataWriter, IRandomAccessStreamReference, InMemoryRandomAccessStream, RandomAccessStreamReference};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -23,34 +22,57 @@ use windows::Win32::Security::Credentials::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Time::SystemTimeToFileTime;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Web::Http::Filters::HttpBaseProtocolFilter;
 use windows::Web::Http::Headers::HttpCredentialsHeaderValue;
 use windows::Web::Http::{HttpClient, HttpMethod, HttpRequestMessage, HttpStringContent};
-use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_ESCAPE};
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 use windows_numerics::{Matrix3x2, Matrix4x4};
 
+#[path = "win_snow.rs"]
+mod snow;
+
 const MSG_TRAY: u32 = WM_APP;
 const MSG_MEDIA: u32 = WM_APP + 1;
-pub const MSG_WINDOWS: u32 = WM_APP + 2;
+const MSG_WINDOWS: u32 = WM_APP + 2;
 const MSG_CLICK: u32 = WM_APP + 3;
 const MSG_TIME: u32 = WM_APP + 4;
 const MSG_LYRICS: u32 = WM_APP + 5;
-pub const MSG_DPI: u32 = WM_APP + 6;
+const MSG_SET: u32 = WM_APP + 6;
 const MSG_SPOTIFY: u32 = WM_APP + 7;
 const MSG_SHARP: u32 = WM_APP + 8;
 const MSG_ROOM: u32 = WM_APP + 9;
 const MSG_NEWS: u32 = WM_APP + 10;
+const MSG_SEEK: u32 = WM_APP + 11;
+const MSG_CLOSED: u32 = WM_APP + 12;
+const MSG_DRESSED: u32 = WM_APP + 13;
+const MSG_PLAYER: u32 = WM_APP + 14;
+const MSG_FACE: u32 = WM_APP + 16;
+const MSG_PHOTO: u32 = WM_APP + 17;
 const TIMER_DECK: usize = 1;
 const TIMER_FADE: usize = 2;
 const TIMER_MEDIA: usize = 3;
 const TIMER_ROOM: usize = 4;
+const TIMER_CLOCK: usize = 5;
+const TIMER_COVER: usize = 6;
+const TIMER_SNOW: usize = 7;
+const TIMER_TYPED: usize = 8;
+/// Missing from the library.
+const TBM_GETPOS: u32 = WM_USER;
 
 /// The hidden window that owns the tray icon and timers. Hooks and media events only post to it.
 static MAIN: AtomicIsize = AtomicIsize::new(0);
+/// The app's window while it is open.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -58,7 +80,7 @@ fn main_window() -> HWND {
     HWND(MAIN.load(Relaxed) as _)
 }
 
-pub fn post(msg: u32, w: usize, l: isize) {
+fn post(msg: u32, w: usize, l: isize) {
     unsafe { _ = PostMessageW(Some(main_window()), msg, WPARAM(w), LPARAM(l)) }
 }
 
@@ -66,16 +88,21 @@ pub fn post(msg: u32, w: usize, l: isize) {
 
 struct Display {
     window: HWND,
+    /// In the app's window, not on the desktop.
+    stage: bool,
     /// Where it was put. Ask `place` instead, a window can be moved.
     area: RECT,
-    /// Part of Tonearm's window, not of the desktop.
-    inside: bool,
-    _target: IDCompositionTarget,
+    target: IDCompositionTarget,
     back: IDCompositionVisual,
     arm: IDCompositionVisual,
     label: IDCompositionVisual,
     spindle: IDCompositionVisual,
     lyric: IDCompositionVisual,
+    tilt: IDCompositionVisual,
+    /// Its `fit`.
+    at: (f64, f64, f64),
+    /// The controls and their glass, in the app's window.
+    skin: Option<Skin>,
     /// Pictures on show, oldest first: `[back, arm, lyric]`.
     shown: [Vec<IDCompositionVisual>; 3],
 }
@@ -84,7 +111,7 @@ impl Display {
     fn place(&self) -> RECT {
         let (mut r, mut p) = (RECT::default(), POINT::default());
         unsafe {
-            if !self.inside || GetClientRect(self.window, &mut r).is_err() || !ClientToScreen(self.window, &mut p).as_bool() {
+            if !self.stage || GetClientRect(self.window, &mut r).is_err() || !ClientToScreen(self.window, &mut p).as_bool() {
                 return self.area;
             }
             _ = OffsetRect(&mut r, p.x, p.y);
@@ -97,6 +124,20 @@ impl Display {
     }
 }
 
+/// What lies on the room in the app's window. Windows' own controls are below all of this, for the keyboard, the
+/// mouse and screen readers; what they look like is drawn here.
+struct Skin {
+    panes: IDCompositionVisual,
+    faces: IDCompositionVisual,
+    write: letters::Write,
+    behind: Option<Backdrop>,
+    glass: Vec<([i32; 4], i32, Style, IDCompositionVisual)>,
+    /// Each control as it was drawn last.
+    drawn: Vec<(Item, State, IDCompositionVisual, IDCompositionSurface)>,
+    /// Pictures to take away once a newer one covers them, or once they have faded out.
+    gone: Vec<(IDCompositionVisual, IDCompositionVisual)>,
+}
+
 struct Screen {
     context: ID3D11DeviceContext,
     comp: IDCompositionDevice,
@@ -106,7 +147,11 @@ struct Screen {
     missing: bool,
     singing: bool,
     still: bool,
+    /// Whose arm, label and lyrics the places below are for.
+    player: usize,
     angle: f32,
+    /// Degrees per second.
+    speed: f32,
     since: Option<Instant>,
 }
 
@@ -155,8 +200,7 @@ fn monitors() -> Vec<(RECT, String)> {
 }
 
 impl Screen {
-    /// On the desktop, except for the displays in `off`, and in this place of Tonearm's window.
-    fn new(off: &[String], desk: bool, inside: Option<RECT>) -> Result<Self> {
+    fn new(off: &[String], set: &Values, desk: bool, window: HWND) -> Result<Self> {
         unsafe {
             let mut device = None;
             let mut context = None;
@@ -170,43 +214,66 @@ impl Screen {
             let turn = comp.CreateRotateTransform()?;
             turn.SetCenterX2(LABEL_SIZE as f32 / 2.0)?;
             turn.SetCenterY2(LABEL_SIZE as f32 / 2.0)?;
-            // Without a graphics card every frame is work for the processor, so there the record stays still.
-            let card = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
-            let software = (card.VendorId, card.DeviceId) == (0x1414, 0x8C);
             let mut animate = BOOL(1);
             _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&raw mut animate as _), Default::default());
-            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], missing: false, singing: false, still: !animate.as_bool() || software, angle: 0.0, since: None };
-            if let Some(area) = inside {
-                s.displays.push(s.display(win_window::handle(), None, area, true)?);
+            let mut s = Screen { context: context.ok_or(Error::from(E_FAIL))?, comp, turn, displays: vec![], missing: false, singing: false, still: !animate.as_bool(), player: 0, angle: 0.0, speed: 0.0, since: None };
+            if !window.is_invalid() {
+                let mut area = RECT::default();
+                GetClientRect(window, &mut area)?;
+                let d = s.display(window, None, area, true, set)?;
+                s.displays.push(d);
             }
-            // Explorer may not have a desktop yet, as when everything starts at login.
-            let place = if desk { desktop() } else { Err(E_FAIL.into()) };
-            for (area, name) in monitors().into_iter().filter(|_| desk) {
-                if !off.contains(&name) {
-                    match place.clone().and_then(|(host, icons)| s.display(host, icons, area, false)) {
-                        Ok(d) => s.displays.push(d),
-                        Err(e) => {
-                            s.missing = true;
-                            log(&format!("no room on a display: {:#x}", e.code().0));
-                        }
-                    }
-                }
-            }
+            s.desk(off, set, desk);
             s.comp.Commit()?;
             Ok(s)
         }
     }
 
-    unsafe fn display(&self, host: HWND, icons: Option<HWND>, area: RECT, inside: bool) -> Result<Display> {
+    /// Puts the room on the desktop, or takes it off. The app's window stays as it is.
+    fn desk(&mut self, off: &[String], set: &Values, desk: bool) {
+        self.close(true);
+        self.missing = false;
+        // Explorer may not have a desktop yet, as when everything starts at login.
+        let place = if desk { desktop() } else { Err(E_FAIL.into()) };
+        for (area, _) in monitors().into_iter().filter(|m| desk && !off.contains(&m.1)) {
+            match place.clone().and_then(|(host, icons)| unsafe { self.display(host, icons, area, false, set) }) {
+                Ok(d) => self.displays.push(d),
+                Err(e) => {
+                    self.missing = true;
+                    log(&format!("no room on a display: {:#x}", e.code().0));
+                }
+            }
+        }
+    }
+
+    /// Takes the rooms down. A window has to let go of the old one before it can get another.
+    fn close(&mut self, keep_stage: bool) {
+        let (keep, gone) = std::mem::take(&mut self.displays).into_iter().partition(|d| keep_stage && d.stage);
+        self.displays = keep;
+        for d in gone {
+            unsafe {
+                let host = GetParent(d.window).ok();
+                _ = d.target.SetRoot(None::<&IDCompositionVisual>);
+                _ = DestroyWindow(d.window);
+                if !d.stage {
+                    _ = RedrawWindow(host, None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                }
+            }
+        }
+        unsafe { _ = self.comp.Commit() };
+    }
+
+    unsafe fn display(&self, host: HWND, icons: Option<HWND>, area: RECT, stage: bool, set: &Values) -> Result<Display> {
         unsafe {
             let mut at = POINT { x: area.left, y: area.top };
-            if !inside {
+            if !stage {
                 _ = ScreenToClient(host, &mut at);
             }
             let (w, h) = (area.right - area.left, area.bottom - area.top);
             let layered = if icons.is_some() { WS_EX_LAYERED } else { Default::default() };
-            let ex = if inside { WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | layered };
-            let window = CreateWindowExW(ex, w!("TonearmRoom"), w!("The room"), WS_CHILD, at.x, at.y, w, h, Some(host), None, None, None)?;
+            let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | layered;
+            let ex = if stage { WS_EX_NOREDIRECTIONBITMAP } else { ex };
+            let window = CreateWindowExW(ex, w!("TonearmRoom"), None, WS_CHILD, at.x, at.y, w, h, Some(host), None, None, None)?;
             if let Some(icons) = icons {
                 SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA)?;
                 SetWindowPos(window, Some(icons), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
@@ -214,27 +281,48 @@ impl Screen {
             _ = ShowWindow(window, SW_SHOWNOACTIVATE);
 
             let c = &self.comp;
-            let target = c.CreateTargetForHwnd(window, false)?;
+            // in the app's window it covers the controls
+            let target = c.CreateTargetForHwnd(if stage { host } else { window }, stage)?;
             let root = c.CreateVisual()?;
-            let (k, x, y) = fit(w as f64, h as f64);
+            let at = fit(w as f64, h as f64, if stage { &WHOLE } else { set });
+            let (k, x, y) = at;
             root.SetTransform2(&Matrix3x2 { m11: k as f32, m12: 0.0, m21: 0.0, m22: k as f32, m31: x as f32, m32: y as f32 })?;
             root.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
             root.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
             let (back, lyric, arm, tilt, label, spindle) = (c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?);
-            arm.SetOffsetX2(CROP[0] as f32)?;
-            arm.SetOffsetY2(CROP[1] as f32)?;
-            spindle.SetOffsetX2(SPINDLE[0] as f32)?;
-            spindle.SetOffsetY2(SPINDLE[1] as f32)?;
-            tilt.SetEffect(&self.lay(&LABEL, (LABEL_SIZE, LABEL_SIZE))?)?;
-            lyric.SetEffect(&self.lay(&LYRIC, LYRIC_SIZE)?)?;
             label.SetTransform(&self.turn)?;
             tilt.AddVisual(&label, true, None)?;
-            for v in [&back, &lyric, &arm, &tilt, &spindle] {
+            for v in [&back, &lyric, &tilt, &spindle, &arm] {
                 // "above no one in particular" means last, so this is back to front
                 root.AddVisual(v, false, None)?;
             }
-            target.SetRoot(&root)?;
-            Ok(Display { window, area, inside, _target: target, back, arm, label, spindle, lyric, shown: Default::default() })
+            let skin = if stage {
+                let (top, panes, faces) = (c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?);
+                for v in [&root, &panes, &faces] {
+                    top.AddVisual(v, false, None)?;
+                }
+                target.SetRoot(&top)?;
+                Some(Skin { panes, faces, write: letters::Write::new()?, behind: None, glass: vec![], drawn: vec![], gone: vec![] })
+            } else {
+                target.SetRoot(&root)?;
+                None
+            };
+            let d = Display { window, stage, area, target, back, arm, label, spindle, lyric, tilt, at, skin, shown: Default::default() };
+            self.arrange(&d)?;
+            Ok(d)
+        }
+    }
+
+    /// Puts arm, label, spindle and lyrics where this record player has them.
+    unsafe fn arrange(&self, d: &Display) -> Result<()> {
+        let p = &MACHINES[self.player];
+        unsafe {
+            d.arm.SetOffsetX2(p.crop[0] as f32)?;
+            d.arm.SetOffsetY2(p.crop[1] as f32)?;
+            d.spindle.SetOffsetX2(p.spindle[0] as f32)?;
+            d.spindle.SetOffsetY2(p.spindle[1] as f32)?;
+            d.tilt.SetEffect(&self.lay(&p.label, (LABEL_SIZE, LABEL_SIZE))?)?;
+            d.lyric.SetEffect(&self.lay(&wall(p, (d.area.right - d.area.left) as f64, d.at), LYRIC_SIZE)?)
         }
     }
 
@@ -257,13 +345,20 @@ impl Screen {
     fn upload(&self, p: &Picture) -> Result<IDCompositionSurface> {
         unsafe {
             let s = self.comp.CreateSurface(p.w as u32, p.h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
+            self.draw(&s, p)?;
+            Ok(s)
+        }
+    }
+
+    /// A picture of the same size as the surface.
+    fn draw(&self, s: &IDCompositionSurface, p: &Picture) -> Result<()> {
+        unsafe {
             let mut o = POINT::default();
             let t: ID3D11Texture2D = s.BeginDraw(None, &mut o)?;
             let (x, y) = (o.x as u32, o.y as u32);
             let area = D3D11_BOX { left: x, top: y, front: 0, right: x + p.w as u32, bottom: y + p.h as u32, back: 1 };
             self.context.UpdateSubresource(&t, 0, Some(&area), p.bgra.as_ptr() as _, p.w as u32 * 4, 0);
-            s.EndDraw()?;
-            Ok(s)
+            s.EndDraw()
         }
     }
 
@@ -313,17 +408,157 @@ impl Screen {
         self.prune(0, 1)?;
         self.prune(1, 1)?;
         self.prune(2, self.singing as usize)?;
-        unsafe { self.comp.Commit() }
+        unsafe {
+            for (from, old) in self.displays.iter_mut().filter_map(|d| d.skin.as_mut()).flat_map(|s| s.gone.drain(..)) {
+                from.RemoveVisual(&old)?;
+            }
+            self.comp.Commit()
+        }
+    }
+
+    /// Brings the controls and their glass in line with what the window shows.
+    fn dress(&mut self) {
+        let Some(n) = self.displays.iter().position(|d| d.skin.is_some()) else { return };
+        let mut skin = self.displays[n].skin.take().unwrap();
+        // a failed call means the graphics device went away; `lost` notices
+        _ = unsafe { self.try_dress(&mut skin) };
+        self.displays[n].skin = Some(skin);
+        unsafe { _ = self.comp.Commit() };
+    }
+
+    /// A picture at a place of the window in pixels. It fades in unless the user wants no motion.
+    unsafe fn put(&self, on: &IDCompositionVisual, s: &IDCompositionSurface, x: i32, y: i32, seconds: f32) -> Result<IDCompositionVisual> {
+        unsafe {
+            let v = self.comp.CreateVisual()?;
+            v.SetContent(s)?;
+            v.SetOffsetX2(x as f32)?;
+            v.SetOffsetY2(y as f32)?;
+            if seconds > 0.0 && !self.still {
+                v.SetEffect(&self.fade(0.0, 1.0, seconds)?)?;
+            }
+            on.AddVisual(&v, false, None)?;
+            Ok(v)
+        }
+    }
+
+    /// Fades a picture out, or takes it away at once if the user wants no motion.
+    unsafe fn drop_out(&self, on: &IDCompositionVisual, v: IDCompositionVisual, seconds: f32, gone: &mut Vec<(IDCompositionVisual, IDCompositionVisual)>) -> Result<()> {
+        unsafe {
+            if self.still {
+                return on.RemoveVisual(&v);
+            }
+            v.SetEffect(&self.fade(1.0, 0.0, seconds)?)?;
+        }
+        gone.push((on.clone(), v));
+        Ok(())
+    }
+
+    unsafe fn try_dress(&self, skin: &mut Skin) -> Result<()> {
+        const QUICK: f32 = 0.18;
+        let Some((items, states, k, wish)) = SHOWN.with(|s| s.try_borrow().ok().map(|s| (s.items.clone(), s.states.clone(), s.k, s.wish))) else { return Ok(()) };
+        let px = |v: f64| (v * k).round() as i32;
+        let panes = panes(&items);
+        unsafe {
+            let before = skin.gone.len();
+            for (at, r, style, v) in std::mem::take(&mut skin.glass) {
+                if panes.iter().any(|p| (p.1, p.2, p.3) == (at, r, style)) {
+                    skin.glass.push((at, r, style, v));
+                } else {
+                    self.drop_out(&skin.panes, v, QUICK, &mut skin.gone)?;
+                }
+            }
+            if let Some(behind) = &skin.behind {
+                for (_, at, r, style) in &panes {
+                    if !skin.glass.iter().any(|g| (g.0, g.1, g.2) == (*at, *r, *style)) {
+                        let v = self.put(&skin.panes, &self.upload(&pane(behind, *at, *r, k, *style, wish))?, px((at[0] - MARGIN) as f64), px((at[1] - MARGIN) as f64), QUICK)?;
+                        skin.glass.push((*at, *r, *style, v));
+                    }
+                }
+            }
+            let same = |a: &Item, b: &Item| (a.id, a.kind, a.at) == (b.id, b.kind, b.at);
+            for (item, state, v, s) in std::mem::take(&mut skin.drawn) {
+                if items.iter().any(|i| same(i, &item)) {
+                    skin.drawn.push((item, state, v, s));
+                } else {
+                    self.drop_out(&skin.faces, v, QUICK, &mut skin.gone)?;
+                }
+            }
+            for (n, item) in items.iter().enumerate() {
+                let state = states.get(n).copied().unwrap_or_default();
+                let old = skin.drawn.iter().position(|d| same(&d.0, item));
+                let typed = matches!(item.kind, Kind::Edit | Kind::Note);
+                if !typed && old.is_some_and(|o| skin.drawn[o].0 == *item && skin.drawn[o].1 == state) {
+                    continue;
+                }
+                let picture = SHOWN.with(|s| face(item, state, &skin.write, &s.try_borrow().ok()?.cards, k, wish, panes.iter().any(|p| p.0 == n)));
+                let Some(mut picture) = picture else { continue };
+                if typed {
+                    write_in(&mut picture, item, &skin.write, k, wish);
+                }
+                match old {
+                    Some(o) => {
+                        let d = &mut skin.drawn[o];
+                        self.draw(&d.3, &picture)?; // the clock does this every second, so no new surface
+                        (d.0, d.1) = (item.clone(), state);
+                    }
+                    None => {
+                        let pad = px(PAD as f64);
+                        let s = self.upload(&picture)?;
+                        let v = self.put(&skin.faces, &s, px(item.at[0] as f64) - pad, px(item.at[1] as f64) - pad, QUICK)?;
+                        if item.kind == Kind::Group {
+                            // below the rows that lie on it
+                            skin.faces.RemoveVisual(&v)?;
+                            skin.faces.AddVisual(&v, true, None)?;
+                        }
+                        skin.drawn.push((item.clone(), state, v, s));
+                    }
+                }
+            }
+            // not on every tick of the clock, which would put the timer off for good
+            if skin.gone.len() > before {
+                SetTimer(Some(main_window()), TIMER_FADE, 1000, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// New light in the room, so the glass over it looks different, too.
+    unsafe fn relight(&self, skin: &mut Skin, back: &Picture) -> Result<()> {
+        let first = skin.behind.replace(Backdrop::new(back)).is_none();
+        let (k, wish) = SHOWN.with_borrow(|s| (s.k, s.wish));
+        let px = |v: i32| (v as f64 * k).round() as i32;
+        for g in &mut skin.glass {
+            let at = g.0;
+            let p = pane(skin.behind.as_ref().unwrap(), at, g.1, k, g.2, wish);
+            let new = unsafe { self.put(&skin.panes, &self.upload(&p)?, px(at[0] - MARGIN), px(at[1] - MARGIN), if first { 0.0 } else { 0.8 })? };
+            // its shadow is see-through, so old ones left below would add up
+            unsafe { self.drop_out(&skin.panes, std::mem::replace(&mut g.3, new), 0.8, &mut skin.gone)? };
+        }
+        Ok(())
     }
 
     fn try_room(&mut self, r: &Room) -> Result<()> {
-        self.show(0, &r.back, 0.8)?;
+        let other = r.player != self.player;
+        if other {
+            self.player = r.player;
+            self.prune(1, 0)?;
+            self.prune(2, 0)?;
+            self.singing = false;
+            self.displays.iter().try_for_each(|d| unsafe { self.arrange(d) })?;
+        }
+        self.show(0, &r.back, if other { 0.3 } else { 0.8 })?;
         let (label, spindle) = (self.upload(&r.label)?, self.upload(&r.spindle)?);
         for d in &self.displays {
             unsafe {
                 d.label.SetContent(&label)?;
                 d.spindle.SetContent(&spindle)?;
             }
+        }
+        if let Some(n) = self.displays.iter().position(|d| d.skin.is_some()) {
+            let mut skin = self.displays[n].skin.take().unwrap();
+            let lit = unsafe { self.relight(&mut skin, &r.back).and_then(|_| self.try_dress(&mut skin)) };
+            self.displays[n].skin = Some(skin);
+            lit?;
         }
         unsafe { self.comp.Commit() }
     }
@@ -345,16 +580,16 @@ impl Screen {
         }
     }
 
-    fn try_spin(&mut self, on: bool) -> Result<()> {
-        const SPEED: f32 = 200.0; // 33 1/3 rpm in degrees per second
+    fn try_spin(&mut self, turn: Option<f32>) -> Result<()> {
         if let Some(t) = self.since.take() {
-            self.angle = (self.angle + t.elapsed().as_secs_f32() * SPEED) % 360.0;
+            self.angle = (self.angle + t.elapsed().as_secs_f32() * self.speed) % 360.0;
         }
         unsafe {
-            if on && !self.still {
+            if let Some(turn) = turn.filter(|_| !self.still) {
+                self.speed = 360.0 / turn;
                 let a = self.comp.CreateAnimation()?;
-                a.AddCubic(0.0, self.angle, SPEED, 0.0, 0.0)?;
-                a.AddRepeat(1.8, 1.8)?;
+                a.AddCubic(0.0, self.angle, self.speed, 0.0, 0.0)?;
+                a.AddRepeat(turn as f64, turn as f64)?;
                 self.turn.SetAngle(&a)?;
                 self.since = Some(Instant::now());
             } else {
@@ -366,7 +601,7 @@ impl Screen {
 
     /// Explorer can put a new wallpaper on top of the room. Puts the room back right under the icons.
     fn surface(&self) {
-        for d in &self.displays {
+        for d in self.displays.iter().filter(|d| !d.stage) {
             unsafe {
                 let Ok(icons) = GetParent(d.window).and_then(|p| FindWindowExW(Some(p), None, w!("SHELLDLL_DefView"), None)) else { continue };
                 let above = GetWindow(d.window, GW_HWNDPREV).map(class_of).unwrap_or_default();
@@ -377,12 +612,15 @@ impl Screen {
         }
     }
 
-    /// True when a maximised or full-screen window hides every display we draw on, or there is none.
+    /// True when nobody can see the room: the window is closed or minimised, and maximised or
+    /// full-screen windows hide every desktop we draw on.
     fn covered(&self) -> bool {
+        /// Places not hidden yet, and whether each one is in the app's window.
+        type Left = Vec<(RECT, bool)>;
         unsafe extern "system" fn each(w: HWND, out: LPARAM) -> BOOL {
             unsafe {
-                let left = &mut *(out.0 as *mut Vec<(RECT, bool)>);
-                if w == win_window::handle() && left.iter().any(|l| l.1) {
+                let left = &mut *(out.0 as *mut Left);
+                if w == app_window() && left.iter().any(|a| a.1) {
                     return false.into(); // what lies below our own window doesn't hide it
                 }
                 let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
@@ -400,8 +638,8 @@ impl Screen {
                 (!left.is_empty()).into()
             }
         }
-        let away = |d: &Display| d.inside && unsafe { IsIconic(win_window::handle()).as_bool() || !IsWindowVisible(win_window::handle()).as_bool() || cloaked(win_window::handle()) };
-        let mut left: Vec<(RECT, bool)> = self.displays.iter().filter(|d| !away(d)).map(|d| (d.place(), d.inside)).collect();
+        let away = |d: &Display| unsafe { d.stage && (!IsWindowVisible(app_window()).as_bool() || IsIconic(app_window()).as_bool()) };
+        let mut left: Left = self.displays.iter().filter(|d| !away(d)).map(|d| (d.place(), d.stage)).collect();
         unsafe { _ = EnumWindows(Some(each), LPARAM(&raw mut left as _)) };
         left.is_empty()
     }
@@ -409,13 +647,7 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        for d in &self.displays {
-            unsafe {
-                let host = GetParent(d.window).ok();
-                _ = DestroyWindow(d.window);
-                _ = RedrawWindow(host, None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-            }
-        }
+        self.close(false);
     }
 }
 
@@ -428,14 +660,14 @@ impl Stage for Screen {
         _ = self.show(1, p, if quick { 0.06 } else { 0.5 });
         unsafe { _ = self.comp.Commit() };
     }
-    fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8> {
-        letters(line, next, size).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1])
+    fn letters(&mut self, line: &str, next: &str, size: f64, style: u8) -> Vec<u8> {
+        letters(line, next, size, style).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1])
     }
     fn lyric(&mut self, p: Option<&Picture>) {
         _ = self.try_lyric(p);
     }
-    fn spin(&mut self, on: bool) {
-        _ = self.try_spin(on);
+    fn spin(&mut self, turn: Option<f32>) {
+        _ = self.try_spin(turn);
     }
     fn wake(&mut self, after: Option<Duration>) {
         unsafe {
@@ -445,10 +677,26 @@ impl Stage for Screen {
             }
         }
     }
+    fn player(&mut self, play: bool) {
+        post(MSG_PLAYER, play as usize, 0);
+    }
+    fn local(&self) -> u64 {
+        let mut t = FILETIME::default();
+        unsafe { _ = SystemTimeToFileTime(&GetLocalTime(), &mut t) };
+        (((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) / 10_000_000).saturating_sub(11_644_473_600)
+    }
 }
 
-fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
+fn letters(line: &str, next: &str, size: f64, style: u8) -> Option<Vec<u8>> {
     let (w, h) = (LYRIC_SIZE.0 as i32, LYRIC_SIZE.1 as i32);
+    static OURS: std::sync::Once = std::sync::Once::new();
+    OURS.call_once(|| FACES.iter().for_each(|f| {
+        // Windows takes only fonts that carry a unique name and a version, too
+        let mut n = 0;
+        if unsafe { AddFontMemResourceEx(f.1.as_ptr() as _, f.1.len() as u32, None, &mut n) }.is_invalid() || n == 0 {
+            log(&format!("Windows doesn't take the typeface {}", f.0));
+        }
+    }));
     unsafe {
         let dc = CreateCompatibleDC(None);
         let head = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
@@ -464,19 +712,22 @@ fn letters(line: &str, next: &str, size: f64) -> Option<Vec<u8>> {
             .into_iter()
             .filter(|p| !p.0.is_empty())
             .map(|(text, size, grey)| {
-                let font = CreateFontW(-(size as i32), 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
+                let face = typeface(style, text);
+                let (weight, name) = face.map_or((600, HSTRING::from("Segoe UI")), |f| (400, HSTRING::from(f)));
+                let how = if text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| matches!(c, '\u{590}'..='\u{8FF}')) { how | DT_RTLREADING } else { how };
+                let font = CreateFontW(-(size as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, &name);
                 let mut text: Vec<u16> = text.encode_utf16().collect();
                 let mut r = RECT { right: w, ..Default::default() };
                 SelectObject(dc, font.into());
                 DrawTextW(dc, &mut text, &mut r, how | DT_CALCRECT);
-                (text, font, grey, r.bottom)
+                (text, font, grey, r.bottom, how)
             })
             .collect();
         let mut y = (h - parts.iter().map(|p| p.3 + 14).sum::<i32>() + 14).max(0) / 2;
-        for (text, font, grey, tall) in &mut parts {
+        for (text, font, grey, tall, how) in &mut parts {
             SelectObject(dc, (*font).into());
             SetTextColor(dc, COLORREF(*grey));
-            DrawTextW(dc, text, &mut RECT { left: 0, top: y, right: w, bottom: h }, how);
+            DrawTextW(dc, text, &mut RECT { left: 0, top: y, right: w, bottom: h }, *how);
             y += *tall + 14;
         }
         _ = GdiFlush();
@@ -497,7 +748,45 @@ fn class_of(w: HWND) -> String {
 }
 
 fn is_shell(w: HWND) -> bool {
-    matches!(class_of(w).as_str(), "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32" | "TonearmRoom")
+    matches!(class_of(w).as_str(), "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32" | "TonearmRoom") || is_their_desktop(w)
+}
+
+/// True for the desktop of a program that stands in for Explorer. RustyFiles, for one, has its own window for the icons,
+/// see-through, over the one that Explorer would have. Its folders, Dock and menus are windows like any other.
+fn is_their_desktop(w: HWND) -> bool {
+    let of = |w: HWND| {
+        let mut id = 0;
+        unsafe { GetWindowThreadProcessId(w, Some(&mut id)) };
+        id
+    };
+    let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+    unsafe {
+        GetWindowLongW(w, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) == WS_EX_TOOLWINDOW.0
+            && FindWindowW(w!("Progman"), None).is_ok_and(|p| of(p) == of(w))
+            && GetWindowRect(w, &mut r).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
+            // RustyFiles leaves the last row free, or Windows would take it for a game
+            && r.right - r.left >= m.rcMonitor.right - m.rcMonitor.left
+            && r.bottom - r.top + 1 >= m.rcMonitor.bottom - m.rcMonitor.top
+    }
+}
+
+/// True on an icon of the desktop, whose clicks are its own.
+fn on_icon(p: POINT) -> bool {
+    let (mut thing, mut part) = (None, Default::default());
+    let role = unsafe { AccessibleObjectFromPoint(p, &mut thing, &mut part).ok().and(thing).and_then(|t| t.get_accRole(&part).ok()) };
+    role.and_then(|r| i32::try_from(&r).ok()) == Some(ROLE_SYSTEM_LISTITEM as i32)
+}
+
+/// True while the window in front fills its whole display, as games and films do.
+fn full_screen() -> bool {
+    let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+    unsafe {
+        let w = GetForegroundWindow();
+        let known = GetWindowRect(w, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool();
+        let a = m.rcMonitor;
+        known && !is_shell(w) && !IsZoomed(w).as_bool() && r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom
+    }
 }
 
 /// Windows keeps suspended apps "visible" but cloaked.
@@ -545,13 +834,15 @@ impl Media {
         }
     }
 
-    fn time(&self) -> Option<(Duration, Duration)> {
+    /// Position and length. Some players never say where they are; those have no position, and the deck counts by itself.
+    fn time(&self) -> Option<(Option<Duration>, Duration)> {
         let s = self.session.as_ref()?;
         let t = s.GetTimelineProperties().ok()?;
         // The position is from when the player last reported it, which can be long ago.
         let reported = t.LastUpdatedTime().ok()?.universal_time;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64 / 100 + 116_444_736_000_000_000;
-        Some(timeline(t.Position().ok()?.duration, t.EndTime().ok()?.duration, reported, now, self.playing()))
+        let (position, length) = timeline(t.Position().ok()?.duration, t.EndTime().ok()?.duration, reported, now, self.playing());
+        Some(((reported > 0).then_some(position), length))
     }
 
     fn playing(&self) -> bool {
@@ -572,10 +863,12 @@ impl Media {
             a.rgb.hash(&mut h);
             h.finish()
         });
+        let same = (&title, &artist) == (&old.title, &old.artist);
         let (position, length) = self.time().unwrap_or_default();
+        let position = position.unwrap_or(if same { old.position } else { Duration::ZERO });
         // Players often announce the title first and the picture a moment later: keep the old sleeve until then.
-        let (art, art_id) = if art.is_none() && (&title, &artist) == (&old.title, &old.artist) { (old.art.clone(), old.art_id) } else { (art, art_id) };
-        Some(Track { title, artist, album, words: String::new(), art_id, art, playing: self.playing(), position, length })
+        let (art, art_id) = if art.is_none() && same { (old.art.clone(), old.art_id) } else { (art, art_id) };
+        Some(Track { title, artist, album, words: String::new(), art_id, art, playing: self.playing(), position, length, wear: None })
     }
 }
 
@@ -628,6 +921,128 @@ fn sharpen(id: u64, title: String) {
     });
 }
 
+/// A photo for the wall that the user has just chosen.
+static PHOTOS: Mutex<Option<Photo>> = Mutex::new(None);
+
+/// One question at a time.
+static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Does this on a plain thread and waits for it. Pictures are read and written by services whose answers never
+/// reach a thread that shows a dialog, while it waits.
+fn elsewhere<T: Send>(f: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|s| s.spawn(f).join()).unwrap_or(Err(E_FAIL.into()))
+}
+
+/// Asks for a picture. On a thread of its own, since the question stays open for as long as the user likes.
+fn ask_for_photo() {
+    if ASKING.swap(true, Relaxed) {
+        return;
+    }
+    let owner = app_window().0 as isize;
+    std::thread::spawn(move || {
+        let ask = || -> Result<Photo> {
+            unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+                let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                d.SetTitle(w!("Choose a photo for the wall"))?;
+                d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.heic;*.webp;*.bmp;*.gif;*.tif;*.tiff") }])?;
+                d.Show(Some(HWND(owner as _)))?;
+                let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path = name.to_string();
+                CoTaskMemFree(Some(name.0 as _));
+                let file = std::fs::read(path?).map_err(|_| Error::from(E_FAIL))?;
+                elsewhere(|| photo(&file))
+            }
+        };
+        match ask() {
+            Ok(p) => {
+                *PHOTOS.lock().unwrap() = Some(p);
+                post(MSG_PHOTO, 0, 0);
+            }
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => {}
+            Err(e) => {
+                log(&format!("the photo can't be opened: {:#x}", e.code().0));
+                unsafe { MessageBoxW(Some(HWND(owner as _)), w!("Tonearm can't open this picture. Try another one, or save it as a JPEG first."), w!("Tonearm"), MB_ICONINFORMATION) };
+            }
+        }
+        ASKING.store(false, Relaxed);
+    });
+}
+
+/// Asks where the picture of a mixtape should go, and paints it there.
+fn save_tape(tape: Tape, design: u8) {
+    if ASKING.swap(true, Relaxed) {
+        return;
+    }
+    let owner = app_window().0 as isize;
+    std::thread::spawn(move || {
+        let save = || -> Result<()> {
+            unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+                let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+                d.SetTitle(w!("Save the mixtape as a picture"))?;
+                d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("JPEG picture"), pszSpec: w!("*.jpg") }])?;
+                d.SetDefaultExtension(w!("jpg"))?;
+                d.SetFileName(&HSTRING::from(tape.file()))?;
+                d.Show(Some(HWND(owner as _)))?;
+                let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path = name.to_string();
+                CoTaskMemFree(Some(name.0 as _));
+                let rgb = tape.sheet(design, &mut |t, size, style| letters(t, "", size, style).unwrap_or_else(|| vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1]));
+                std::fs::write(path?, elsewhere(|| jpeg(&rgb, SHEET))?).map_err(|_| E_FAIL.into())
+            }
+        };
+        match save() {
+            Err(e) if e.code() != ERROR_CANCELLED.to_hresult() => {
+                log(&format!("the mixtape can't be saved as a picture: {:#x}", e.code().0));
+                unsafe { MessageBoxW(Some(HWND(owner as _)), w!("Tonearm can't save the picture there. Try another folder."), w!("Tonearm"), MB_ICONINFORMATION) };
+            }
+            _ => {}
+        }
+        ASKING.store(false, Relaxed);
+    });
+}
+
+fn jpeg(rgb: &[u8], w: usize) -> Result<Vec<u8>> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let how = BitmapPropertySet::new()?;
+    how.Insert(h!("ImageQuality"), &BitmapTypedValue::Create(&PropertyValue::CreateSingle(0.93)?, PropertyType::Single)?)?;
+    let e = BitmapEncoder::CreateWithEncodingOptionsAsync(BitmapEncoder::JpegEncoderId()?, &stream, &how)?.join()?;
+    let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+    e.SetPixelData(BitmapPixelFormat::Rgba8, BitmapAlphaMode::Ignore, w as u32, (rgb.len() / w / 3) as u32, 96.0, 96.0, &rgba)?;
+    e.FlushAsync()?.join()?;
+    let mut out = vec![0; stream.Size()? as usize];
+    let r = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+    r.LoadAsync(out.len() as u32)?.join()?;
+    r.ReadBytes(&mut out)?;
+    Ok(out)
+}
+
+/// Reads a picture file, the right way up.
+fn photo(file: &[u8]) -> Result<Photo> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(file)?;
+    writer.StoreAsync()?.join()?;
+    stream.Seek(0)?;
+    let d = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    let (w, h) = kept(d.PixelWidth()? as f64, d.PixelHeight()? as f64);
+    let t = BitmapTransform::new()?;
+    t.SetScaledWidth(w as u32)?;
+    t.SetScaledHeight(h as u32)?;
+    t.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+    let px = d
+        .GetPixelDataTransformedAsync(BitmapPixelFormat::Rgba8, BitmapAlphaMode::Ignore, &t, ExifOrientationMode::RespectExifOrientation, ColorManagementMode::ColorManageToSRgb)?
+        .join()?
+        .DetachPixelData()?;
+    // a camera held upright writes its picture lying down
+    let (w, h) = if d.OrientedPixelWidth()? == d.PixelWidth()? { (w, h) } else { (h, w) };
+    if px.len() != w * h * 4 {
+        return Err(E_FAIL.into());
+    }
+    Ok(Photo { w, h, rgb: px.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect() })
+}
+
 /// The answer to the last lyrics lookup: its address and what came back.
 static ANSWER: Mutex<Option<(String, String)>> = Mutex::new(None);
 
@@ -638,7 +1053,16 @@ fn look_up(url: String) {
             c.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(h!("Tonearm/0.3"))?;
             c.GetStringAsync(&Uri::CreateUri(&HSTRING::from(&url))?)?.join()
         };
-        let text = get().map(|t| t.to_string_lossy()).unwrap_or_default();
+        let mut text = get();
+        for wait in AGAIN {
+            // 0x8019: the service did answer, it only has nothing
+            if text.as_ref().map_or_else(|e| e.code().0 as u32 >> 16 == 0x8019, |_| true) {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(wait));
+            text = get();
+        }
+        let text = text.map(|t| t.to_string_lossy()).unwrap_or_default();
         *ANSWER.lock().unwrap() = Some((url, text));
         post(MSG_LYRICS, 0, 0);
     });
@@ -719,6 +1143,8 @@ fn control(s: Option<GlobalSystemMediaTransportControlsSession>, c: Command) {
         let try_here = |s: &GlobalSystemMediaTransportControlsSession| -> Result<bool> {
             match c {
                 Command::PlayPause => s.TryTogglePlayPauseAsync()?.join(),
+                Command::Play => s.TryPlayAsync()?.join(),
+                Command::Pause => s.TryPauseAsync()?.join(),
                 Command::Next => s.TrySkipNextAsync()?.join(),
                 Command::Previous => s.TrySkipPreviousAsync()?.join(),
                 Command::Seek(t) => s.TryChangePlaybackPositionAsync((t.as_nanos() / 100) as i64)?.join(),
@@ -727,6 +1153,9 @@ fn control(s: Option<GlobalSystemMediaTransportControlsSession>, c: Command) {
         let done = s.as_ref().is_some_and(|s| try_here(s).unwrap_or(false));
         // Another player that refuses must not make Spotify jump instead.
         let spotify = s.as_ref().is_none_or(|s| s.SourceAppUserModelId().is_ok_and(|i| i.to_string_lossy().contains("Spotify")));
+        if !done {
+            log(if s.is_some() { "the player on this computer did not do what it was asked" } else { "no player on this computer to ask" });
+        }
         if !done && spotify && SPOTIFY.connected() {
             SPOTIFY.send(c);
         }
@@ -766,34 +1195,581 @@ fn at_login() -> bool {
 
 fn set_at_login(on: bool) {
     match std::env::current_exe() {
-        Ok(p) if on => write(RUN, w!("Tonearm"), &format!("\"{}\" --quiet", p.display())),
+        Ok(p) if on => write(RUN, w!("Tonearm"), &format!("\"{}\"", p.display())),
         _ => unsafe { _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Tonearm")) },
     }
 }
 
-pub fn send(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+// ---------------------------------------------------------------- the window
+
+/// Added to a command to make a control's id, because Windows keeps 1 and 2 for Enter and Esc.
+const CONTROL: usize = 3000;
+/// SS_NOPREFIX: the words as they are.
+const SS_NOPREFIX: u32 = 0x80;
+
+/// What the window shows now. Never borrowed while Windows is asked to do something.
+#[derive(Default)]
+struct Shown {
+    items: Vec<Item>,
+    /// What the mouse and the keyboard do to each of them.
+    states: Vec<State>,
+    /// Screen pixels to a point of the layout.
+    k: f64,
+    /// For what people type.
+    font: HFONT,
+    wish: Wish,
+    paper: HBRUSH,
+    cards: Vec<Picture>,
+    /// The needle is being moved, so the clock must not move it back.
+    dragging: bool,
+    /// The window that shows what a symbol means.
+    tip: HWND,
+}
+
+/// Our colours, or the user's own when they need high contrast.
+fn wish() -> Wish {
+    unsafe {
+        let mut h = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+        _ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, h.cbSize, Some(&raw mut h as _), Default::default());
+        if h.dwFlags.contains(HCF_HIGHCONTRASTON) {
+            let sys = |i| swap(GetSysColor(i));
+            return Wish { solid: true, edges: true, panel: sys(COLOR_WINDOW), ink: sys(COLOR_WINDOWTEXT), faint: sys(COLOR_WINDOWTEXT), gold: sys(COLOR_HIGHLIGHT), on_gold: sys(COLOR_HIGHLIGHTTEXT) };
+        }
+        // Settings, Personalisation, Colours, Transparency effects
+        let (mut on, mut n) = (1u32, 4u32);
+        _ = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("EnableTransparency"), RRF_RT_REG_DWORD, None, Some(&raw mut on as _), Some(&mut n));
+        Wish::new(on == 0, false)
+    }
+}
+
+thread_local!(static SHOWN: RefCell<Shown> = RefCell::default());
+
+/// 0xRRGGBB to Windows' 0xBBGGRR and back.
+fn swap(c: u32) -> u32 {
+    c.swap_bytes() >> 8
+}
+
+fn app_window() -> HWND {
+    HWND(WINDOW.load(Relaxed) as _)
+}
+
+fn send(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     unsafe { SendMessageW(h, msg, Some(WPARAM(w)), Some(LPARAM(l))).0 }
+}
+
+fn control_of(id: usize) -> Option<HWND> {
+    unsafe { GetDlgItem(Some(app_window()), (CONTROL + id) as i32).ok() }
+}
+
+/// The item that a control was made for. Controls keep its number.
+fn item_of(h: HWND) -> Option<Item> {
+    let i = unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as usize;
+    SHOWN.with(|s| s.try_borrow().ok()?.items.get(i.checked_sub(1)?).cloned())
+}
+
+/// Sets up the window for the display it is on: its size, letters and colours.
+fn dress(h: HWND, at: Option<POINT>) -> Result<()> {
+    unsafe {
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m);
+        let work = m.rcWork;
+        // smaller on a display it would not fit
+        let fits = ((work.right - work.left) as f64 / SIZE.0 as f64).min((work.bottom - work.top) as f64 / SIZE.1 as f64);
+        let k = (GetDpiForWindow(h) as f64 / 96.0).min(fits.max(0.5));
+        let (w, tall) = ((SIZE.0 as f64 * k) as i32, (SIZE.1 as f64 * k) as i32);
+        let at = at.unwrap_or(POINT { x: (work.left + work.right - w) / 2, y: (work.top + work.bottom - tall) / 2 });
+        let wish = wish();
+        let new = Shown {
+            k,
+            font: CreateFontW(-(13.0 * k).round() as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Inter")),
+            wish,
+            paper: CreateSolidBrush(COLORREF(if wish.edges { swap(wish.panel) } else { 0 })),
+            cards: CARDS.iter().map(|c| decode_picture(c)).collect(),
+            ..Default::default()
+        };
+        bare(h);
+        undress(SHOWN.replace(new));
+        windows::core::link!("dwmapi.dll" "system" fn DwmSetWindowAttribute(w: HWND, a: u32, v: *const u32, n: u32) -> HRESULT);
+        windows::core::link!("dwmapi.dll" "system" fn DwmExtendFrameIntoClientArea(w: HWND, m: *const MARGINS) -> HRESULT);
+        _ = DwmSetWindowAttribute(h, 20, &1, 4); // dark
+        _ = DwmSetWindowAttribute(h, 33, &2, 4); // round corners, where Windows has them
+        _ = DwmExtendFrameIntoClientArea(h, &MARGINS { cyBottomHeight: 1, ..Default::default() }); // keeps the shadow
+        SetWindowPos(h, None, at.x, at.y, w, tall, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    }
+}
+
+fn undress(old: Shown) {
+    unsafe {
+        _ = DeleteObject(old.font.into());
+        _ = DeleteObject(old.paper.into());
+        _ = DestroyWindow(old.tip);
+    }
+}
+
+/// Takes all controls off the window, but not the room.
+fn bare(h: HWND) {
+    unsafe {
+        let mut next = GetWindow(h, GW_CHILD).ok();
+        while let Some(c) = next {
+            next = GetWindow(c, GW_HWNDNEXT).ok();
+            if class_of(c) != "TonearmRoom" {
+                _ = DestroyWindow(c);
+            }
+        }
+    }
+}
+
+/// Brings the window in line with what there is to show.
+fn show_items(items: Vec<Item>) {
+    let h = app_window();
+    if h.is_invalid() {
+        return;
+    }
+    let same = SHOWN.with_borrow_mut(|s| {
+        let same = same_places(&s.items, &items);
+        s.items.clone_from(&items);
+        if !same {
+            s.states = vec![State::default(); items.len()];
+        }
+        same
+    });
+    unsafe {
+        if !same {
+            let focus = GetDlgCtrlID(GetFocus());
+            _ = SendMessageW(h, WM_SETREDRAW, Some(WPARAM(0)), None);
+            bare(h);
+            tips(h);
+            for (i, item) in items.iter().enumerate() {
+                if let Err(e) = make(h, i, item) {
+                    log(&format!("no control: {:#x}", e.code().0));
+                }
+            }
+            // the same button if it is still there, so Enter goes on and on
+            let main = main_item(&items).and_then(control_of);
+            // the room gets the clicks that nothing else wants
+            if let Ok(room) = FindWindowExW(Some(h), None, w!("TonearmRoom"), None) {
+                _ = SetWindowPos(room, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            if let Some(c) = GetDlgItem(Some(h), focus).ok().filter(|_| focus > 0).or(main) {
+                _ = SetFocus(Some(c));
+            }
+            _ = SendMessageW(h, WM_SETREDRAW, Some(WPARAM(1)), None);
+            _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        }
+        let mut next = GetWindow(h, GW_CHILD).ok();
+        while let Some(c) = next {
+            next = GetWindow(c, GW_HWNDNEXT).ok();
+            if let Some(i) = item_of(c) {
+                fill(c, &i);
+            }
+        }
+    }
+}
+
+/// What Enter does where no button has the keyboard.
+fn main_item(items: &[Item]) -> Option<usize> {
+    items.iter().find(|i| i.kind == Kind::Primary).or(items.iter().find(|i| i.id == PLAY)).map(|i| i.id)
+}
+
+/// The window for the words that explain a symbol.
+unsafe fn tips(h: HWND) {
+    windows::core::link!("uxtheme.dll" "system" fn SetWindowTheme(w: HWND, a: PCWSTR, b: PCWSTR) -> HRESULT);
+    unsafe {
+        let new = CreateWindowExW(WS_EX_TOPMOST, w!("tooltips_class32"), None, WS_POPUP | WINDOW_STYLE(TTS_NOPREFIX | TTS_ALWAYSTIP), 0, 0, 0, 0, Some(h), None, None, None).unwrap_or_default();
+        _ = SetWindowTheme(new, w!("DarkMode_Explorer"), PCWSTR::null());
+        _ = DestroyWindow(SHOWN.with_borrow_mut(|s| std::mem::replace(&mut s.tip, new)));
+    }
+}
+
+unsafe fn tip(h: HWND, c: HWND, text: &str, msg: u32) {
+    let mut text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let t = TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, uFlags: TTF_IDISHWND | TTF_SUBCLASS, hwnd: h, uId: c.0 as usize, lpszText: PWSTR(text.as_mut_ptr()), ..Default::default() };
+    send(SHOWN.with_borrow(|s| s.tip), msg, 0, &raw const t as isize);
+}
+
+/// What a screen reader says for a control that has no words of its own.
+unsafe fn name(c: HWND, what: GUID, text: &str) {
+    unsafe {
+        if let Ok(s) = CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER) {
+            _ = s.SetHwndPropStr(c, OBJID_CLIENT.0 as u32, CHILDID_SELF, what, &HSTRING::from(text));
+        }
+    }
+}
+
+/// Which option of its item a radio button is.
+fn option_of(c: HWND, i: &Item) -> usize {
+    (unsafe { GetDlgCtrlID(c) } as usize).saturating_sub(CONTROL + i.id)
+}
+
+/// The words in a control, with plain line ends.
+fn text_of(c: HWND) -> String {
+    unsafe {
+        let mut b = vec![0u16; GetWindowTextLengthW(c) as usize + 1];
+        let n = GetWindowTextW(c, &mut b) as usize;
+        String::from_utf16_lossy(&b[..n]).replace("\r\n", "\n")
+    }
+}
+
+fn fill(c: HWND, i: &Item) {
+    unsafe {
+        match i.kind {
+            Kind::Check | Kind::Card(_) | Kind::Choice(_) => {
+                let on = if let Kind::Choice(_) = i.kind { i.value == option_of(c, i) } else { i.value == 1 };
+                if (send(c, BM_GETCHECK, 0, 0) == 1) != on {
+                    send(c, BM_SETCHECK, on as usize, 0);
+                }
+            }
+            Kind::Slider if !SHOWN.with_borrow(|s| s.dragging) => _ = send(c, TBM_SETPOS, 1, i.value as isize),
+            Kind::Slider => {}
+            Kind::Edit if i.id == CLIENT => {}
+            _ => {
+                if text_of(c) != i.text {
+                    _ = SetWindowTextW(c, &HSTRING::from(i.text.replace('\n', "\r\n")));
+                    if matches!(i.kind, Kind::Symbol | Kind::Image(_)) {
+                        tip(app_window(), c, &i.text, TTM_UPDATETIPTEXTW);
+                    }
+                }
+            }
+        }
+        if IsWindowEnabled(c).as_bool() != i.live {
+            _ = EnableWindow(c, i.live);
+        }
+    }
+}
+
+fn make(h: HWND, n: usize, i: &Item) -> Result<()> {
+    let (k, font) = SHOWN.with_borrow(|s| (s.k, s.font));
+    let px = |v: i32| (v as f64 * k).round() as i32;
+    let [x, y, w, tall] = i.at;
+    let add = |class: PCWSTR, text: &str, style: u32, [x, y, w, tall]: [i32; 4], id: usize| -> Result<HWND> {
+        unsafe {
+            let c = CreateWindowExW(Default::default(), class, &HSTRING::from(text), WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style), px(x), px(y), px(x + w) - px(x), px(y + tall) - px(y), Some(h), Some(HMENU(id as _)), None, None)?;
+            SetWindowLongPtrW(c, GWLP_USERDATA, n as isize + 1);
+            Ok(c)
+        }
+    };
+    let (tab, group) = (WS_TABSTOP.0, WS_GROUP.0);
+    let radio = |first: bool, on: bool| BS_AUTORADIOBUTTON as u32 | if first { group } else { 0 } | if on { tab } else { 0 };
+    let id = CONTROL + i.id;
+    match i.kind {
+        // only to look at
+        Kind::Pane | Kind::Panel | Kind::Group => {}
+        // the words are for a screen reader, and for a sleeve without a cover
+        Kind::Image(_) => unsafe {
+            let c = add(w!("BUTTON"), &i.text, tab | group, i.at, id)?;
+            tip(h, c, &i.text, TTM_ADDTOOLW);
+        },
+        // a switch between two looks, so that a screen reader says which one it is
+        Kind::Symbol => unsafe {
+            let c = add(w!("BUTTON"), &i.text, tab | group, i.at, id)?;
+            tip(h, c, &i.text, TTM_ADDTOOLW);
+        },
+        Kind::Button | Kind::Primary => _ = add(w!("BUTTON"), &i.text, tab | group, i.at, id)?,
+        Kind::Check => _ = add(w!("BUTTON"), &i.text, BS_AUTOCHECKBOX as u32 | tab | group, i.at, id)?,
+        Kind::Card(_) => {
+            let before = n > 0 && SHOWN.with_borrow(|s| matches!(s.items[n - 1].kind, Kind::Card(_)));
+            _ = add(w!("BUTTON"), &i.text, radio(!before, i.value == 1), i.at, id)?;
+        }
+        Kind::Choice(row) => {
+            let o = ROWS[row].options;
+            for (j, text) in o.iter().enumerate() {
+                let (from, to) = (w * j as i32 / o.len() as i32, w * (j as i32 + 1) / o.len() as i32);
+                let c = add(w!("BUTTON"), text, radio(j == 0, i.value == j), [x + from, y, to - from, tall], id + j)?;
+                unsafe { name(c, PROPID_ACC_DESCRIPTION, i.label()) };
+            }
+        }
+        Kind::Slider => {
+            let c = add(w!("msctls_trackbar32"), i.label(), TBS_NOTICKS | TBS_FIXEDLENGTH | tab | group, i.at, id)?;
+            unsafe { name(c, PROPID_ACC_NAME, i.label()) };
+            send(c, TBM_SETRANGE, 0, (NOTCHES as isize) << 16);
+            send(c, TBM_SETTHUMBLENGTH, px(18) as usize, 0);
+            send(c, TBM_SETLINESIZE, 0, 10);
+            send(c, TBM_SETPAGESIZE, 0, 50);
+        }
+        Kind::Edit | Kind::Note => {
+            let (style, inset) = if i.kind == Kind::Edit { (ES_AUTOHSCROLL as u32, EDIT_IN) } else { ((ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32, NOTE_IN) };
+            let at = [x + inset.0, y + inset.1, w - 2 * inset.0, tall - 2 * inset.1];
+            let c = add(w!("EDIT"), &i.text.replace('\n', "\r\n"), style | tab | group, at, id)?;
+            send(c, WM_SETFONT, font.0 as usize, 0);
+            send(c, EM_LIMITTEXT, if i.id == CLIENT { 128 } else { room_for(i.id) }, 0);
+            unsafe {
+                name(c, PROPID_ACC_NAME, i.label());
+                _ = SetWindowSubclass(c, Some(on_edit), 1, 0);
+            }
+        }
+        _ => _ = add(w!("STATIC"), &i.text, SS_NOPREFIX | group, i.at, id)?,
+    }
+    Ok(())
+}
+
+/// How far the words lie inside a box to type in, in points.
+const EDIT_IN: (i32, i32) = (12, 6);
+const NOTE_IN: (i32, i32) = (12, 10);
+
+/// Tells that a box to type in may look different. Windows draws the cursor and new letters without asking anybody.
+unsafe extern "system" fn on_edit(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    let done = unsafe { DefSubclassProc(h, msg, w, l) };
+    let looks = matches!(msg, WM_PAINT | WM_KEYDOWN | WM_KEYUP | WM_CHAR | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_SETTEXT | WM_SETFOCUS | WM_KILLFOCUS | WM_PASTE | WM_CUT | WM_UNDO | WM_MOUSEWHEEL | WM_IME_COMPOSITION);
+    if looks || msg == WM_MOUSEMOVE && w.0 & 1 == 1 {
+        note_state(h, State { focus: (unsafe { GetFocus() } == h).then_some(0), ..Default::default() });
+        post(MSG_FACE, 0, 0);
+    }
+    done
+}
+
+/// Puts what was typed into the picture of its box, with the selection and the cursor.
+fn write_in(p: &mut Picture, i: &Item, write: &letters::Write, k: f64, wish: Wish) {
+    let Some(c) = control_of(i.id) else { return };
+    let px = |v: i32| (v as f64 * k).round() as i32;
+    let inset = if i.kind == Kind::Edit { EDIT_IN } else { NOTE_IN };
+    let (left, top) = (px(PAD) + px(i.at[0] + inset.0) - px(i.at[0]), px(PAD) + px(i.at[1] + inset.1) - px(i.at[1]));
+    unsafe {
+        let mut r = RECT::default();
+        _ = GetClientRect(c, &mut r);
+        let (w, h) = (r.right, r.bottom);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let mut sheet = if GetWindowTextLengthW(c) == 0 {
+            // what belongs in here, until there is something
+            let words = Words { text: i.label(), size: (13.0 * k) as f32, line: (18.0 * k).round() as f32, bold: false, time: false, symbol: false, side: 0.0, wrap: false };
+            let rows = h.max(px(18)) as usize;
+            let up = if i.kind == Kind::Edit { (rows as i32 - h) / 2 + 1 } else { 0 };
+            let ink = write.draw(&words, w as usize, rows);
+            let f = [wish.faint & 255, wish.faint >> 8 & 255, wish.faint >> 16 & 255];
+            (0..(w * h) as usize).map(|n| ink.get(n + (up * w).max(0) as usize).map_or(0, |v| *v as u32)).map(|a| [(f[0] * a / 255) as u8, (f[1] * a / 255) as u8, (f[2] * a / 255) as u8, a as u8]).collect::<Vec<_>>()
+        } else {
+            let dc = CreateCompatibleDC(None);
+            let head = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
+            let mut bits = std::ptr::null_mut();
+            let Ok(sheet) = CreateDIBSection(Some(dc), &BITMAPINFO { bmiHeader: head, ..Default::default() }, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                _ = DeleteDC(dc);
+                return;
+            };
+            let blank = SelectObject(dc, sheet.into());
+            send(c, WM_PRINT, dc.0 as usize, (PRF_CLIENT | PRF_ERASEBKGND) as isize);
+            _ = GdiFlush();
+            // white on black, so the brightest colour says how much covers the glass
+            let px = std::slice::from_raw_parts(bits as *const [u8; 4], (w * h) as usize).iter().map(|p| [p[0], p[1], p[2], if wish.edges { 255 } else { p[0].max(p[1]).max(p[2]) }]).collect();
+            SelectObject(dc, blank);
+            _ = DeleteObject(sheet.into());
+            _ = DeleteDC(dc);
+            px
+        };
+        let mut at = POINT::default();
+        if GetFocus() == c && GetCaretPos(&mut at).is_ok() {
+            let g = wish.gold;
+            for y in at.y.max(0)..(at.y + px(16)).min(h) {
+                for x in at.x.clamp(0, w - 1)..(at.x + px(1) + 1).min(w) {
+                    sheet[(y * w + x) as usize] = [g as u8, (g >> 8) as u8, (g >> 16) as u8, 255];
+                }
+            }
+        }
+        for (n, s) in sheet.iter().enumerate() {
+            let (x, y) = (left + n as i32 % w, top + n as i32 / w);
+            if (x as usize) < p.w && (y as usize) < p.h {
+                p.bgra[(y as usize * p.w + x as usize) * 4..][..4].iter_mut().zip(s).for_each(|(d, v)| *d = (*v as u32 + *d as u32 * (255 - s[3] as u32) / 255).min(255) as u8);
+            }
+        }
+    }
+}
+
+/// Keeps what is happening to a control, and has it drawn again if that changes how it looks.
+fn note_state(c: HWND, new: State) {
+    let n = unsafe { GetWindowLongPtrW(c, GWLP_USERDATA) } as usize;
+    let changed = SHOWN.with(|s| {
+        let Ok(mut s) = s.try_borrow_mut() else { return true };
+        let Some(old) = n.checked_sub(1).and_then(|n| s.states.get_mut(n)) else { return false };
+        std::mem::replace(old, new) != new
+    });
+    if changed {
+        post(MSG_FACE, 0, 0);
+    }
+}
+
+/// Windows wants to draw a control, so something about it changed. It is covered: only keep what happened to it.
+unsafe fn look(d: &NMCUSTOMDRAW, i: &Item) {
+    let h = d.hdr.hwndFrom;
+    let state = d.uItemState.0;
+    unsafe { FillRect(d.hdc, &d.rc, SHOWN.with_borrow(|s| s.paper)) };
+    let part = if matches!(i.kind, Kind::Choice(_)) { option_of(h, i) } else { 0 };
+    let (hot, down) = (state & CDIS_HOT.0 != 0, state & CDIS_SELECTED.0 != 0);
+    let focus = state & CDIS_FOCUS.0 != 0 && send(h, WM_QUERYUISTATE, 0, 0) & 1 == 0; // only after using the keyboard
+    // the options of a choice share one picture: one may lose the mouse after the next one got it
+    let old = SHOWN.with_borrow(|s| (unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as usize).checked_sub(1).and_then(|n| s.states.get(n).copied())).unwrap_or_default();
+    let keep = |old: Option<usize>, on: bool| if on { Some(part) } else { old.filter(|p| *p != part) };
+    note_state(h, State { hot: keep(old.hot, hot), down: if hot || old.hot == Some(part) { down } else { old.down }, focus: keep(old.focus, focus) });
+}
+
+unsafe fn look_slider(d: &NMCUSTOMDRAW) -> LRESULT {
+    let h = d.hdr.hwndFrom;
+    match d.dwDrawStage {
+        CDDS_PREPAINT => return LRESULT(CDRF_NOTIFYITEMDRAW as isize),
+        CDDS_ITEMPREPAINT => {}
+        _ => return LRESULT(CDRF_DODEFAULT as isize),
+    }
+    if d.dwItemSpec == TBCD_THUMB as usize {
+        let dragging = SHOWN.with_borrow(|s| s.dragging);
+        let focus = unsafe { GetFocus() } == h && send(h, WM_QUERYUISTATE, 0, 0) & 1 == 0;
+        if dragging {
+            // the clock doesn't move it now, so the hand has to
+            let to = send(h, TBM_GETPOS, 0, 0) as usize;
+            SHOWN.with_borrow_mut(|s| s.items.iter_mut().filter(|i| i.kind == Kind::Slider).for_each(|i| i.value = to));
+            post(MSG_FACE, 0, 0);
+        }
+        note_state(h, State { hot: (d.uItemState.0 & CDIS_HOT.0 != 0).then_some(0), down: dragging, focus: focus.then_some(0) });
+    }
+    LRESULT(CDRF_SKIPDEFAULT as isize)
+}
+
+/// What lies at a place of the window: a control's or a pane's glass, which the room below must not feel.
+fn glass_at(h: HWND, x: i32, y: i32) -> bool {
+    let mut p = POINT { x, y };
+    unsafe { _ = ScreenToClient(h, &mut p) };
+    SHOWN.with(|s| s.try_borrow().is_ok_and(|s| panes(&s.items).iter().any(|(_, a, ..)| {
+        let at = |v: i32| (v as f64 * s.k) as i32;
+        (at(a[0])..at(a[0] + a[2])).contains(&p.x) && (at(a[1])..at(a[1] + a[3])).contains(&p.y)
+    })))
+}
+
+unsafe extern "system" fn on_window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    static LAST: AtomicIsize = AtomicIsize::new(0); // had the keyboard when the window was left
+    let (id, code) = (w.0 & 0xFFFF, (w.0 >> 16) as u32 & 0xFFFF);
+    unsafe {
+        match msg {
+            WM_COMMAND => {
+                if id == IDOK.0 as usize {
+                    let f = GetFocus();
+                    let press = item_of(f).filter(|i| matches!(i.kind, Kind::Button | Kind::Primary | Kind::Symbol | Kind::Image(_))).map(|_| f);
+                    let main = || SHOWN.with_borrow(|s| main_item(&s.items)).and_then(control_of);
+                    if let Some(b) = press.or_else(main) {
+                        send(b, BM_CLICK, 0, 0);
+                    }
+                } else if id == IDCANCEL.0 as usize {
+                    if control_of(NOW).is_some() {
+                        post(WM_COMMAND, NOW, 0); // Esc leaves the settings
+                    }
+                } else if id > CONTROL && code == EN_CHANGE {
+                    // written down at once, since the box may be gone when the app gets to it
+                    typed(id - CONTROL, &text_of(HWND(l.0 as _)));
+                    SetTimer(Some(main_window()), TIMER_TYPED, 250, None); // the room may follow, once the typing rests
+                } else if id > CONTROL && code == BN_CLICKED {
+                    post(WM_COMMAND, id - CONTROL, 0);
+                }
+                LRESULT(0)
+            }
+            WM_NOTIFY => {
+                let d = &*(l.0 as *const NMCUSTOMDRAW);
+                if d.hdr.code == NM_CUSTOMDRAW {
+                    match item_of(d.hdr.hwndFrom) {
+                        Some(i) if i.kind == Kind::Slider => return look_slider(d),
+                        Some(i) if d.dwDrawStage == CDDS_PREPAINT => {
+                            look(d, &i);
+                            return LRESULT(CDRF_SKIPDEFAULT as isize);
+                        }
+                        _ => {}
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_HSCROLL => {
+                let dragging = id as u32 == TB_THUMBTRACK;
+                SHOWN.with_borrow_mut(|s| s.dragging = dragging);
+                if id as u32 == TB_ENDTRACK {
+                    post(MSG_SEEK, send(HWND(l.0 as _), TBM_GETPOS, 0, 0) as usize, 0);
+                }
+                LRESULT(0)
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
+                let (wish, brush) = SHOWN.with_borrow(|s| (s.wish, s.paper));
+                let paper = if wish.edges { wish.panel } else { 0 };
+                // what people type is copied from the control, the rest is covered
+                SetTextColor(HDC(w.0 as _), COLORREF(swap(if msg == WM_CTLCOLOREDIT { wish.ink } else { paper })));
+                SetBkColor(HDC(w.0 as _), COLORREF(swap(paper)));
+                LRESULT(brush.0 as isize)
+            }
+            // the room fills the whole window, so there is no title bar: its empty top moves the window
+            WM_NCCALCSIZE if w.0 != 0 => LRESULT(0),
+            WM_NCHITTEST => {
+                let mut r = RECT::default();
+                _ = GetWindowRect(h, &mut r);
+                let (x, y) = (l.0 as i16 as i32, (l.0 >> 16) as i16 as i32);
+                let top = (y - r.top) as f64 <= TOP as f64 * SHOWN.with_borrow(|s| s.k);
+                LRESULT(if top && !glass_at(h, x, y) { HTCAPTION } else { HTCLIENT } as isize)
+            }
+            WM_SETTINGCHANGE => {
+                if SHOWN.with_borrow(|s| s.wish) != wish() {
+                    _ = PostMessageW(Some(h), WM_SYSCOLORCHANGE, WPARAM(0), LPARAM(0));
+                }
+                DefWindowProcW(h, msg, w, l)
+            }
+            WM_ERASEBKGND => {
+                let mut r = RECT::default();
+                _ = GetClientRect(h, &mut r);
+                FillRect(HDC(w.0 as _), &r, SHOWN.with_borrow(|s| s.paper));
+                LRESULT(1)
+            }
+            WM_ACTIVATE => {
+                if w.0 & 0xFFFF == 0 {
+                    LAST.store(GetFocus().0 as isize, Relaxed);
+                }
+                DefWindowProcW(h, msg, w, l)
+            }
+            WM_SETFOCUS => {
+                let last = HWND(LAST.load(Relaxed) as _);
+                if IsChild(h, last).as_bool() {
+                    _ = SetFocus(Some(last));
+                }
+                LRESULT(0)
+            }
+            WM_SIZE => {
+                post(MSG_WINDOWS, 0, 0); // minimised or back
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                let r = &*(l.0 as *const RECT);
+                _ = dress(h, Some(POINT { x: r.left, y: r.top }));
+                post(MSG_DRESSED, 0, 0);
+                LRESULT(0)
+            }
+            WM_SYSCOLORCHANGE => {
+                let mut r = RECT::default();
+                _ = GetWindowRect(h, &mut r);
+                _ = dress(h, Some(POINT { x: r.left, y: r.top }));
+                post(MSG_DRESSED, 0, 0);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                WINDOW.store(0, Relaxed);
+                undress(SHOWN.take());
+                post(MSG_CLOSED, 0, 0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(h, msg, w, l),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the app
 
 struct App {
-    /// The user's settings. The deck's can differ for a moment, when the tour shows something.
-    set: Values,
-    page: Page,
-    window: Option<Window>,
-    /// What the screen was built for: the desktop, and the place in the window.
-    placed: (bool, Option<RECT>),
-    /// Someone is signing in to Spotify in their browser.
-    waiting: bool,
     deck: Deck,
+    mine: Mine,
     screen: Screen,
+    snow: snow::Snow,
     media: Option<Media>,
     off: Vec<String>,
     /// The thread that listens for clicks.
     clicks: Option<u32>,
+    /// How often the picture of this song has not come.
+    failed: usize,
     /// When the needle was last moved by hand, so the player's next word on it is heard at once.
     sought: Option<Instant>,
+    page: Page,
+    /// While the introduction plays, the deck is its own.
+    tour: Option<Tour>,
+    /// The browser is open for Spotify's sign-in.
+    signing: bool,
     /// The run before this one ended without a goodbye.
     broke: bool,
     update: Option<String>,
@@ -801,85 +1777,131 @@ struct App {
 
 impl App {
     fn save(&self) {
-        for (r, v) in ROWS.iter().zip(self.set) {
+        for (r, v) in ROWS.iter().zip(self.deck.set) {
             write(KEY, &HSTRING::from(r.key), &v.to_string());
         }
         write(KEY, w!("DisplaysOff"), &self.off.join("|"));
     }
 
-    fn view(&self) -> View {
-        let settings = self.page == Page::Settings;
-        let displays = monitors().iter().enumerate().filter(|_| settings).map(|(i, (r, name))| (format!("display {} ({} x {})", i + 1, r.right - r.left, r.bottom - r.top), !self.off.contains(name))).collect();
-        let status = if self.waiting { "Waiting for you to sign in, in your browser.".into() } else { SPOTIFY.status() };
-        View {
-            page: self.page,
-            set: self.set,
-            track: self.deck.said(),
-            notice: notice(pages::UNKNOWN, self.broke, self.update.as_deref(), self.deck.track.title.is_empty()),
-            login: at_login(),
-            displays,
-            players: vec![], // Windows shares what plays with every app
-            spotify: (settings && SPOTIFY.connected(), status),
+    /// Brings the window in line with everything else.
+    fn show(&mut self) {
+        self.mine.absorb();
+        if self.tour.is_none() && self.mine.lend(&mut self.deck, &mut self.screen) {
+            self.deck.refresh(clock(), &mut self.screen);
         }
+        let h = app_window();
+        let t = &self.deck.track;
+        let moving = self.tour.is_none() && t.playing && !t.length.is_zero() || self.page == Page::Listen && self.deck.running().is_some();
+        let timer = !h.is_invalid() && moving && unsafe { !IsIconic(h).as_bool() };
+        unsafe {
+            if timer {
+                SetTimer(Some(main_window()), TIMER_CLOCK, 1000, None);
+            } else {
+                _ = KillTimer(Some(main_window()), TIMER_CLOCK);
+            }
+        }
+        if h.is_invalid() {
+            return;
+        }
+        let displays = || monitors().iter().enumerate().map(|(i, (r, name))| (format!("Display {} ({}×{})", i + 1, r.right - r.left, r.bottom - r.top), !self.off.contains(name))).collect();
+        show_items(page(self.page, &Facts {
+            mac: false,
+            set: &self.deck.set,
+            track: t,
+            at: self.deck.at(clock()),
+            notice: notice(false, self.broke, self.update.as_deref(), t.title.is_empty()),
+            login: &at_login,
+            displays: &displays,
+            spotify: &|| (SPOTIFY.connected(), if self.signing { WAITING.into() } else { SPOTIFY.status() }),
+            trust: [UNKNOWN; 2],
+            mine: &self.mine,
+            side: self.deck.side.as_ref(),
+            now: clock(),
+            today: self.screen.local() / 86400,
+        }));
+        self.screen.dress();
     }
 
-    /// Brings the window in line with everything, and the room along if its place changed.
-    fn paint(&mut self) {
-        let items = pages::page(&self.view());
-        let room = self.window.as_mut().and_then(|w| {
-            w.show(items);
-            w.room()
-        });
-        let want = (self.set[DESKTOP] == 1 && !self.page.touring(), room);
-        if want != self.placed {
-            self.placed = want;
-            self.rebuild();
-        }
-    }
-
-    /// Opens the window on this page, or brings it to the front. A tour goes on where it was.
-    fn open(&mut self, page: Page) {
-        if self.window.is_none() {
-            self.window = Window::new().inspect_err(|e| log(&format!("no window: {:#x}", e.code().0))).ok();
-        }
-        self.go(if self.page.touring() && !matches!(page, Page::Tour(_)) { self.page } else { page });
-        if let Some(w) = &self.window {
-            w.front();
-        }
+    fn turn_to(&mut self, p: Page) {
+        self.mine.absorb();
+        self.mine.turned(p);
+        self.page = p;
+        self.show();
         self.windows_moved();
     }
 
-    fn go(&mut self, page: Page) {
-        let was = std::mem::replace(&mut self.page, page);
-        if page.touring() && !was.touring() {
-            self.deck = pages::start(&self.set);
-        } else if was.touring() && !page.touring() {
-            write(KEY, w!("Welcomed"), "1");
-            self.deck = Deck::new(self.set);
+    /// Shows the window, new or already open.
+    fn open(&mut self) -> Result<()> {
+        unsafe {
+            let mut h = app_window();
+            if h.is_invalid() {
+                let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+                h = CreateWindowExW(WS_EX_CONTROLPARENT, w!("TonearmWindow"), w!("Tonearm"), style, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
+                dress(h, None)?;
+                WINDOW.store(h.0 as isize, Relaxed);
+                self.rebuild();
+                self.show();
+                _ = ShowWindow(h, SW_SHOWNORMAL); // Windows gives the first call the wish of whoever started us
+            }
+            _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+            _ = SetForegroundWindow(h);
+            self.windows_moved();
+            Ok(())
         }
-        self.deck.set = pages::shown(&self.set, page);
-        self.paint();
-        if page.touring() && self.deck.track.title.is_empty() {
-            self.deck.play(pages::record(0), clock(), &mut self.screen);
-        } else if was.touring() && !page.touring() {
-            self.media_changed();
-        } else {
-            self.deck.refresh(clock(), &mut self.screen);
-        }
-        self.paint();
-        self.words();
     }
 
-    /// Puts the window away. Tonearm goes on by the clock, and says so the first time.
-    fn close(&mut self) {
-        if let Some(w) = self.window.take() {
-            self.paint(); // takes the room out first
-            w.close();
-            if read(KEY, w!("Told")).is_none() {
-                write(KEY, w!("Told"), "1");
-                balloon("Tonearm is still here", "Click this icon to open it again. Right-click it for play controls and to quit.");
+    fn begin_tour(&mut self) {
+        self.mine.put_down(clock());
+        self.deck = Deck::new(self.deck.set);
+        self.tour = Some(Tour::begin(&mut self.deck, clock(), &mut self.screen));
+        if self.deck.set[DESKTOP] == 1 {
+            self.arrange(); // the desktop is only for real music
+        }
+        self.turn_to(Page::Tour(0));
+    }
+
+    fn go(&mut self, step: usize) {
+        if let Some(t) = &mut self.tour {
+            t.go(step, &mut self.deck, clock(), &mut self.screen);
+            self.turn_to(Page::Tour(step));
+        }
+    }
+
+    fn end_tour(&mut self) {
+        self.tour = None;
+        write(KEY, &HSTRING::from(TOURED), "1");
+        self.deck = Deck::new(self.deck.set);
+        self.page = Page::Now;
+        self.arrange();
+        self.media_changed();
+        self.turn_to(Page::Now);
+    }
+
+    fn choose(&mut self, row: usize, value: u8) {
+        let before = self.deck.set;
+        self.deck.set[row] = value;
+        self.save();
+        match &mut self.tour {
+            Some(t) => t.changed(row, &mut self.deck, clock(), &mut self.screen),
+            None => self.deck.refresh(clock(), &mut self.screen),
+        }
+        if row == DESKTOP || self.deck.set[DESKTOP] == 1 && (row == OWN || moves(&before, &self.deck.set)) {
+            self.arrange();
+        }
+        self.words();
+        self.weather();
+        if row == DIARY && self.tour.is_none() {
+            self.hear();
+            if self.page == Page::Diary || value == 0 && self.mine.kept() {
+                return self.command(DIARY_PAGE); // it asks what to do with what is there
             }
         }
+        self.show();
+    }
+
+    /// Tells the diary, if there is one, what the player does.
+    fn hear(&mut self) {
+        self.mine.follow(self.deck.set[DIARY] == 1, &self.deck.track, clock(), self.screen.local());
     }
 
     /// The button next to the notice.
@@ -887,44 +1909,49 @@ impl App {
         if self.update.is_some() {
             Native.browse(PAGE);
         } else if self.broke {
-            self.command(pages::LOGS);
+            self.command(LOGS);
             self.broke = false;
-            self.paint();
+            self.show();
         } else {
             // the app if it is there, else the web player, which Tonearm sees just as well
-            let app = unsafe { RegGetValueW(HKEY_CLASSES_ROOT, w!("spotify"), w!("URL Protocol"), RRF_RT_ANY, None, None, None).is_ok() };
-            Native.browse(if app { "spotify:" } else { "https://open.spotify.com" });
+            Native.browse(if has_spotify() { "spotify:" } else { "https://open.spotify.com" });
         }
     }
 
-    fn changed(&mut self) {
-        self.save();
-        self.deck.set = pages::shown(&self.set, self.page);
-        self.paint();
-        self.deck.refresh(clock(), &mut self.screen);
-        self.words();
+    fn weather(&mut self) {
+        let playing = self.tour.is_none() && self.deck.track.playing;
+        self.snow.follow(&self.screen, self.deck.set[SNOW] == 1, playing);
     }
 
     fn words(&mut self) {
-        if !self.page.touring() {
-            self.deck.lookup().into_iter().for_each(look_up);
-        }
+        self.deck.lookup().into_iter().for_each(look_up);
     }
 
     /// Asks the player where it is, since people jump around in tracks.
     fn sync(&mut self) {
-        if !self.page.touring() && let Some((p, n)) = self.media.as_ref().and_then(Media::time) {
+        if let Some((Some(p), n)) = self.media.as_ref().filter(|_| self.tour.is_none()).and_then(Media::time) {
             self.deck.seek(p, n, clock());
         }
         self.deck.tick(clock(), &mut self.screen);
     }
 
+    /// After a change to where the room is on the desktop. The app's window stays as it is.
+    fn arrange(&mut self) {
+        self.screen.desk(&self.off, &self.deck.set, self.deck.set[DESKTOP] == 1 && self.tour.is_none());
+        self.deck.redraw(clock(), &mut self.screen);
+        self.windows_moved();
+        if self.screen.missing {
+            unsafe { SetTimer(Some(main_window()), TIMER_ROOM, 3000, None) };
+        }
+    }
+
     fn rebuild(&mut self) {
-        match Screen::new(&self.off, self.placed.0, self.placed.1) {
+        self.snow.close(); // it was drawn with the old graphics
+        self.screen.close(false);
+        match Screen::new(&self.off, &self.deck.set, self.deck.set[DESKTOP] == 1 && self.tour.is_none(), app_window()) {
             Ok(s) => {
-                let old = std::mem::replace(&mut self.screen, s);
+                self.screen = s;
                 self.deck.redraw(clock(), &mut self.screen);
-                drop(old); // only now, so the desktop is never bare
                 self.windows_moved();
             }
             Err(e) => {
@@ -957,9 +1984,12 @@ impl App {
         let covered = self.screen.covered();
         self.deck.cover(covered, clock(), &mut self.screen);
         self.words();
-        // Watch the mouse only while the desktop itself has focus.
-        let on_desktop = self.screen.displays.iter().any(|d| !d.inside) && unsafe { is_shell(GetForegroundWindow()) };
-        match (on_desktop, self.clicks) {
+        self.weather();
+        // Watch the mouse while there is a room on the desktop. Waiting for the desktop to get the focus is too late:
+        // the click that gives it the focus is the click on the record. Nor does Windows tell when a maximised window
+        // becomes small again. Only games and films, which fill the screen, are left in peace.
+        let clickable = self.screen.displays.iter().any(|d| !d.stage) && !(covered && full_screen());
+        match (clickable, self.clicks) {
             (true, None) => self.clicks = listen(),
             (false, Some(thread)) => {
                 unsafe { _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
@@ -970,18 +2000,27 @@ impl App {
     }
 
     fn media_changed(&mut self) {
-        let t = self.media.as_ref().and_then(|m| m.track(&self.deck.track)).unwrap_or_default();
+        let mut t = self.media.as_ref().and_then(|m| m.track(&self.deck.now_playing(clock()))).unwrap_or_default();
         tray(NIM_MODIFY, &t.name());
-        if self.page.touring() {
-            return; // the tour plays its own records
+        if self.tour.is_some() {
+            return; // the deck is taken, it hears about the player afterwards
         }
         if self.lost() {
             self.rebuild();
         }
         let (old, id, title) = (self.deck.track.art_id, t.art_id, t.title.clone());
+        t.wear = self.mine.wear(&t);
+        if (&t.title, &t.artist) != (&self.deck.track.title, &self.deck.track.artist) || t.art_id != 0 {
+            self.failed = 0;
+        }
+        if t.art_id == 0 && !t.title.is_empty() && let Some(wait) = AGAIN.get(self.failed) {
+            unsafe { SetTimer(Some(main_window()), TIMER_COVER, *wait as u32 * 1000, None) };
+        }
         self.deck.play(t, clock(), &mut self.screen);
-        self.paint();
+        self.hear();
+        self.show();
         self.words();
+        self.weather();
         let spotify = || self.media.as_ref()?.session.as_ref()?.SourceAppUserModelId().ok().filter(|i| i.to_string_lossy().contains("Spotify"));
         if id != old && id != 0 && spotify().is_some() {
             sharpen(id, title);
@@ -989,16 +2028,10 @@ impl App {
     }
 
     fn act(&mut self, t: Touch) {
-        if self.page.touring() && t != Touch::Lamp {
-            pages::pretend(&mut self.deck, t, clock(), &mut self.screen);
-            return self.paint();
-        }
+        let Some(t) = self.deck.meant(t) else { return };
         let s = self.media.as_ref().and_then(|m| m.session.as_ref());
         match (t, s) {
-            (Touch::Lamp, _) => {
-                self.set[LAMP_ON] ^= 1;
-                self.changed();
-            }
+            (Touch::Lamp, _) => self.choose(LAMP_ON, self.deck.set[LAMP_ON] ^ 1),
             (Touch::PlayPause, s) => control(s.cloned(), Command::PlayPause),
             (Touch::Next, s) => control(s.cloned(), Command::Next),
             (Touch::Seek(done), s) => {
@@ -1011,76 +2044,120 @@ impl App {
     }
 
     fn click(&mut self, p: POINT) {
-        let Some(d) = self.screen.displays.iter().map(Display::place).find(|r| unsafe { PtInRect(r, p).as_bool() }) else { return };
-        let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64);
-        if let Some(t) = touch(((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k) {
+        let under = unsafe { WindowFromPoint(p) };
+        let inside = |d: &&Display| if d.window == under { true } else { !d.stage && class_of(under) != "TonearmRoom" && unsafe { PtInRect(&d.area, p).as_bool() } };
+        let Some(d) = self.screen.displays.iter().find(inside).filter(|d| d.stage || !on_icon(p)).map(|d| (d.place(), if d.stage { &WHOLE } else { &self.deck.set })) else { return };
+        let (d, set) = d;
+        let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64, set);
+        let (x, y) = (((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k);
+        if let Some(tour) = &mut self.tour {
+            if let Some(t) = touch(self.deck.player(), x, y) {
+                tour.touch(t, &mut self.deck, clock(), &mut self.screen);
+            }
+        } else if let Some(t) = self.deck.aim(x, y) {
             self.act(t);
         }
     }
 
     fn command(&mut self, id: usize) {
-        match (id, self.page) {
-            (pages::PLAY, _) => self.act(Touch::PlayPause),
-            (pages::NEXT, _) => self.act(Touch::Next),
-            (pages::PREVIOUS, _) => control(self.media.as_ref().and_then(|m| m.session.clone()), Command::Previous),
-            (pages::LAMP, _) => self.act(Touch::Lamp),
-            (pages::SETTINGS, _) => self.open(Page::Settings),
-            (pages::OPEN, _) => self.open(Page::Main),
-            (pages::ESCAPE, Page::Settings) => self.go(Page::Main),
-            (pages::CLOSE, _) => self.close(),
-            (pages::TOUR, _) => self.open(Page::Tour(0)),
-            (pages::ONWARD, Page::Tour(n)) if n + 1 < pages::PAGES => self.go(Page::Tour(n + 1)),
-            (pages::BACK, Page::Tour(n)) if n > 0 => self.go(Page::Tour(n - 1)),
-            (pages::ONWARD | pages::SKIP, Page::Tour(_)) => self.go(Page::Main),
-            (pages::RECORD, Page::Tour(_)) => self.act(Touch::Next),
-            (pages::LOGS, _) => Native.browse(&tonearm::log::path().with_file_name("").to_string_lossy()),
-            (pages::PLAYER, _) => {
-                let notes = (self.update.take(), std::mem::take(&mut self.broke));
-                self.help();
-                (self.update, self.broke) = notes;
-            }
-            (pages::HELP, _) => self.help(),
-            (pages::RESET, _) => {
-                self.set = load(|_| None);
-                self.off.clear();
-                set_at_login(false);
-                self.changed();
-            }
-            (pages::LOGIN, _) => {
+        match id {
+            PLAY => self.act(Touch::PlayPause),
+            NEXT => self.act(Touch::Next),
+            PREVIOUS if self.deck.meant(Touch::Next).is_none() => {}
+            PREVIOUS => control(self.media.as_ref().and_then(|m| m.session.clone()), Command::Previous),
+            LAMP_SWITCH => self.act(Touch::Lamp),
+            OPEN => _ = self.open(),
+            ON_DESKTOP => self.choose(DESKTOP, self.deck.set[DESKTOP] ^ 1),
+            LOGIN => {
                 set_at_login(!at_login());
-                self.paint();
+                self.show();
             }
-            (pages::CONNECT, _) if !self.waiting => {
-                let Some(client) = self.window.as_ref().map(Window::field) else { return };
-                self.waiting = true;
+            LOGS => Native.browse(&tonearm::log::path().with_file_name("").to_string_lossy()),
+            CONNECT => {
+                let client = control_of(CLIENT).map(text_of).unwrap_or_default();
+                self.signing = true;
+                self.show();
                 std::thread::spawn(move || {
                     SPOTIFY.connect(&client, Duration::from_secs(300));
                     post(MSG_SPOTIFY, 0, 0);
                 });
-                self.paint();
             }
-            (pages::DISCONNECT, _) => {
+            DISCONNECT => {
                 std::thread::spawn(|| {
                     SPOTIFY.disconnect();
                     post(MSG_SPOTIFY, 0, 0);
                 });
             }
-            (pages::DASHBOARD, _) => Native.browse(DASHBOARD),
-            (pages::DISPLAY..pages::SET, _) => {
-                if let Some((_, name)) = monitors().into_iter().nth(id - pages::DISPLAY) {
+            DASHBOARD_PAGE => Native.browse(DASHBOARD),
+            RESET => {
+                self.deck.set = load(|_| None);
+                self.off.clear();
+                set_at_login(false);
+                self.save();
+                self.arrange();
+                self.show();
+            }
+            PHOTO => ask_for_photo(),
+            SAVE_TAPE => save_tape(self.mine.tape.clone(), self.deck.set[DESIGN]),
+            HELP => self.help(),
+            _ if (LINE..LINE + LINES).contains(&id) => {
+                if let Some(m) = self.deck.chalk.get(id - LINE) {
+                    self.act(Touch::Seek(*m));
+                }
+            }
+            FIND_SPOTIFY | FIND_APPLE => {
+                if let Some((app, web)) = self.mine.find(id) {
+                    Native.browse(if id == FIND_SPOTIFY && !has_spotify() { &web } else { &app });
+                }
+            }
+            MINIMIZE => unsafe { _ = ShowWindow(app_window(), SW_MINIMIZE) },
+            CLOSE => unsafe { _ = PostMessageW(Some(app_window()), WM_CLOSE, WPARAM(0), LPARAM(0)) },
+            SETTINGS | ROOMS | RECORD_PLAYERS | NOW => {
+                if self.tour.is_none() {
+                    self.turn_to(match id {
+                        NOW => Page::Now,
+                        ROOMS => Page::Rooms,
+                        RECORD_PLAYERS => Page::Players,
+                        _ => Page::Settings,
+                    });
+                }
+                _ = self.open();
+            }
+            TOUR => self.begin_tour(),
+            FORWARD | BACK | SKIP => match self.tour.as_ref().map(|t| t.step) {
+                Some(n) if id == BACK => self.go(n.saturating_sub(1)),
+                Some(n) if id == FORWARD && n + 1 < STEPS => self.go(n + 1),
+                Some(_) => self.end_tour(),
+                None => {}
+            },
+            _ if let Some((row, value)) = chosen(id) => self.choose(row, value),
+            _ if ROWS.get(id.wrapping_sub(FLIP)).is_some_and(|r| r.options == ON_OFF) => self.choose(id - FLIP, self.deck.set[id - FLIP] ^ 1),
+            DISPLAY..FLIP => {
+                if let Some((_, name)) = monitors().into_iter().nth(id - DISPLAY) {
                     match self.off.iter().position(|n| *n == name) {
                         Some(i) => _ = self.off.remove(i),
                         None => self.off.push(name),
                     }
                     self.save();
-                    self.paint();
-                    self.rebuild();
+                    self.arrange();
+                    self.show();
                 }
             }
-            _ if pages::choose(&mut self.set, id) => self.changed(),
+            _ if self.tour.is_none() => match self.mine.command(id, &mut self.deck, clock(), &mut self.screen) {
+                Some(p) => {
+                    self.turn_to(p);
+                    _ = self.open();
+                }
+                None => self.show(),
+            },
             _ => {}
         }
     }
+}
+
+/// Something on this computer opens links to Spotify's app.
+fn has_spotify() -> bool {
+    unsafe { RegGetValueW(HKEY_CLASSES_ROOT, w!("spotify"), w!("URL Protocol"), RRF_RT_ANY, None, None, None).is_ok() }
 }
 
 /// Runs with the app borrowed; a message that arrives in the middle of another one waits its turn.
@@ -1122,7 +2199,7 @@ fn balloon(title: &str, text: &str) {
 }
 
 fn menu() {
-    let Some((title, look, set)) = APP.with(|a| a.try_borrow().ok()?.as_ref().map(|a| (a.deck.track.name(), a.deck.look(), a.set))) else { return };
+    let Some((title, look, set, own)) = APP.with(|a| a.try_borrow().ok()?.as_ref().map(|a| (if a.tour.is_some() { String::new() } else { a.deck.track.name() }, a.deck.look(), a.deck.set, a.tour.is_none().then(|| a.deck.running().is_some())))) else { return };
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |m: HMENU, id: usize, text: &str, on: bool| {
@@ -1133,16 +2210,31 @@ fn menu() {
         let title = if title.is_empty() { "Nothing playing" } else { &title };
         _ = AppendMenuW(m, MF_GRAYED, 0, &HSTRING::from(title.replace('&', "&&")));
         line();
-        add(m, pages::PLAY, if look.playing { "Pause" } else { "Play" }, false);
-        add(m, pages::NEXT, "Next", false);
-        add(m, pages::PREVIOUS, "Previous", false);
+        add(m, PLAY, if look.playing { "Pause" } else { "Play" }, false);
+        add(m, NEXT, "Next", false);
+        add(m, PREVIOUS, "Previous", false);
         line();
-        add(m, pages::OPEN, "Open Tonearm", false);
-        add(m, pages::SET + DESKTOP * 10, ROWS[DESKTOP].label, set[DESKTOP] == 1);
-        add(m, pages::LAMP, "Lamp", look.lamp);
-        add(m, pages::SETTINGS, "Settings...", false);
+        add(m, LAMP_SWITCH, "Lamp", look.lamp);
+        if let Ok(rooms) = CreatePopupMenu() {
+            ROWS[SCENE].options.iter().enumerate().for_each(|(i, name)| add(rooms, choice(SCENE, i), name, set[SCENE] as usize == i));
+            _ = AppendMenuW(m, MF_POPUP, rooms.0 as usize, w!("Room"));
+        }
+        if let Ok(players) = CreatePopupMenu() {
+            ROWS[PLAYER].options.iter().enumerate().for_each(|(i, name)| add(players, choice(PLAYER, i), name, set[PLAYER] as usize == i));
+            _ = AppendMenuW(m, MF_POPUP, players.0 as usize, w!("Record player"));
+        }
+        add(m, ON_DESKTOP, "Turntable on the desktop", set[DESKTOP] == 1);
         line();
-        add(m, pages::QUIT, "Quit Tonearm", false);
+        if let Some(running) = own {
+            for (id, text) in own_menu(running) {
+                add(m, *id, text, false);
+            }
+            line();
+        }
+        add(m, OPEN, "Open Tonearm", false);
+        add(m, SETTINGS, "Settings...", false);
+        line();
+        add(m, QUIT, "Quit Tonearm", false);
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
         _ = SetForegroundWindow(main_window());
@@ -1181,7 +2273,11 @@ unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code >= 0 && w.0 as u32 == WM_LBUTTONDOWN {
             let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
-            post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
+            // Asked now, before a window that this click closes is gone. The app's own window reports its clicks itself.
+            let under = WindowFromPoint(p);
+            if is_shell(under) && GetAncestor(under, GA_ROOT) != app_window() {
+                post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
+            }
         }
         CallNextHookEx(None, code, w, l)
     }
@@ -1199,12 +2295,27 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                         return a.rebuild();
                     }
                     a.windows_moved();
+                    let side = a.deck.running().is_some();
                     a.sync();
+                    if side && a.deck.running().is_none() {
+                        a.show();
+                    }
                 }
                 TIMER_FADE => unsafe {
                     _ = KillTimer(Some(h), TIMER_FADE);
                     _ = a.screen.settle();
                 },
+                TIMER_CLOCK => a.show(),
+                TIMER_SNOW => a.snow.look(&a.screen),
+                TIMER_TYPED => {
+                    unsafe { _ = KillTimer(Some(h), TIMER_TYPED) };
+                    a.show();
+                }
+                TIMER_COVER => {
+                    unsafe { _ = KillTimer(Some(h), TIMER_COVER) };
+                    a.failed += 1;
+                    a.media_changed();
+                }
                 TIMER_ROOM => {
                     unsafe { _ = KillTimer(Some(h), TIMER_ROOM) };
                     a.mend();
@@ -1228,14 +2339,57 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         MSG_TIME => {
             // only lyrics and a moved needle need to know at once, the arm finds out at its next step
-            with(m, |a| if a.deck.set[LYRICS] > 0 || a.sought.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { a.sync() });
+            with(m, |a| if a.deck.set[LYRICS] > 0 || a.deck.running().is_some() || a.sought.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { a.sync() });
             LRESULT(0)
         }
         MSG_SPOTIFY => {
             // show how it went
             with(m, |a| {
-                a.waiting = false;
-                a.paint();
+                a.signing = false;
+                a.show();
+            });
+            LRESULT(0)
+        }
+        MSG_SEEK => {
+            with(m, |a| if a.tour.is_none() { a.act(Touch::Seek(w.0.min(NOTCHES) as f32 / NOTCHES as f32)) });
+            LRESULT(0)
+        }
+        MSG_PLAYER => {
+            with(m, |a| control(a.media.as_ref().and_then(|m| m.session.clone()), if w.0 == 1 { Command::Play } else { Command::Pause }));
+            LRESULT(0)
+        }
+        MSG_CLOSED => {
+            with(m, |a| {
+                a.mine.absorb();
+                if a.tour.is_none() {
+                    a.page = Page::Now;
+                    a.mine.turned(Page::Now);
+                }
+                a.rebuild();
+                if read(KEY, w!("Hinted")).is_none() {
+                    write(KEY, w!("Hinted"), "1");
+                    balloon("Tonearm is still running", "Click this icon to open it again. Right-click it to quit.");
+                }
+            });
+            LRESULT(0)
+        }
+        MSG_DRESSED => {
+            with(m, |a| {
+                a.rebuild();
+                a.show();
+            });
+            LRESULT(0)
+        }
+        MSG_FACE => {
+            with(m, |a| a.screen.dress());
+            LRESULT(0)
+        }
+        MSG_PHOTO => {
+            with(m, |a| {
+                if let Some(p) = PHOTOS.lock().unwrap().take() {
+                    a.mine.hang(Some(p));
+                    a.turn_to(Page::Now); // it hangs behind the page
+                }
             });
             LRESULT(0)
         }
@@ -1251,12 +2405,16 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             with(m, |a| {
                 if let Some((url, text)) = ANSWER.lock().unwrap().take() {
                     a.deck.answer(&url, &text, clock(), &mut a.screen);
+                    a.words();
                 }
             });
             LRESULT(0)
         }
         // a room window has gone, or there is a new wallpaper: look once Explorer has finished
         MSG_ROOM | WM_SETTINGCHANGE => {
+            if msg == WM_SETTINGCHANGE && w.0 as u32 == SPI_SETWORKAREA.0 {
+                with(m, App::weather); // the taskbar has moved
+            }
             if msg == MSG_ROOM || w.0 as u32 == SPI_SETDESKWALLPAPER.0 {
                 with(m, |a| unsafe {
                     if msg == WM_SETTINGCHANGE || a.lost() {
@@ -1269,6 +2427,10 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_ENDSESSION => {
             if w.0 != 0 {
                 log("quit, Windows is closing the session");
+                with(m, |a| {
+                    a.mine.absorb();
+                    a.mine.put_down(clock());
+                });
             }
             LRESULT(0)
         }
@@ -1288,41 +2450,39 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 if let Some(v) = &a.update {
                     balloon(&format!("Tonearm {v} is available"), "Click this icon to see it. Nothing is installed by itself.");
                 }
-                a.paint();
+                a.show();
             });
             LRESULT(0)
         }
-        // the window has moved to a display with another scale
-        MSG_DPI => {
-            with(m, |a| {
-                if let Some(w) = &mut a.window {
-                    w.measure();
-                }
-                a.paint();
-            });
+        MSG_SET => {
+            // any program can post here, so check
+            if ROWS.get(w.0).is_some_and(|r| (0..r.options.len() as isize).contains(&l.0)) {
+                with(m, |a| a.choose(w.0, l.0 as u8));
+            }
             LRESULT(0)
         }
         MSG_WINDOWS => {
-            with(m, App::windows_moved);
+            with(m, |a| {
+                a.windows_moved();
+                a.show();
+            });
             LRESULT(0)
         }
         MSG_CLICK => {
             let p = POINT { x: w.0 as u32 as i32, y: l.0 as i32 };
-            if is_shell(unsafe { WindowFromPoint(p) }) {
-                with(m, |a| a.click(p));
-            }
+            with(m, |a| a.click(p));
             LRESULT(0)
         }
         MSG_TRAY => {
             match l.0 as u32 {
                 WM_RBUTTONUP => menu(),
-                WM_LBUTTONUP => post(WM_COMMAND, pages::OPEN, 0),
+                WM_LBUTTONUP => post(WM_COMMAND, OPEN, 0),
                 _ => {}
             }
             LRESULT(0)
         }
         WM_COMMAND => {
-            if w.0 == pages::QUIT {
+            if w.0 == QUIT {
                 log("quit by the user");
                 unsafe { _ = DestroyWindow(h) };
             } else {
@@ -1352,14 +2512,26 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 static UPDATE: Mutex<Option<String>> = Mutex::new(None);
 
 /// A room window. Explorer takes the one on the desktop along when it renews the desktop.
+unsafe extern "system" fn on_snow(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+
 unsafe extern "system" fn on_room(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_NCDESTROY => post(MSG_ROOM, 0, 0),
-        // only happens to the room in Tonearm's window
+        // only in the app's window, on the desktop the icons get the clicks
         WM_LBUTTONDOWN => {
             let mut p = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
             unsafe { _ = ClientToScreen(h, &mut p) };
-            post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
+            if !glass_at(h, p.x, p.y) {
+                post(MSG_CLICK, p.x as u32 as usize, p.y as isize);
+            }
+        }
+        // the top of the app's window moves it
+        WM_NCHITTEST if unsafe { GetParent(h) }.is_ok_and(|p| p == app_window()) => {
+            if send(app_window(), m, w.0, l.0) == HTCAPTION as isize {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
         }
         _ => {}
     }
@@ -1400,48 +2572,44 @@ fn start() -> Result<()> {
     unsafe {
         let once = CreateMutexW(None, true, w!("Local\\Tonearm"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            // already running: have it show its window
+            // already running: have it open its window
             let h = FindWindowW(w!("Tonearm"), w!("Tonearm"))?;
             let mut id = 0;
             GetWindowThreadProcessId(h, Some(&mut id));
             _ = AllowSetForegroundWindow(id);
-            return PostMessageW(Some(h), WM_COMMAND, WPARAM(pages::OPEN), LPARAM(0));
+            return PostMessageW(Some(h), WM_COMMAND, WPARAM(OPEN), LPARAM(0));
         }
         watch();
         let broke = tonearm::log::broke();
         log(&format!("Tonearm {} starts, {} displays, Windows {}", env!("CARGO_PKG_VERSION"), monitors().len(), read_machine(w!("CurrentBuildNumber"))));
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-        for (name, f) in [(w!("Tonearm"), on_message as unsafe extern "system" fn(_, _, _, _) -> _), (w!("TonearmRoom"), on_room)] {
+        for (name, f) in [(w!("Tonearm"), on_message as unsafe extern "system" fn(_, _, _, _) -> _), (w!("TonearmRoom"), on_room), (w!("TonearmWindow"), on_window), (w!("TonearmSnow"), on_snow)] {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst, hIcon: LoadIconW(Some(inst), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: name, ..Default::default() });
         }
-        win_window::register(inst);
+        // Loading this library is what gives the window today's buttons and slider.
+        windows::core::link!("comctl32.dll" "system" fn InitCommonControls());
+        InitCommonControls();
+        let one = 0;
+        AddFontMemResourceEx(letters::REGULAR.as_ptr() as _, letters::REGULAR.len() as u32, None, &one);
         let h = CreateWindowExW(Default::default(), w!("Tonearm"), w!("Tonearm"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
         MAIN.store(h.0 as isize, Relaxed);
 
         let set = load(|k| read(KEY, &HSTRING::from(k))?.parse().ok());
         let off: Vec<String> = read(KEY, w!("DisplaysOff")).unwrap_or_default().split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
-        let welcomed = read(KEY, w!("Welcomed")).is_some();
-        let quiet = welcomed && std::env::args().any(|a| a == "--quiet");
-        let placed = (set[DESKTOP] == 1 && welcomed, None);
-        let screen = Screen::new(&off, placed.0, None)?;
+        let screen = Screen::new(&off, &WHOLE, false, HWND::default())?;
         let media = Media::new().inspect_err(|e| log(&format!("no media controls: {:#x}", e.code().0))).ok();
-        let mut app = App { set, page: Page::Main, window: None, placed, waiting: false, deck: Deck::new(set), screen, media, off, clicks: None, sought: None, broke, update: None };
+        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, snow: Default::default(), media, off, clicks: None, sought: None, failed: 0, page: Page::Now, tour: None, signing: false, broke, update: None };
         tray(NIM_ADD, "");
+        if read(KEY, &HSTRING::from(TOURED)).is_none() {
+            app.begin_tour(); // before there is a window, so that it is the first thing in it
+        }
+        app.open()?; // however Tonearm was started, at login too
+        app.media_changed();
         if at_login() {
             set_at_login(true); // the program may have moved since
         }
         app.save();
-        if welcomed {
-            app.media_changed();
-        }
-        if !quiet {
-            app.open(if welcomed { Page::Main } else { Page::Tour(0) });
-        }
-        app.windows_moved();
-        if app.screen.missing {
-            SetTimer(Some(h), TIMER_ROOM, 3000, None);
-        }
         if app.deck.set[UPDATES] == 1 {
             std::thread::spawn(|| {
                 if let Some(v) = newer(&Native.http("GET", LATEST, None, "").1) {
@@ -1459,14 +2627,30 @@ fn start() -> Result<()> {
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let s = app_window();
+            // a click beside the slider's handle brings the handle there, not one step closer
+            if msg.message == WM_LBUTTONDOWN && control_of(SEEK) == Some(msg.hwnd) {
+                let (mut r, x) = (RECT::default(), msg.lParam.0 as i16 as i32);
+                send(msg.hwnd, TBM_GETCHANNELRECT, 0, &raw mut r as isize);
+                let to = (x - r.left) as f64 / (r.right - r.left).max(1) as f64 * NOTCHES as f64;
+                send(msg.hwnd, TBM_SETPOS, 1, to.clamp(0.0, NOTCHES as f64) as isize);
+            }
+            // or a box with several lines would close the window
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_ESCAPE.0 as usize && !s.is_invalid() && IsChild(s, msg.hwnd).as_bool() {
+                if control_of(NOW).is_some() {
+                    post(WM_COMMAND, NOW, 0);
+                }
+                continue;
+            }
             // gives the window its Tab, arrow, Enter and Esc keys
-            let s = win_window::handle();
             if s.is_invalid() || !IsDialogMessageW(s, &msg).as_bool() {
-                _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
-        APP.set(None); // takes the room off the desktop before we go
+        if let Some(mut a) = APP.take() {
+            a.mine.absorb();
+            a.mine.put_down(clock());
+        } // takes the room off the desktop before we go
         _ = CloseHandle(once);
         Ok(())
     }
@@ -1485,6 +2669,14 @@ mod tests {
     #[test]
     fn the_system_draws_the_words_in_the_middle() {
         tonearm::lyrics::check_letters(super::letters);
+    }
+
+    #[test]
+    fn a_photo_stands_upright() {
+        let p = super::photo(include_bytes!("../tests/photo.jpg")).expect("read");
+        assert_eq!((p.w, p.h), (800, 533));
+        let (sky, ground) = (&p.rgb[..3], &p.rgb[p.rgb.len() - 3..]);
+        assert!(sky[0] > 120 && sky[2] > 140 && ground.iter().all(|v| *v < 60), "{sky:?} above {ground:?}");
     }
 
     #[test]

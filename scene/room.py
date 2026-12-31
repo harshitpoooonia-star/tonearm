@@ -2,14 +2,23 @@
 
 python room.py SCENE OUT WIDTH SPP           -> base.exr (no tonearm) + geometry.json + masks
 python room.py SCENE OUT WIDTH SPP arm A B   -> armNN.exr for poses A..B-1 (cropped)
+python room.py SCENE OUT WIDTH SPP again X0 Y0 X1 Y1   -> again-X0-Y0-X1-Y1.exr, a place that came out grainy, with more samples
 python room.py SCENE OUT WIDTH SPP pile A B  -> pileNN.exr with NN+1 sleeves on the desk (cropped)
-SCENE is night, morning or bar.
+python room.py SCENE OUT WIDTH SPP thing A B -> thingNN.exr, a thing of the user's at a spot: 3 * its number + the spot (cropped)
+python room.py SCENE OUT WIDTH SPP only A B  -> onlyNN.exr, the shape of the arm in poses A..B-1, the same in every room (cropped)
+SCENE is night, morning or bar. With another player, as in night+horn, arm and base are of the room with that one.
 """
 import bpy, sys, json, math, os
+from types import SimpleNamespace
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import things
 from mathutils import Vector, Matrix, Euler
 from bpy_extras.object_utils import world_to_camera_view
+from types import SimpleNamespace
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import players
 
-SCENE, OUT, W, SPP = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+(SCENE, _, PLAYER), OUT, W, SPP = sys.argv[1].partition("+"), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 PART, SPAN = (sys.argv[5], range(int(sys.argv[6]), int(sys.argv[7]))) if len(sys.argv) > 5 else ("base", None)
 MORNING, BAR = SCENE == "morning", SCENE == "bar"
 H = W * 10 // 16
@@ -207,47 +216,58 @@ else:
 # ---------- turntable ----------
 RC = Vector((-.045, -.005, 0))
 TOP = .068
-props = []
-props.append(box((.47, .37, .052), (0, 0, .042), bone, .012, seg=8))
-for sx in (-.19, .19):
-    for sy in (-.14, .14):
-        lathe([(0, 0), (.02, 0), (.022, .003), (.022, .018), (0, .018)], (sx, sy, 0), alu)
-lathe([(0, 0), (.148, 0), (.152, .0015), (.153, .004), (.153, .013), (.1515, .0155), (.149, .0165), (0, .0165)],
-      (RC.x, RC.y, TOP + .003), alu)
-lathe([(0, 0), (.146, 0), (.146, .003), (0, .003)], (RC.x, RC.y, TOP + .0195), rubber)
 RZ = TOP + .0225
-lathe([(0, 0), (.1495, 0), (.1505, .0008), (.1502, .0019), (.1485, .0023), (.146, .002), (0, .002)],
-      (RC.x, RC.y, RZ), vinyl(), 384)
 LZ = RZ + .0023
-label = lathe([(0, 0), (.0498, 0), (.0498, -.0004)], (RC.x, RC.y, LZ), mat("label", (.5, .5, .5), .65, spec=.25))
-spindle = lathe([(.0036, 0), (.0036, .0075), (.0029, .0092), (.0014, .0101), (0, .0104)], (RC.x, RC.y, LZ), alu, 64)
-# start button and speed dial
-lathe([(.0135, 0), (.0135, .009), (.0125, .0105), (0, .0105)], (.2, -.142, TOP), brass, 96)
-lathe([(.005, 0), (.005, .002), (.0042, .003), (0, .003)], (.168, -.142, TOP), black, 48)
-
-# ---------- tonearm ----------
 PIV = Vector((.165, .105, 0)); L = .25; AZ = LZ + .021
-base_dir = math.atan2(RC.y - PIV.y, RC.x - PIV.x)
-lathe([(.031, 0), (.031, .006), (.029, .008), (.021, .008), (.021, .026), (.0195, .028), (0, .028)], (*PIV.xy, TOP), black, 128)
-lathe([(.012, 0), (.012, AZ - TOP - .028 + .009), (.0105, AZ - TOP - .028 + .0105), (0, AZ - TOP - .028 + .0105)], (*PIV.xy, TOP + .028), alu, 96)
-arm = bpy.data.objects.new("arm", None); sc.collection.objects.link(arm); arm.location = (*PIV.xy, AZ)
-def on_arm(o):
-    o.parent = arm; return o
-def rod(r0, x0, x1, m, z=0, bevel=.0008):
-    o = lathe([(0, 0), (r0 - bevel, 0), (r0, bevel), (r0, x1 - x0 - bevel), (r0 - bevel, x1 - x0), (0, x1 - x0)], (x0, 0, z), m, 96)
-    o.rotation_euler = (0, math.pi / 2, 0)
-    return on_arm(o)
-on_arm(tube([(-.02, 0, 0), (.09, 0, .001), (.17, .0, -.001), (.222, 0, -.0095)], .0042, alu))
-rod(.0155, -.072, -.040, brass); rod(.0128, -.039, -.034, black); rod(.0045, -.036, -.01, alu)
-rod(.0105, -.013, .013, black)
-head = on_arm(box((.036, .0165, .0045), (.236, 0, -.0112), black, .0015, (0, .06, 0)))
-on_arm(box((.021, .0145, .0085), (.241, 0, -.0162), brass, .0012, (0, .04, 0)))
-on_arm(tube([(.243, -.008, -.011), (.246, -.017, -.010), (.251, -.022, -.006)], .0010, alu))
-arm_objs = [o for o in sc.objects if o.parent == arm]
+def classic():
+    box((.47, .37, .052), (0, 0, .042), bone, .012, seg=8)
+    for sx in (-.19, .19):
+        for sy in (-.14, .14):
+            lathe([(0, 0), (.02, 0), (.022, .003), (.022, .018), (0, .018)], (sx, sy, 0), alu)
+    lathe([(0, 0), (.148, 0), (.152, .0015), (.153, .004), (.153, .013), (.1515, .0155), (.149, .0165), (0, .0165)],
+          (RC.x, RC.y, TOP + .003), alu)
+    lathe([(0, 0), (.146, 0), (.146, .003), (0, .003)], (RC.x, RC.y, TOP + .0195), rubber)
+    lathe([(0, 0), (.1495, 0), (.1505, .0008), (.1502, .0019), (.1485, .0023), (.146, .002), (0, .002)],
+          (RC.x, RC.y, RZ), vinyl(), 384)
+    label = lathe([(0, 0), (.0498, 0), (.0498, -.0004)], (RC.x, RC.y, LZ), mat("label", (.5, .5, .5), .65, spec=.25))
+    spindle = lathe([(.0036, 0), (.0036, .0075), (.0029, .0092), (.0014, .0101), (0, .0104)], (RC.x, RC.y, LZ), alu, 64)
+    # start button and speed dial
+    lathe([(.0135, 0), (.0135, .009), (.0125, .0105), (0, .0105)], (.2, -.142, TOP), brass, 96)
+    lathe([(.005, 0), (.005, .002), (.0042, .003), (0, .003)], (.168, -.142, TOP), black, 48)
 
-def pose(i):
-    phi = PHI_REST + (PHI_END - PHI_REST) * i / (POSES - 1)
-    arm.rotation_euler = (0, 0, base_dir + math.radians(phi))
+    # ---------- tonearm ----------
+    base_dir = math.atan2(RC.y - PIV.y, RC.x - PIV.x)
+    lathe([(.031, 0), (.031, .006), (.029, .008), (.021, .008), (.021, .026), (.0195, .028), (0, .028)], (*PIV.xy, TOP), black, 128)
+    lathe([(.012, 0), (.012, AZ - TOP - .028 + .009), (.0105, AZ - TOP - .028 + .0105), (0, AZ - TOP - .028 + .0105)], (*PIV.xy, TOP + .028), alu, 96)
+    arm = bpy.data.objects.new("arm", None); sc.collection.objects.link(arm); arm.location = (*PIV.xy, AZ)
+    def on_arm(o):
+        o.parent = arm; return o
+    def rod(r0, x0, x1, m, z=0, bevel=.0008):
+        o = lathe([(0, 0), (r0 - bevel, 0), (r0, bevel), (r0, x1 - x0 - bevel), (r0 - bevel, x1 - x0), (0, x1 - x0)], (x0, 0, z), m, 96)
+        o.rotation_euler = (0, math.pi / 2, 0)
+        return on_arm(o)
+    on_arm(tube([(-.02, 0, 0), (.09, 0, .001), (.17, .0, -.001), (.222, 0, -.0095)], .0042, alu))
+    rod(.0155, -.072, -.040, brass); rod(.0128, -.039, -.034, black); rod(.0045, -.036, -.01, alu)
+    rod(.0105, -.013, .013, black)
+    head = on_arm(box((.036, .0165, .0045), (.236, 0, -.0112), black, .0015, (0, .06, 0)))
+    on_arm(box((.021, .0145, .0085), (.241, 0, -.0162), brass, .0012, (0, .04, 0)))
+    on_arm(tube([(.243, -.008, -.011), (.246, -.017, -.010), (.251, -.022, -.006)], .0010, alu))
+
+    def pose(i):
+        phi = PHI_REST + (PHI_END - PHI_REST) * i / (POSES - 1)
+        arm.rotation_euler = (0, 0, base_dir + math.radians(phi))
+
+    def needle(i):
+        a = base_dir + math.radians(PHI_REST + (PHI_END - PHI_REST) * i / (POSES - 1))
+        return Vector((PIV.x + .243 * math.cos(a), PIV.y + .243 * math.sin(a), RZ))
+    return players.Player(POSES, 10, pose, needle, Matrix.Translation((RC.x, RC.y, LZ)), .15, .0498, [arm], [spindle], [])
+
+before = set(sc.objects)
+if PLAYER:
+    machine = players.BUILD[PLAYER](SimpleNamespace(**globals()))
+else:
+    machine = classic()
+machine_objs = set(sc.objects) - before
 
 # ---------- sleeve on a ledge ----------
 SZ = .33
@@ -278,6 +298,15 @@ for i in range(PILE):
     o = box((.315, .315, THICK - .0002), (0, 0, 0), bpy.data.materials["sleeve"], .0003, seg=2)
     o.matrix_world = slot(i) @ Matrix.Translation((0, 0, THICK / 2)); o.hide_render = True
     pile.append(o)
+
+# ---------- the user's own things ----------
+own = []
+if PART == "thing":
+    for name in things.NAMES:
+        objs = things.build(SimpleNamespace(**globals()), name)
+        root = bpy.data.objects.new(name, None); sc.collection.objects.link(root); bpy.context.view_layer.update()
+        for o in objs: o.parent = root; o.hide_render = True
+        own.append((root, objs))
 
 # ---------- lamp ----------
 LX, LY = .53, .12
@@ -383,24 +412,43 @@ def px(v):
     c = world_to_camera_view(sc, cam, Vector(v)); return [c.x, 1 - c.y]   # 0..1, y down
 
 m = sleeve_root @ face
-box_pts = [px((PIV.x + dx, PIV.y + dy, z)) for dx in (-.28, .055) for dy in (-.335, .085) for z in (TOP - .004, AZ + .02)]
-x0, x1 = min(p[0] for p in box_pts), max(p[0] for p in box_pts)
-y0, y1 = min(p[1] for p in box_pts), max(p[1] for p in box_pts)
 snap = lambda v, n: round(v * n / 16) * 16   # even crop so half-size layers line up
-crop = [snap(x0, W), snap(y0, H), snap(x1, W), snap(y1, H)]
-S_ = .0498
 corners = ((-1, 1), (1, 1), (1, -1), (-1, -1))
 flat = lambda i, z: [px(slot(i) @ Vector((sx * .1575, sy * .1575, z))) for sx, sy in corners]
 around = [px(slot(i) @ Vector((sx * .20, sy * .20, z))) for i in range(PILE) for sx, sy in corners for z in (0, .02)]
-span = lambda ps: [snap(min(p[0] for p in ps), W), snap(min(p[1] for p in ps), H), min(snap(max(p[0] for p in ps), W), W), min(snap(max(p[1] for p in ps), H), H)]
+span = lambda ps, d=0: [max(snap(min(p[0] for p in ps) - d, W), 0), max(snap(min(p[1] for p in ps) - d, H), 0), min(snap(max(p[0] for p in ps) + d, W), W), min(snap(max(p[1] for p in ps) + d, H), H)]
+disc = lambda r, z=0: [px(machine.face @ Vector((sx * r, sy * r, z))) for sx, sy in corners]
+def seen(objs):          # the pixels an object can reach
+    bpy.context.view_layer.update(); deps = bpy.context.evaluated_depsgraph_get()
+    return [px(o.matrix_world @ v.co) for o in objs if o.type in {"MESH", "CURVE"} and not o.hide_render for v in o.evaluated_get(deps).to_mesh().vertices]
+OLD = [px((PIV.x + dx, PIV.y + dy, z)) for dx in (-.28, .055) for dy in (-.335, .085) for z in (TOP - .004, AZ + .02)]
+if PLAYER:
+    parts = [o for g in machine.moving for o in g.children_recursive]
+    per_frame = []
+    for i in range(machine.frames):
+        machine.pose(i); per_frame.append(span(seen(parts), .022))     # room for its shadow
+        per_frame[-1][1] -= snap(machine.above, H)
+    crop = [f(r[k] for r in per_frame) for k, f in enumerate((min, min, max, max))]
+    tip_box = seen(machine.tip)
+    tip = [[min(p[0] for p in tip_box) - 2 / W, min(p[1] for p in tip_box) - 2 / H], [max(p[0] for p in tip_box) + 2 / W, max(p[1] for p in tip_box) + 2 / H]]
+    switch = [px(p) for p in machine.switch]; switch = [[min(p[0] for p in switch), min(p[1] for p in switch)], [max(p[0] for p in switch), max(p[1] for p in switch)]]
+else:
+    crop, per_frame, switch = span(OLD), None, [[0, 0], [0, 0]]
+    tip = [px((RC.x + sx * .0065, RC.y, LZ + z)) for sx, z in ((-1, .0125), (1, -.004))]
+(lx0, lz1), (lx1, lz0) = machine.lyric
+on_record = machine.face.inverted()
+def groove(p):           # a point in the record's own square, as clicks are measured
+    # where the eye sees it on the record, for what stands off it
+    a, b = on_record @ cam.location, on_record @ p; v = a + (b - a) * (a.z / (a.z - b.z)); return [.5 + v.x / machine.radius / 2, .5 - v.y / machine.radius / 2]
 geo = {
     "pile_crop": span(around), "pile": [flat(i, THICK) for i in range(PILE)], "pile_foot": [flat(i, 0) for i in range(PILE)],
-    "lyric": [px((x, WALL_Y, z)) for x, z in ((-.285, .425), (.235, .425), (.235, .195), (-.285, .195))],
-    "size": [W, H], "groups": GROUPS, "poses": POSES, "lead_in": 10, "crop": crop,
+    "lyric": [px((x, WALL_Y, z)) for x, z in ((lx0, lz1), (lx1, lz1), (lx1, lz0), (lx0, lz0))],
+    "spots": [[v * W // 2880 for v in r] for r in things.AROUND],
+    "size": [W, H], "groups": GROUPS, "poses": machine.frames, "lead_in": machine.lead_in, "crop": crop, "per_frame": per_frame,
     "sleeve": [px(m @ Vector((sx * SZ / 2, -.0001, z * SZ))) for sx, z in ((-1, 1), (1, 1), (1, 0), (-1, 0))],
-    "label": [px((RC.x + sx * S_, RC.y + sy * S_, LZ)) for sx, sy in ((-1, 1), (1, 1), (1, -1), (-1, -1))],
-    "spindle": [px((RC.x + sx * .0065, RC.y, LZ + z)) for sx, z in ((-1, .0125), (1, -.004))],
-    "hit_record": [px((RC.x + sx * .15, RC.y + sy * .15, RZ)) for sx, sy in ((-1, 1), (1, 1), (1, -1), (-1, -1))],
+    "label": disc(machine.label), "spindle": tip, "switch": switch,
+    "hit_record": disc(machine.radius, -.0023), "beat": machine.beat, "turn": machine.turn,
+    "paths": [[groove(at(i)) for i in range(machine.lead_in, machine.frames)] for at in (machine.needle, machine.grip) if at],
     "hit_lamp": [px((LX - .1, LY, .345)), px((LX + .1, LY, .0))],
 }
 
@@ -431,22 +479,39 @@ def crop_to(r):          # a quarter pixel in, because Blender rounds these down
     sc.render.border_min_y, sc.render.border_max_y = 1 - (r[3] - .25) / H, 1 - (r[1] - .25) / H
 
 def stage(i):
-    if PART == "arm": pose(i)
+    if PART in ("arm", "only"): machine.pose(i)
+    elif PART == "thing":
+        for k, (root, objs) in enumerate(own):
+            root.location = (*things.SPOTS[i % 3], 0)
+            for o in objs: o.hide_render = k != i // 3
     else:
         for k, o in enumerate(pile): o.hide_render = k > i
 
-if PART != "arm":
+arm_objs = [o for g in machine.moving for o in g.children_recursive]
+if PART not in ("arm", "only"):
     for o in arm_objs: o.hide_render = True
+def alone(keep):
+    for o in sc.objects:
+        if o.type in {"MESH", "CURVE"} and o not in keep: o.hide_render = True
 if PART == "base":
     json.dump(geo, open(os.path.join(OUT, "geometry.json"), "w"), indent=1)
+    if not SPP: sys.exit()                 # only the geometry
     shoot("base")
     only_objects(); shoot("mask")          # without the arm: its patches bring their own coverage
-    for o in sc.objects:
-        if o.type in {"MESH", "CURVE"} and o is not spindle: o.hide_render = True
-    shoot("spindle")
+    sc.render.use_border = False
+    alone(machine.tip); shoot("spindle")
+elif PART == "only":
+    only_objects(); alone(arm_objs); crop_to(crop)
+    for i in SPAN: stage(i); shoot(f"only{i:02d}")
+elif PART == "again":
+    crop_to([int(v) for v in sys.argv[6:10]]); shoot("-".join(sys.argv[5:10]))
 else:
-    crop_to(crop if PART == "arm" else geo["pile_crop"])
-    for i in SPAN: stage(i); shoot(f"{PART}{i:02d}")
+    where = lambda i: crop_to(per_frame[i] if PLAYER and PART == "arm" else crop if PART == "arm" else geo["pile_crop"] if PART == "pile" else geo["spots"][i % 3])
+    for i in SPAN: stage(i); where(i); shoot(f"{PART}{i:02d}")
     only_objects()
-    for i in SPAN: stage(i); shoot(f"{PART}mask{i:02d}")
+    if PART == "thing": alone([])          # a thing's coverage has to do for every player
+    for i in SPAN: stage(i); where(i); shoot(f"{PART}mask{i:02d}")
+    if PLAYER:                             # and the moving parts by themselves
+        alone(arm_objs)
+        for i in SPAN: stage(i); where(i); shoot(f"{PART}only{i:02d}")
 print("DONE", geo["crop"], geo["pile_crop"])

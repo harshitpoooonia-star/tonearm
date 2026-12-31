@@ -34,7 +34,7 @@ impl Stage for Page {
     fn arm(&mut self, p: &Picture, quick: bool) {
         send(1, p, quick);
     }
-    fn letters(&mut self, line: &str, next: &str, size: f64) -> Vec<u8> {
+    fn letters(&mut self, line: &str, next: &str, size: f64, _style: u8) -> Vec<u8> {
         let mut out = vec![0; LYRIC_SIZE.0 * LYRIC_SIZE.1];
         unsafe { letters(line.as_ptr(), line.len(), next.as_ptr(), next.len(), size, out.as_mut_ptr()) };
         out
@@ -45,8 +45,8 @@ impl Stage for Page {
             None => unsafe { hush() },
         }
     }
-    fn spin(&mut self, on: bool) {
-        unsafe { turn(on as i32) }
+    fn spin(&mut self, on: Option<f32>) {
+        unsafe { turn(on.is_some() as i32) }
     }
     fn wake(&mut self, after: Option<Duration>) {
         unsafe { wake_in(after.map_or(-1.0, |t| t.as_secs_f64() * 1000.0)) }
@@ -54,7 +54,7 @@ impl Stage for Page {
 }
 
 thread_local!(static DECK: RefCell<Deck> =
-    RefCell::new(Deck::new(load(|_| None))));
+    RefCell::new(Deck::new(load(|k| (k == "Desktop").then_some(1))))); // the page is all desktop
 
 fn with(f: impl FnOnce(&mut Deck)) {
     DECK.with_borrow_mut(f)
@@ -73,7 +73,7 @@ pub extern "C" fn room_for(bytes: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cover(rgb: *mut u8, size: usize, id: u32, playing: i32, at: f64, length: f64, now: f64) {
     let rgb = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(rgb, size * size * 3)) }.into_vec();
-    let track = Track { title: id.to_string(), artist: "Preview".into(), album: String::new(), words: String::new(), art_id: id as u64, art: Some(Art { size, rgb }), playing: playing != 0, position: ms(at), length: ms(length) };
+    let track = Track { title: id.to_string(), artist: "Preview".into(), album: String::new(), words: String::new(), art_id: id as u64, art: Some(Art { size, rgb }), playing: playing != 0, position: ms(at), length: ms(length), ..Default::default() };
     with(|d| d.play(track, ms(now), &mut Page));
 }
 
@@ -120,7 +120,7 @@ pub extern "C" fn tick(now: f64) {
 /// 0 nothing, 1 record, 2 sleeve, 3 lamp, 4 to 5 the needle at that part of the track
 #[unsafe(no_mangle)]
 pub extern "C" fn hit(x: f64, y: f64) -> f32 {
-    match touch(x, y) {
+    match touch(&MACHINES[0], x, y) {
         None => 0.0,
         Some(Touch::PlayPause) => 1.0,
         Some(Touch::Next) => 2.0,
@@ -133,11 +133,12 @@ pub extern "C" fn hit(x: f64, y: f64) -> f32 {
 /// the lyric size and its perspective: 31 numbers.
 #[unsafe(no_mangle)]
 pub extern "C" fn geometry() -> *const f64 {
+    let p = &MACHINES[0]; // shortcut: the page has only the first deck, give it positions per player when it gets a picker
     let mut g = vec![W as f64, H as f64];
-    g.extend(CROP.iter().chain(&SPINDLE).map(|v| *v as f64));
+    g.extend(p.crop.iter().chain(&p.spindle).map(|v| *v as f64));
     g.push(LABEL_SIZE as f64);
-    g.extend(square_to_quad(&LABEL));
+    g.extend(square_to_quad(&p.label));
     g.extend([LYRIC_SIZE.0 as f64, LYRIC_SIZE.1 as f64]);
-    g.extend(square_to_quad(&LYRIC));
+    g.extend(square_to_quad(&p.lyric));
     Box::leak(g.into_boxed_slice()).as_ptr()
 }

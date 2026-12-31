@@ -2,7 +2,7 @@
 [Setup]
 AppId=Tonearm
 AppName=Tonearm
-AppVersion=0.4.1
+AppVersion=0.5.0
 AppPublisher=Tonearm
 DefaultDirName={localappdata}\Programs\Tonearm
 DisableProgramGroupPage=yes
@@ -62,7 +62,7 @@ var
   Code: Integer;
 begin
   if (Step = usPostUninstall) and not UninstallSilent then
-    if MsgBox('Delete your Tonearm settings, Spotify sign-in and log file too?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
+    if MsgBox('Delete your Tonearm settings, sleeve notes, photo, listening diary, Spotify sign-in and log file too?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
       RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Tonearm');
       DelTree(ExpandConstant('{localappdata}\Tonearm'), True, True, True);
       Exec(ExpandConstant('{cmd}'), '/c cmdkey /delete:"Tonearm Spotify"', '', SW_HIDE, ewWaitUntilTerminated, Code);

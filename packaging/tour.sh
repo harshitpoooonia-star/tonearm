@@ -1,35 +1,86 @@
 #!/bin/bash
-# Opens the app for the first time on a real Mac, presses its buttons through the tour, and keeps a picture of every page.
-set -eu
+# Goes through a first start of the real app with a real mouse, and takes a picture of every screen.
+# Clears Tonearm's settings and answers macOS's question about Music, so it only runs on a machine that is thrown away afterwards.
+[ "${CI:-}" = true ] || { echo "only for CI"; exit 1; }
+. packaging/desk.sh
 id=app.tonearm.desktop
-fail() { echo "$1"; screencapture -x dist/tour-failed.png; osascript -e 'tell application "System Events" to tell process "tonearm" to return entire contents of window 1' || true; cat ~/Library/Logs/Tonearm/log.txt; exit 1; }
-press() { osascript -e "tell application \"System Events\" to tell process \"tonearm\" to click $1 of window \"Tonearm\"" > /dev/null || fail "no $1"; sleep 2; }
-saved() { defaults read $id "$1" 2> /dev/null || echo none; }
-defaults delete $id 2> /dev/null || true
+desktop="Turntable on my desktop"
+button="Turntable on the Desktop"
+login="Start Tonearm when I log in"
+$desk display 1280 800
+clear_glass
 osascript -e 'tell application "System Events" to set visible of every process whose name is not "Finder" to false' || true
-rm -rf /Applications/Tonearm.app; hdiutil attach -quiet dist/Tonearm.dmg; cp -R /Volumes/Tonearm/Tonearm.app /Applications/; hdiutil detach -quiet /Volumes/Tonearm
-open /Applications/Tonearm.app; sleep 7
-for n in 1 2 3 4 5 6 7; do
-  [ $n = 2 ] && press 'button "Play Another Record"'
-  [ $n = 3 ] && press 'button "Pause"'
-  [ $n = 6 ] && press 'button "Morning"'
-  screencapture -x dist/tour-$n.png
-  [ $n = 7 ] || press 'button "Continue"'
+# from the disk image into Applications, as a person would
+hdiutil attach -quiet dist/Tonearm.dmg; cp -R /Volumes/Tonearm/Tonearm.app /Applications/; hdiutil detach -quiet /Volumes/Tonearm
+defaults delete $id 2> /dev/null || true
+
+open $app; sleep 6
+screencapture -x dist/first-start.png
+need "the first start opens a window" opened
+need "the first start leaves the desktop alone" not on_desktop
+need "the first start shows the introduction" has "Skip Introduction"
+ui 'get {role, name, description} of UI elements' > dist/window.txt; cat dist/window.txt
+shot tour-1
+$desk room 600 480; sleep 3; shot tour-1-after-a-click-on-the-cover
+need "a click on the cover puts another one there" not cmp -s dist/tour-1.png dist/tour-1-after-a-click-on-the-cover.png
+press Next; shot tour-2
+$desk room 1412 1062; sleep 1; shot tour-2-after-a-click-on-the-needle-path
+press Next; shot tour-3
+press Next; sleep 3; shot tour-4 # between two lines, not in the fade
+press Next; shot tour-5
+press "Connect Apple Music"
+if $desk allow; then
+  screencapture -x dist/tour-5-macos-asks.png
+  $desk allow yes; sleep 4; shot tour-5-allowed
+  need "after Allow the introduction says so" has "Apple Music is connected"
+else
+  screencapture -x dist/tour-5-macos-asks.png; echo "::warning::macOS showed no question about Music"
+fi
+pkill -x Music || true; sleep 2
+press Next
+need "the night room is the first choice" is "$(value Night)" 1
+press Morning; sleep 1; shot tour-6
+need "picking the morning room saves it" is "$(defaults read $id Scene)" 1
+press Next; shot tour-7
+need "start at login is off" is "$(value "$login")" 0
+need "the turntable on the desktop is off" is "$(value "$desktop")" 0
+press "Open Tonearm"; sleep 2; shot main-silent
+need "the introduction ends in the main window" has Previous
+need "after the introduction the desktop is still untouched" not on_desktop
+press Settings; sleep 1; shot settings; press Close
+press Rooms; shot rooms; press Close
+press "Take Your Time"; shot listen; press Close
+press "Record Players"; n=0
+for p in Horn Glass Upright Club Suitcase Classic; do
+  n=$(((n + 1) % 6)); press "$p"; sleep 2; shot "player-$p"
+  need "the $p can be picked" is "$(defaults read $id Player)" $n
 done
-[ "$(saved Scene)" = 1 ] || fail "the tour did not save the room"
-[ "$(saved Desktop)" = 0 ] || fail "the desktop must stay as it is until asked for"
-[ "$(osascript -e 'tell application "System Events" to tell process "tonearm" to return value of checkbox "Start Tonearm when I log in" of window "Tonearm"')" = 0 ] || fail "start at login must be off until asked for"
-press 'button "Start"'; [ "$(saved Welcomed)" = 1 ] || fail "the tour would come back"
-press 'button "Night"'; screencapture -x dist/main.png
-press 'button "Settings"'; press 'checkbox "Show the turntable on my desktop"'; screencapture -x dist/settings-page.png
-[ "$(saved Desktop)" = 1 ] || fail "the desktop was not switched on"
-press '(first button whose subrole is "AXCloseButton")'; screencapture -x dist/desktop.png
-pgrep -x tonearm > /dev/null || fail "closing the window ended the app"
-osascript -e 'tell application "System Events" to tell process "tonearm" to return count of menu bar items of menu bar 2' | grep -qx 1 || fail "no menu bar icon"
-open /Applications/Tonearm.app; sleep 3 # opening it again brings the window back
-press 'button "Settings"'
-# last, because the question stays on the screen: macOS asks, with our reason, only now
-osascript -e 'tell application "System Events" to tell process "tonearm" to click last button of (every button of window "Tonearm" whose name is "Allow")' || fail "no Allow button"
-sleep 12; screencapture -x dist/permission.png
-pkill -x tonearm; sleep 1; pkill -x Music || true; pkill -f UserNotificationCenter || true
-cat ~/Library/Logs/Tonearm/log.txt; ! grep -q CRASH ~/Library/Logs/Tonearm/log.txt; rm ~/Library/Logs/Tonearm/log.txt
+press Close
+press "$button"; sleep 2
+need "the button at the top puts the turntable on the desktop" on_desktop
+shut; screencapture -x dist/desktop.png
+need "closing the window keeps Tonearm running" running
+need "and the turntable on the desktop" on_desktop
+open $app; sleep 3
+need "opening it again shows the window" opened
+press "$button"; sleep 2
+need "pressing it again takes the turntable away" not on_desktop
+quit
+
+open $app; sleep 5
+need "the second start opens the main window" has Previous
+need "without the introduction" not has "Skip Introduction"
+need "the second start leaves the desktop alone" not on_desktop
+quit
+
+# what 0.4 left behind: the bar, on the desktop, as it always was there
+defaults delete $id; defaults write $id Scene -int 2; defaults write $id Place -int 0
+open $app; sleep 5
+need "after an update from 0.4 the introduction shows" has "Skip Introduction"
+need "and the desktop is free" not on_desktop
+press "Skip Introduction"; sleep 2; shot updated-from-0.4
+press Rooms
+need "skipping it keeps the room that was picked in 0.4" is "$(value "Listening bar")" 1
+need "and leaves the desktop alone" not on_desktop
+quit
+if grep CRASH ~/Library/Logs/Tonearm/log.txt; then exit 1; fi
