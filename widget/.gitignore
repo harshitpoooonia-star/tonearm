@@ -1,0 +1,9 @@
+# what the widget checker writes, and a sample of the web's replies
+*.svg
+kept/
+.rounds.json
+replies.json
+review.json
+index.html
+preview.json
+start.js
