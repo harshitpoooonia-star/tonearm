@@ -23,17 +23,17 @@ function Engines { @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebvie
 
 $log = "$env:LOCALAPPDATA\Tonearm\log.txt"; $hosts = "$env:windir\System32\drivers\etc\hosts"; $own = Get-Content $hosts -Raw
 $moves = 0; [W.A]::Get(0x1042, 0, [ref]$moves, 0) | Out-Null; "animations are $(if ($moves) { 'on' } else { 'off' }) here" | Out-Host
-[W.A]::Set(0x1043, 0, [IntPtr]1, 0) | Out-Null
-$cert = New-SelfSignedCertificate -DnsName www.youtube.com -CertStoreLocation Cert:\LocalMachine\My
-Export-PfxCertificate $cert -FilePath dist\tube.pfx -Password (ConvertTo-SecureString tube -AsPlainText -Force) | Out-Null
-Export-Certificate $cert -FilePath dist\tube.cer | Out-Null; Import-Certificate dist\tube.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-Set-Content $hosts "$own`n127.0.0.1 www.youtube.com`n"
-$tube = Start-Process node -ArgumentList 'packaging\youtube.mjs', 'dist\tube.pfx' -PassThru -NoNewWindow -RedirectStandardOutput dist\film-tube.txt -RedirectStandardError dist\film-tube-errors.txt
-Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
-$player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '400' -PassThru -NoNewWindow -RedirectStandardOutput dist\film-player.txt -RedirectStandardError dist\film-player-errors.txt
-Start-Sleep 4
-$music = [bool]((Get-Content dist\film-player.txt) -match '^session')
 try {
+  [W.A]::Set(0x1043, 0, [IntPtr]1, 0) | Out-Null
+  $cert = New-SelfSignedCertificate -DnsName www.youtube.com -CertStoreLocation Cert:\LocalMachine\My
+  Export-PfxCertificate -Cert $cert -FilePath dist\tube.pfx -Password (ConvertTo-SecureString tube -AsPlainText -Force) | Out-Null
+  Export-Certificate -Cert $cert -FilePath dist\tube.cer | Out-Null; Import-Certificate -FilePath dist\tube.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+  Set-Content $hosts "$own`n127.0.0.1 www.youtube.com`n"
+  $tube = Start-Process node -ArgumentList 'packaging\youtube.mjs', 'dist\tube.pfx' -PassThru -NoNewWindow -RedirectStandardOutput dist\film-tube.txt -RedirectStandardError dist\film-tube-errors.txt
+  Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
+  $player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '400' -PassThru -NoNewWindow -RedirectStandardOutput dist\film-player.txt -RedirectStandardError dist\film-player-errors.txt
+  Start-Sleep 4
+  $music = [bool]((Get-Content dist\film-player.txt) -match '^session')
   Open-Tonearm
   Need ((Tab 1) -eq 0) 'nobody listens for a browser until the user wants it'
   Press 17; Press 222; Start-Sleep 1

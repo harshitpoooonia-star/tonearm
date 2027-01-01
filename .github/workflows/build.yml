@@ -36,6 +36,8 @@ jobs:
         if: ${{ !cancelled() }}
       - run: packaging\tour.ps1
         if: ${{ !cancelled() }}
+      - run: packaging\film.ps1
+        if: ${{ !cancelled() }}
       - run: packaging\mine.ps1
         if: ${{ !cancelled() }} # one failed check shouldn't hide the others
       - run: packaging\wall.ps1
@@ -45,8 +47,6 @@ jobs:
       - run: packaging\yours.ps1
         if: ${{ !cancelled() }}
       - run: packaging\wishes.ps1
-        if: ${{ !cancelled() }}
-      - run: packaging\film.ps1
         if: ${{ !cancelled() }}
       - run: packaging\survive.ps1
         if: ${{ !cancelled() }}
@@ -78,6 +78,9 @@ jobs:
       - run: packaging/tour.sh
         if: ${{ !cancelled() }}
         timeout-minutes: 8
+      - run: packaging/film.sh
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
       - run: packaging/mine.sh
         if: ${{ !cancelled() }}
         timeout-minutes: 6
@@ -93,9 +96,6 @@ jobs:
       - run: packaging/wishes.sh
         if: ${{ !cancelled() }}
         timeout-minutes: 4
-      - run: packaging/film.sh
-        if: ${{ !cancelled() }}
-        timeout-minutes: 8
       - run: packaging/budget.sh
         if: ${{ !cancelled() }}
         timeout-minutes: 14
