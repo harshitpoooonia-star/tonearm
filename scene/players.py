@@ -635,8 +635,8 @@ def speaker(k):
     lit = k.emitter("trail", (1., .50, .16), 5.); spark = k.emitter("spark", (1., .62, .30), 16.)
 
     X = .016; LEFT, RIGHT = X - .282, X + .282
-    FY, FZ, BY, TOPZ = -.100, .011, -.036, .049          # the front lip, and the edge where the slope ends
-    prof = [(FY, 0), (FY, FZ), (BY, TOPZ), (.078, TOPZ), (.078, 0)]; N = len(prof)
+    FY, FZ, BY, TOPZ = -.056, .011, .008, .049           # the front lip, clear of the pile of records, and the edge where the slope ends
+    prof = [(FY, 0), (FY, FZ), (BY, TOPZ), (.122, TOPZ), (.122, 0)]; N = len(prof)
     me = bpy.data.meshes.new("base"); me.from_pydata([(x, y, z) for x in (LEFT, RIGHT) for y, z in prof], [], [tuple(range(N)), tuple(range(N, 2 * N))[::-1]] + [(i, N + i, N + (i + 1) % N, (i + 1) % N) for i in range(N)])
     o = bpy.data.objects.new("base", me); k.sc.collection.objects.link(o)
     o.modifiers.new("b", "BEVEL").width = .0045; o.modifiers["b"].segments = 6; o.modifiers["b"].harden_normals = True
@@ -645,7 +645,7 @@ def speaker(k):
 
     # the two panes, let into the base
     HIGH, DEEP, GAP = .384, .0070, .062
-    Y0 = -.016                                    # the front of the front pane
+    Y0 = .028                                     # the front of the front pane
     for y in (Y0, Y0 + GAP):
         p = plate(k, [(LEFT + .010, .008), (RIGHT - .010, .008), (RIGHT - .010, HIGH), (LEFT + .010, HIGH)], .036, 0, DEEP, clear, edge, .0012)
         p.matrix_world = Matrix.Translation((0, y + DEEP, 0)) @ Matrix.Rotation(math.pi / 2, 4, "X")
@@ -788,7 +788,7 @@ def jukebox(k):
     add(face([(0, 0), (LR, 0), (LR, -.0004)], C.x, C.z, LY, mat("label", (.5, .5, .5), .65, spec=.25)))
     tip = add(face([(.0110, 0), (.0115, .001), (.0110, .0065), (.0095, .0078), (.0040, .0078), (.0032, .0070), (0, .0070)], C.x, C.z, LY, metal, 128))
     # a strip over it, hidden by the arch, lights the well
-    o = box((.170, .010, .003), (0, F + .018, ZC + RW - .010), lit, 0); add(o); o.lightgroup = "room"
+    o = box((.170, .010, .003), (0, F + .018, ZC + RW - .010), lit, 0); add(o); o.lightgroup = "room"; o.visible_camera = False
     for y, z, w in ((C.y + .026, SILL + .004, .230), (C.y + .032, ZC + RW - .016, .120)):     # and two behind the record, for the ones that wait
         o = add(box((w, .014, .003), (0, y, z), k.emitter("rack", (1., .58, .24), 9.), 0)); o.lightgroup = "room"; o.visible_camera = o.visible_glossy = False
     add(box((2 * RW, BACK - F - .030, .004), (0, (BACK + F) / 2, SILL - .003), dark, 0))

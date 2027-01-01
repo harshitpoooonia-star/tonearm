@@ -531,7 +531,7 @@ def shoot(name):
     sc.render.filepath = os.path.join(OUT, name + ".exr"); bpy.ops.render.render(write_still=True)
 
 def only_objects():       # coverage against nothing, for people who keep their own wallpaper
-    for o in [desk, *walls]: o.hide_render = True
+    for o in [desk, *walls, *(o for o in sc.objects if not o.visible_camera)]: o.hide_render = True    # the glass would show the lamps behind the desk
     sc.render.film_transparent = True; c.samples = 16; c.max_bounces = 0
     if machine.glass: c.film_transparent_glass = True; c.samples = 64; c.max_bounces = c.transmission_bounces = 12    # the wallpaper shows through
 

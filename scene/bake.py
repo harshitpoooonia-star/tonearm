@@ -100,6 +100,12 @@ def objects(cov):
     return np.stack([np.asarray(cov), np.asarray(sh), np.zeros((H, W), np.uint8)], -1)
 
 
+def mask(src, dst, glass):
+    cov = alpha(f"{src}/mask.exr")
+    if glass: cov = np.clip((cov - .1) / .9, 0, 1)      # or the clear pane would carry the room's wall onto the user's wallpaper
+    save(objects(Image.fromarray((cov * 255).round().astype(np.uint8))), f"{dst}/mask", 90)
+
+
 def tip(src, geo, to):
     x0, y0, x1, y1 = spindle(geo)
     (alpha(f"{src}/spindle.exr")[y0:y1, x0:x1] * 255).round().astype(np.uint8).tofile(to)
@@ -148,7 +154,7 @@ def bake_player(room, src, dst):
     # one bright dot must not cost the whole room its fine tones.
     peak = {g: float(min(4., np.percentile(body[g], 99.97))) for g in GROUPS}
     lights(body, peak, dst)
-    save(objects(Image.fromarray((alpha(f"{src}/mask.exr") * 255).round().astype(np.uint8))), f"{dst}/mask", 90)
+    mask(src, dst, geo.get("glass"))
 
     # The label turns above the body, so there an arm patch may only hold the arm itself, not the blank label under it.
     X0, Y0, X1, Y1 = geo["crop"]
@@ -223,10 +229,10 @@ def spindle(geo):
 
 def card(still, to):
     """The small picture to pick a player by, from a still of examples/still.rs."""
-    Image.open(still).convert("RGB").crop((770, 330, 2146, 1190) if "horn" not in to else (690, 60, 2290, 1060)).resize((256, 160), Image.LANCZOS).save(to, quality=90, optimize=True)
+    Image.open(still).convert("RGB").crop((690, 60, 2290, 1060) if "horn" in to else (740, 390, 2180, 1290) if "speaker" in to else (770, 330, 2146, 1190)).resize((256, 160), Image.LANCZOS).save(to, quality=90, optimize=True)
 
 
-ROOMS = ["night", "morning", "bar"]
+ROOMS = ["night", "morning", "bar", "cafe"]
 PLAYERS = ["classic", "horn", "glass", "upright", "club", "suitcase", "speaker", "jukebox"]
 
 
