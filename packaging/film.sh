@@ -55,6 +55,10 @@ tab 1 30 9bZkp7q19f0; echo; sleep 6; screencapture -x dist/film-real.png; sleep 
 open $app; sleep 2; press Settings; press "Add to Browser"; sleep 3; screencapture -x dist/film-extension.png
 need "the extension is there for the browser to take" test -s "$HOME/Library/Application Support/Tonearm/Tonearm for YouTube/manifest.json"
 osascript -e 'tell application "Safari" to quit' || true
+# the later checks click the desktop under it
+finder() { osascript -e "tell application \"System Events\" to tell process \"Finder\" to $1"; }
+finder 'click (first button of window "Tonearm for YouTube" whose subrole is "AXCloseButton")' > /dev/null; sleep 1
+need "its folder is closed again" is "$(finder 'exists window "Tonearm for YouTube"')" false
 open $app; sleep 2; press "Music videos on the sleeve"; sleep 1
 need "switched off, nobody listens" is "$(tab 1)" 000
 quit
