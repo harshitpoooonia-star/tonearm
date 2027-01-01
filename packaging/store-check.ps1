@@ -42,6 +42,14 @@ Need ((App) -ne $none -and (Has $SKIP)) 'from the Store: the first start opens t
 Need ($app.Path -like "$($pkg.InstallLocation)*") "it runs from its package: $($app.Path)"
 Need (-not (Room)) 'the first start leaves the desktop alone'
 Shot 'store-first-start' (App)
+# what the taskbar shows for it, with the icon from the package
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Button {
+  $bar = [Windows.Automation.AutomationElement]::FromHandle([W.U]::FindWindow('Shell_TrayWnd', $any))
+  @($bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'Tonearm' -or $_.Current.AutomationId -match 'Tonearm' } | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" })
+}
+foreach ($i in 1..15) { $b = Button; if ($b) { break }; Start-Sleep 1 }
+Shot 'store-taskbar'; Need $b "it has its button in the taskbar after $i s: $b"
 Press $SKIP; Start-Sleep 2
 Press $SETTINGS; Start-Sleep 1; Shot 'store-settings' (App)
 Need (-not (Has $UPDATES)) 'it leaves new versions to the Store'
@@ -87,7 +95,8 @@ if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process e
 foreach ($i in 1..30) { Start-Sleep 1; if (Room) { break } }
 Need ((Room) -and (Running) -eq 1) "it is back after Explorer restarted ($i s)"
 Tell 0x111 5 0; Need ((App) -ne $none) 'the tray icon opens the window again'
-& "$PSScriptRoot\clear.ps1"; Shot 'store-taskbar'
+foreach ($i in 1..15) { $b = Button; if ($b) { break }; Start-Sleep 1 }
+Shot 'store-taskbar-again'; Need $b "and its button is in the new taskbar after $i s: $b"
 
 # ---- removed from Settings while it runs
 Remove-AppxPackage $pkg.PackageFullName; Start-Sleep 3

@@ -88,7 +88,7 @@ fn main() {
         let (tx, ty) = (fx.max(0.0).fract(), fy.max(0.0).fract());
         (0..3).for_each(|c| o[c] = ((p(x0, y0, c) * (1.0 - tx) + p(x0 + 1, y0, c) * tx) * (1.0 - ty) + (p(x0, y0 + 1, c) * (1.0 - tx) + p(x0 + 1, y0 + 1, c) * tx) * ty) as u8);
     }
-    let track = if has("silent") { Track::default() } else { Track { title: "Harvest Moon".into(), artist: "Neil Young".into(), album: "Harvest Moon".into(), playing: true, art: Some((*art).clone()), length: std::time::Duration::from_secs(303), ..Default::default() } };
+    let track = if has("silent") { Track::default() } else { Track { title: "Evening Sun".into(), artist: "The Harbour Four".into(), album: "Evening Sun".into(), playing: true, art: Some((*art).clone()), length: std::time::Duration::from_secs(303), ..Default::default() } };
     let name = a.get(2).map_or("now", |s| s.as_str());
     let p = match name {
         "rooms" => Page::Rooms,
