@@ -14,7 +14,7 @@ function Say($path, $body, $from = 'chrome-extension://check') {
 # 0 when nobody listens: PowerShell reads a result that failed as nothing
 function Tab($playing, $position = 30, $id = '9bZkp7q19f0') {
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  [int](Say 'tab' "check`n$id`n$playing`n$position`n$now`n1`n252`n1`nhttps://i.ytimg.com/vi/$id/hqdefault.jpg`nTest Pressing`nNobody`n").Result.StatusCode
+  [int](Say 'tab' "check`n$id`n$playing`n$position`n$now`n1`n252`n1`nhttps://i.ytimg.com/vi/$id/mqdefault.jpg`nTest Pressing`nNobody`n").Result.StatusCode
 }
 # the top edge of the sleeve: the player is black there, the cover is not
 function Dark { $c = Color 480 450; "sleeve $($c.R) $($c.G) $($c.B)" | Out-Host; $c.R + $c.G + $c.B -lt 60 }

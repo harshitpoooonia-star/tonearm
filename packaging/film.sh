@@ -6,7 +6,7 @@
 . packaging/desk.sh
 id=app.tonearm.desktop
 say() { curl -s -m 30 -o "${3:-/dev/null}" -w '%{http_code}' -H "Origin: ${4:-chrome-extension://check}" --data-binary "$2" "http://127.0.0.1:47824/$1" || true; }
-tab() { say tab "$(printf 'check\n%s\n%s\n%s\n%s000\n1\n252\n1\nhttps://i.ytimg.com/vi/%s/hqdefault.jpg\nTest Pressing\nNobody\n' "${3:-9bZkp7q19f0}" "$1" "${2:-30}" "$(date +%s)" "${3:-9bZkp7q19f0}")"; }
+tab() { say tab "$(printf 'check\n%s\n%s\n%s\n%s000\n1\n252\n1\nhttps://i.ytimg.com/vi/%s/mqdefault.jpg\nTest Pressing\nNobody\n' "${3:-9bZkp7q19f0}" "$1" "${2:-30}" "$(date +%s)" "${3:-9bZkp7q19f0}")"; }
 engines() { pgrep -f 'com.apple.WebKit.WebContent' | wc -l | tr -d ' '; }
 # the top edge of the sleeve: the player is black there, the cover is not
 dark() { shot film-look; $desk dark dist/film-look.png 480 450; }

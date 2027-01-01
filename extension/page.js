@@ -16,7 +16,9 @@
     const still = / - Topic$/.test(d.author) || /_ATV$/.test(d.musicVideoType ?? '') || video.videoWidth === video.videoHeight;
     const film = !ad && !live && !still && r.playabilityStatus?.playableInEmbed === true;
     // the song's own cover in YouTube Music; elsewhere the page's copy of the picture has black bars
-    const cover = [...((ytm && words?.artwork) || d.thumbnail?.thumbnails || [])].pop();
+    const covers = (ytm && words?.artwork) || d.thumbnail?.thumbnails || [];
+    // YouTube's 4:3 pictures have black bars
+    const cover = covers.findLast((c) => c.width > c.height * 1.5) ?? covers.at(-1);
     const line = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     say([d.videoId, +!(video.paused || video.ended), ad ? 0 : video.currentTime.toFixed(3), Date.now(), video.playbackRate, live ? 0 : Number(d.lengthSeconds) || 0, +film,
       line(cover?.src ?? cover?.url), line(words?.title || d.title), line(words?.artist || d.author), line(words?.album)].join('\n'));

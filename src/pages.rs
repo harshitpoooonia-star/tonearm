@@ -595,7 +595,7 @@ fn settings(l: &mut List, f: &Facts) {
     c.heading(l, "Listening diary");
     c.group(l, 1);
     let [x, y, w, h] = c.row();
-    l.flip(DIARY, [x, y, w - 118, h], f);
+    l.flip(DIARY, [x, y, w - if more { 118 } else { 0 }, h], f);
     if more {
         l.add(DIARY_PAGE, Kind::Button, [x + w - 110, y, 110, 28], "Open Diary", 0);
     }
