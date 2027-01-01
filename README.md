@@ -78,7 +78,7 @@ Windows they do that already.
 
 Firefox keeps only extensions that Mozilla has signed, and Safari only those from a paid Apple developer, so those two forget it.
 
-The cover stays when a song has no video, when its owner doesn't allow it outside YouTube, in the rooms without light, and while your
+The cover stays when a song has no video, when its owner doesn't allow it outside YouTube, while the room winds down or an album plays in the dark, and while your
 system is set to less motion. Windows 10 may need [Microsoft's WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 **Something wrong?** Click Open Log Folder in Settings and send `log.txt`. It holds no track names.
