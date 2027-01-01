@@ -5,7 +5,7 @@ use lepton_jpeg::{EnabledFeatures, SingleThreadPool, decode_lepton};
 use std::{borrow::Cow, collections::VecDeque, io::Cursor, sync::{Arc, Mutex}};
 
 /// Bytes of unpacked pictures to keep: a room, and every frame of the arm in it, so a song is unpacked once.
-const KEPT: usize = 7 << 20;
+const KEPT: usize = 9 << 20;
 static UNPACKED: Mutex<VecDeque<(&str, Arc<Vec<u8>>)>> = Mutex::new(VecDeque::new());
 
 #[derive(Clone, Copy)]
@@ -29,18 +29,25 @@ macro_rules! pic {
 impl Pic {
     /// The JPEG.
     pub fn jpeg(&self) -> Arc<Vec<u8>> {
+        if let Some(known) = self.known() {
+            return known;
+        }
+        let mut jpeg = vec![];
+        decode_lepton(&mut Cursor::new(self.read()), &mut jpeg, &EnabledFeatures::compat_lepton_vector_read(), &SingleThreadPool::default()).expect("baked asset");
+        let jpeg = Arc::new(jpeg);
         let mut all = UNPACKED.lock().unwrap_or_else(|e| e.into_inner());
-        let known = all.iter().position(|p| p.0 == self.name).and_then(|i| all.remove(i));
-        let (name, jpeg) = known.unwrap_or_else(|| {
-            let mut jpeg = vec![];
-            decode_lepton(&mut Cursor::new(self.read()), &mut jpeg, &EnabledFeatures::compat_lepton_vector_read(), &SingleThreadPool::default()).expect("baked asset");
-            (self.name, Arc::new(jpeg))
-        });
-        all.push_back((name, jpeg.clone()));
+        all.push_back((self.name, jpeg.clone()));
         while all.iter().map(|p| p.1.len()).sum::<usize>() > KEPT {
             all.pop_front();
         }
         jpeg
+    }
+
+    fn known(&self) -> Option<Arc<Vec<u8>>> {
+        let mut all = UNPACKED.lock().unwrap_or_else(|e| e.into_inner());
+        let p = all.iter().position(|p| p.0 == self.name).and_then(|i| all.remove(i))?;
+        all.push_back(p.clone());
+        Some(p.1)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -69,6 +76,26 @@ impl Pic {
             // tests and examples have no app around them
             None => std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/").to_owned() + self.name).expect("baked asset"),
         })
+    }
+}
+
+/// Unpacks these at the same time. The page in the browser has no threads and takes them one by one.
+pub fn unpack<'a>(pics: impl Iterator<Item = &'a Pic>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::scope(|s| {
+        for p in pics.filter(|p| p.known().is_none()) {
+            s.spawn(|| p.jpeg());
+        }
+    });
+    #[cfg(target_arch = "wasm32")]
+    drop(pics);
+}
+
+/// Unpacks these before they are needed, so that the arm's small steps through a song cost next to nothing.
+pub fn soon(pics: &'static [Pic]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if pics.iter().any(|p| p.known().is_none()) {
+        std::thread::spawn(|| pics.iter().for_each(|p| _ = p.jpeg()));
     }
 }
 

@@ -2,7 +2,7 @@
 use crate::deck::along;
 use crate::light::{Art, Glow, Rgb, srgb_to_linear};
 use crate::photo::{self, Photo};
-use crate::pics::Pic;
+use crate::pics::{Pic, unpack};
 use crate::scene::*;
 use crate::settings::{HANDWRITTEN, NEON};
 use crate::side::DARK;
@@ -681,6 +681,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
     let p = &MACHINES[look.player];
     let lit = |p: &Machine| {
         let mut sum = vec![0u16; W * H * 3];
+        unpack(p.lights[look.scene].iter().zip(&mix).filter(|(_, w)| w.iter().any(|v| *v > 0.0)).map(|l| l.0));
         for (i, w) in mix.iter().enumerate().filter(|(_, w)| w.iter().any(|v| *v > 0.0)) {
             let l = decode(&p.lights[look.scene][i].jpeg());
             let t = tables(p.peak[look.scene][i], *w);

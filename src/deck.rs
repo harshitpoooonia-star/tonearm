@@ -2,6 +2,7 @@
 use crate::light::{Art, Glow, glow};
 use crate::lyrics::{self, Lines};
 use crate::photo::Photo;
+use crate::pics;
 use crate::room::*;
 use crate::scene::*;
 use crate::settings::*;
@@ -429,6 +430,7 @@ impl Deck {
             let glow = out.map(|o| &o.glow).or(self.glow.as_ref());
             let room = render_room(self.track.art.as_ref().or(out.map(|o| &o.art)), sleeve, glow, want.0, &covers, &Own { photo: self.photo.as_deref(), chalk: &self.rings() });
             stage.room(&room);
+            pics::soon(self.player().arms[want.0.scene]);
             (self.mix, self.ink, self.by_arm) = (room.mix, room.ink, room.chalk);
             if self.drawn.as_ref().is_some_and(|d| d.0.player != want.0.player) {
                 // another machine starts from rest, and the words move to its clear piece of wall
