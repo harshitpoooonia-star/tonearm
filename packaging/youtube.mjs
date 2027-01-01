@@ -20,5 +20,7 @@ if (resolve(process.argv[1]) === import.meta.filename) {
     const [from, to] = (/bytes=(\d+)-(\d*)/.exec(q.headers.range ?? '') ?? [0, 0, '']).slice(1).map((n, i) => (n === '' ? film.length - 1 : Number(n)));
     const head = { 'content-type': 'video/webm', 'accept-ranges': 'bytes', 'cache-control': 'no-store', 'content-length': to - from + 1 };
     s.writeHead(q.headers.range ? 206 : 200, q.headers.range ? { ...head, 'content-range': `bytes ${from}-${to}/${film.length}` } : head).end(film.subarray(from, to + 1));
-  }).listen(443, () => console.log('open'));
+  })
+  // on every address Windows would ask about its firewall, and on one macOS would want root
+  .listen(443, process.platform === 'win32' ? '127.0.0.1' : undefined, () => console.log('open'));
 }

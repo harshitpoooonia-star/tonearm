@@ -32,8 +32,7 @@ try {
   $tube = Start-Process node -ArgumentList 'packaging\youtube.mjs', 'dist\tube.pfx' -PassThru -NoNewWindow -RedirectStandardOutput dist\film-tube.txt -RedirectStandardError dist\film-tube-errors.txt
   Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue; New-Item $key | Out-Null; Set-ItemProperty $key Toured '1'
   $player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_player.exe -ArgumentList 'tests\covers\sun.png', '400' -PassThru -NoNewWindow -RedirectStandardOutput dist\film-player.txt -RedirectStandardError dist\film-player-errors.txt
-  Start-Sleep 4
-  $music = [bool]((Get-Content dist\film-player.txt) -match '^session')
+  $music = Until { (Get-Content dist\film-player.txt) -match '^session' }
   Open-Tonearm
   Need ((Tab 1) -eq 0) 'nobody listens for a browser until the user wants it'
   Press 17; Press 222; Start-Sleep 1
