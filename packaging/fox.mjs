@@ -54,7 +54,7 @@ try {
   app.stdin.write('seek 20\n');
   need(await until(() => / at=2[01]\./.test(last())), `moves it: ${last()}`);
   await ask('browsingContext.close', { context });
-  need(await until(() => last() === 'nothing'), 'knows when the tab is closed');
+  need(await until(() => last() === 'nothing'), `knows when the tab is closed: ${last()}`);
 } finally {
   fox.kill();
   app.kill();
