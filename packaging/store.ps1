@@ -38,4 +38,5 @@ Run makepri createconfig /cf dist\priconfig.xml /dq en-US /pv 10.0.0 /o
 (Get-Content dist\priconfig.xml -Raw) -replace '(?s)<packaging>.*?</packaging>', '' | Set-Content dist\priconfig.xml # one package for every scale
 Run makepri new /pr $box /cf dist\priconfig.xml /mn "$box\AppxManifest.xml" /of "$box\resources.pri" /o
 Run makeappx pack /d $box /p dist\Tonearm-Store.msix /o
+Remove-Item $box -Recurse -Force
 "$title $version as $name by $publisher" | Out-Host

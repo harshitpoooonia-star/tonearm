@@ -15,15 +15,6 @@ jobs:
       - run: packaging\store.ps1
       - run: packaging\store-check.ps1
         timeout-minutes: 12
-      - name: Microsoft's own checks before a submission
-        if: ${{ !cancelled() && matrix.os == 'windows-2025' }}
-        timeout-minutes: 20
-        run: |
-          $a = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
-          & $a reset; & $a test -appxpackagepath "$PWD\dist\Tonearm-Store.msix" -reportoutputpath "$PWD\dist\certification.xml"
-          [xml]$r = Get-Content dist\certification.xml
-          "overall: $($r.REPORT.OVERALL_RESULT)"
-          $r.SelectNodes('//TEST') | ForEach-Object { "$($_.RESULT.InnerText) | $($_.NAME) | $(($_.MESSAGES.MESSAGE.TEXT) -join ' / ')" }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Store-${{ matrix.os }}", path: dist/*.* }

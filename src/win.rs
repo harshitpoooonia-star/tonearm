@@ -1890,6 +1890,8 @@ impl App {
             }
             _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
             _ = SetForegroundWindow(h);
+            // Until it has been in front once, as after a start at login, the taskbar leaves the window out. It has to be told.
+            _ = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER).and_then(|t: ITaskbarList| t.HrInit().and_then(|_| t.AddTab(h)));
             self.windows_moved();
             Ok(())
         }
