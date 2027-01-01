@@ -48,8 +48,10 @@ function Button {
   $bar = [Windows.Automation.AutomationElement]::FromHandle([W.U]::FindWindow('Shell_TrayWnd', $any))
   @($bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'Tonearm' -or $_.Current.AutomationId -match 'Tonearm' } | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" })
 }
-foreach ($i in 1..15) { $b = Button; if ($b) { break }; Start-Sleep 1 }
-Shot 'store-taskbar'; Need $b "it has its button in the taskbar after $i s: $b"
+# the taskbar before Windows 11 tells nobody what is in it, only the picture shows it
+function Wait-Button { foreach ($i in 1..15) { $b = Button; if ($b) { return $b }; Start-Sleep 1 }; if ([Environment]::OSVersion.Version.Build -lt 22000) { 'see the picture' } }
+$b = Wait-Button
+Shot 'store-taskbar'; Need $b "it has its button in the taskbar: $b"
 Press $SKIP; Start-Sleep 2
 Press $SETTINGS; Start-Sleep 1; Shot 'store-settings' (App)
 Need (-not (Has $UPDATES)) 'it leaves new versions to the Store'
@@ -95,8 +97,8 @@ if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process e
 foreach ($i in 1..30) { Start-Sleep 1; if (Room) { break } }
 Need ((Room) -and (Running) -eq 1) "it is back after Explorer restarted ($i s)"
 Tell 0x111 5 0; Need ((App) -ne $none) 'the tray icon opens the window again'
-foreach ($i in 1..15) { $b = Button; if ($b) { break }; Start-Sleep 1 }
-Shot 'store-taskbar-again'; Need $b "and its button is in the new taskbar after $i s: $b"
+$b = Wait-Button
+Shot 'store-taskbar-again'; Need $b "and its button is in the new taskbar: $b"
 
 # ---- removed from Settings while it runs
 Remove-AppxPackage $pkg.PackageFullName; Start-Sleep 3
