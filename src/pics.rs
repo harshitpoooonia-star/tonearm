@@ -1,6 +1,12 @@
 //! The baked pictures. Windows' program holds them. A Mac app holds its program twice, once for each processor, so there
-//! they lie next to it in one file, Contents/Resources/pictures.tar.
-use std::borrow::Cow;
+//! they lie next to it in one file, Contents/Resources/pictures.tar. They are JPEGs without the third of their size that a
+//! better coder can do without: examples/pack.rs packs them, and here every bit of them comes back.
+use lepton_jpeg::{EnabledFeatures, SingleThreadPool, decode_lepton};
+use std::{borrow::Cow, collections::VecDeque, io::Cursor, sync::{Arc, Mutex}};
+
+/// Bytes of unpacked pictures to keep: a room, and every frame of the arm in it, so a song is unpacked once.
+const KEPT: usize = 7 << 20;
+static UNPACKED: Mutex<VecDeque<(&str, Arc<Vec<u8>>)>> = Mutex::new(VecDeque::new());
 
 #[derive(Clone, Copy)]
 pub struct Pic {
@@ -21,13 +27,29 @@ macro_rules! pic {
 }
 
 impl Pic {
+    /// The JPEG.
+    pub fn jpeg(&self) -> Arc<Vec<u8>> {
+        let mut all = UNPACKED.lock().unwrap_or_else(|e| e.into_inner());
+        let known = all.iter().position(|p| p.0 == self.name).and_then(|i| all.remove(i));
+        let (name, jpeg) = known.unwrap_or_else(|| {
+            let mut jpeg = vec![];
+            decode_lepton(&mut Cursor::new(self.read()), &mut jpeg, &EnabledFeatures::compat_lepton_vector_read(), &SingleThreadPool::default()).expect("baked asset");
+            (self.name, Arc::new(jpeg))
+        });
+        all.push_back((name, jpeg.clone()));
+        while all.iter().map(|p| p.1.len()).sum::<usize>() > KEPT {
+            all.pop_front();
+        }
+        jpeg
+    }
+
     #[cfg(not(target_os = "macos"))]
-    pub fn read(&self) -> Cow<'static, [u8]> {
+    fn read(&self) -> Cow<'static, [u8]> {
         Cow::Borrowed(self.data)
     }
 
     #[cfg(target_os = "macos")]
-    pub fn read(&self) -> Cow<'static, [u8]> {
+    fn read(&self) -> Cow<'static, [u8]> {
         use std::{collections::HashMap, fs::File, os::unix::fs::FileExt, sync::OnceLock};
         type Tar = (File, HashMap<String, (u64, usize)>);
         // kept open, so an update that replaces the app under it does no harm

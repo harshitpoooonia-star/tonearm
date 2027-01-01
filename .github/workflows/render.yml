@@ -1,6 +1,9 @@
-name: render players # path-traces the record players in scene/players.py; the result goes into assets/ by hand
+name: render players # path-traces rooms with the record players in scene/players.py; the result goes into assets/ by hand
 on:
   workflow_dispatch:
+    inputs:
+      rooms: { description: "as JSON", default: '["night", "morning", "bar", "cafe"]' }
+      players: { description: "as JSON; classic brings the pile and the things too", default: '["horn", "glass", "upright", "club", "suitcase", "speaker", "jukebox"]' }
 permissions:
   contents: read
 jobs:
@@ -9,11 +12,13 @@ jobs:
       fail-fast: false
       max-parallel: 9
       matrix:
-        room: [night, morning, bar]
-        player: [horn, glass, upright, club, suitcase]
+        room: ${{ fromJSON(inputs.rooms) }}
+        player: ${{ fromJSON(inputs.players) }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    env: { S: "${{ matrix.room }}+${{ matrix.player }}" }
+    env:
+      S: "${{ matrix.room }}${{ matrix.player != 'classic' && format('+{0}', matrix.player) || '' }}"
+      TO: "assets/${{ matrix.room }}${{ matrix.player != 'classic' && format('/{0}', matrix.player) || '' }}"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,8 +28,14 @@ jobs:
           pip install -q bpy==5.3.1 OpenEXR pillow pyoidn numpy
       - run: python scene/room.py $S r 2880 256 2>&1 | tail -3
       - run: python scene/room.py $S r 2880 96 arm 0 $(python -c "import json; print(json.load(open('r/geometry.json'))['poses'])") 2>&1 | tail -3
-      - run: python scene/bake.py player assets ${{ matrix.room }} ${{ matrix.player }} r
+      - if: matrix.player != 'classic'
+        run: python scene/bake.py player assets ${{ matrix.room }} ${{ matrix.player }} r
+      - if: matrix.player == 'classic'
+        run: |
+          python scene/room.py $S r 2880 96 pile 0 5 2>&1 | tail -3
+          python scene/room.py $S r 2880 96 thing 0 15 2>&1 | tail -3
+          python scene/bake.py room assets ${{ matrix.room }} r && python scene/bake.py things assets ${{ matrix.room }} r
       - uses: actions/upload-artifact@v4
-        with: { name: "${{ matrix.room }}-${{ matrix.player }}", path: "assets/${{ matrix.room }}/${{ matrix.player }}", retention-days: 5 }
+        with: { name: "${{ matrix.room }}-${{ matrix.player }}", path: "${{ env.TO }}", retention-days: 5 }
       - uses: actions/upload-artifact@v4 # to pack again without rendering again
         with: { name: "raw-${{ matrix.room }}-${{ matrix.player }}", path: r, retention-days: 3, compression-level: 0 }

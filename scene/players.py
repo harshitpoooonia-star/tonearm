@@ -27,6 +27,7 @@ class Player:
     above: float = 0             # how far above the moving parts their own light reaches, in heights of the room
     beat: int = 60               # milliseconds a frame lasts while the arm comes and goes
     turn: float = 1.8            # seconds for one turn: 33 1/3, or 78 for shellac
+    glass: tuple = None          # no record but words: the pane that is clicked, and where the words stand in it
 
 
 def group(k, matrix):
@@ -104,6 +105,16 @@ def record(k, m, radius, parent=None, turn=(0, 0, 0)):
     disc.scale = (s, s, 1); disc.rotation_euler = turn
     if parent: disc.parent = parent
     return disc
+
+
+def fan(k, root):
+    """A standing record faces the viewer, so it needs a light of its own to draw the fan of the grooves; nothing else gets it."""
+    li = bpy.data.lights.new("fan", "AREA"); li.shape = "RECTANGLE"; li.size, li.size_y = .7, .12; li.energy = pick(k, 14, 22, 12); li.color = (.95, .96, 1.)
+    o = bpy.data.objects.new("fan", li); k.sc.collection.objects.link(o); o.lightgroup = "room"
+    o.location = (-.80, -2.10, .95); o.rotation_euler = (Vector((0, 0, .2)) - o.location).to_track_quat("-Z", "X").to_euler()
+    only = bpy.data.collections.new("fan"); o.light_linking.receiver_collection = only
+    for x in root.children_recursive:
+        if x.type in {"MESH", "CURVE"}: only.objects.link(x)
 
 
 def swing(pivot, centre, length, radius):    # how far the arm is turned away from the spindle, needle at this radius
@@ -207,8 +218,9 @@ def horn(k):
 
 
 # ---------- clear acrylic, a belt and a motor of its own ----------
-def glass(k):
-    lathe, box, tube, mat = k.lathe, k.box, k.tube, k.mat
+def acrylic(k):
+    """Clear, and for edges: sawn and sanded, in two grades."""
+    mat = k.mat
     clear = mat("acrylic", pick(k, (.97, .985, .99), (.97, .985, .98), (.93, .95, .97)), .02, Transmission_Weight=1., IOR=1.49)
     t, n, b, link = k.nodes(clear)               # light goes through instead of leaving a black shadow
     out = next(x for x in t.nodes if x.type == "OUTPUT_MATERIAL")
@@ -218,6 +230,12 @@ def glass(k):
     # sawn edges are sanded, so they gather whatever colour is in the room
     edge = mat("edge", pick(k, (.80, .90, .92), (.80, .90, .88), (.62, .74, .78)), .38, coat=.35, Transmission_Weight=.35, IOR=1.2, Subsurface_Weight=.4, Subsurface_Scale=.03)
     sanded = mat("sanded", (.93, .97, .98), .16, coat=.5, Transmission_Weight=.82, IOR=1.12)
+    return clear, edge, sanded
+
+
+def glass(k):
+    lathe, box, tube, mat = k.lathe, k.box, k.tube, k.mat
+    clear, edge, sanded = acrylic(k)
     metal = pick(k, k.brass, k.alu, k.brass); steel = mat("steel", (.70, .70, .71), .20, 1.)
     carbon = mat("carbon", (.014, .014, .015), .28, coat=.6)
 
@@ -342,13 +360,7 @@ def upright(k):
     lamp = under(arm, box((.0090, .0016, .0024), (0, TY + .0062, H + .0085), beam, 0))   # shines on the groove it reads
     dot = under(arm, box((.0120, .0008, .0026), (0, A - .0092, 0), lit, 0))
     eye = under(arm, box((.0095, .0008, .0022), (0, TY - .0021, H - .020), lit, 0))
-    # it faces the viewer, so it needs a light of its own to draw the fan of the grooves; nothing else gets it
-    li = bpy.data.lights.new("fan", "AREA"); li.shape = "RECTANGLE"; li.size, li.size_y = .7, .12; li.energy = pick(k, 14, 22, 12); li.color = (.95, .96, 1.)
-    fan = bpy.data.objects.new("fan", li); k.sc.collection.objects.link(fan); fan.lightgroup = "room"
-    fan.location = (-.80, -2.10, .95); fan.rotation_euler = (Vector((0, 0, .2)) - fan.location).to_track_quat("-Z", "X").to_euler()
-    only = bpy.data.collections.new("fan"); fan.light_linking.receiver_collection = only
-    for o in root.children_recursive:
-        if o.type in {"MESH", "CURVE"}: only.objects.link(o)
+    fan(k, root)
     for o in root.children_recursive:             # its own small lights belong to the room, not to the lamp or the cover
         if o.type == "MESH" and o.data.materials[0] in (lit, beam): o.lightgroup = "room"
     LEAD, FRAMES = 9, 31
@@ -612,4 +624,214 @@ def suitcase(k):
                   [K + Vector((x, y, z)) for x in (-.023, .023) for y in (-.023, .023) for z in (0, .017)], ((-.765, .455), (-.315, .256)), beat=70)
 
 
-BUILD = {"horn": horn, "glass": glass, "upright": upright, "club": club, "suitcase": suitcase}
+# ---------- no record at all: two panes of glass, two cones, and the words between them ----------
+def speaker(k):
+    lathe, box, tube, mat = k.lathe, k.box, k.tube, k.mat
+    clear, edge, _ = acrylic(k)
+    shell = pick(k, k.wood("shell", (.05, .02, .009), (.26, .12, .05), 3., rough=.42, coat=.2), k.wood("shell", (.36, .215, .11), (.66, .47, .29), 3., rough=.5, coat=.1), mat("shell", (.012, .012, .013), .3, coat=.5))
+    metal = pick(k, k.brass, k.alu, k.brass); steel = mat("steel", (.70, .70, .71), .20, 1.)
+    cone = grain(k, mat("cone", pick(k, (.030, .028, .027), (.62, .57, .48), (.030, .028, .027)), .72, spec=.3), 900, .25, "ShaderNodeTexNoise")
+    smoke = mat("smoke", (.010, .010, .012), .12, coat=1.)
+    lit = k.emitter("trail", (1., .50, .16), 5.); spark = k.emitter("spark", (1., .62, .30), 16.)
+
+    X = .016; LEFT, RIGHT = X - .282, X + .282
+    FY, FZ, BY, TOPZ = -.100, .011, -.036, .049          # the front lip, and the edge where the slope ends
+    prof = [(FY, 0), (FY, FZ), (BY, TOPZ), (.078, TOPZ), (.078, 0)]; N = len(prof)
+    me = bpy.data.meshes.new("base"); me.from_pydata([(x, y, z) for x in (LEFT, RIGHT) for y, z in prof], [], [tuple(range(N)), tuple(range(N, 2 * N))[::-1]] + [(i, N + i, N + (i + 1) % N, (i + 1) % N) for i in range(N)])
+    o = bpy.data.objects.new("base", me); k.sc.collection.objects.link(o)
+    o.modifiers.new("b", "BEVEL").width = .0045; o.modifiers["b"].segments = 6; o.modifiers["b"].harden_normals = True
+    import bmesh; bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(me); bm.free()
+    k.obj(o, shell)
+
+    # the two panes, let into the base
+    HIGH, DEEP, GAP = .384, .0070, .062
+    Y0 = -.016                                    # the front of the front pane
+    for y in (Y0, Y0 + GAP):
+        p = plate(k, [(LEFT + .010, .008), (RIGHT - .010, .008), (RIGHT - .010, HIGH), (LEFT + .010, HIGH)], .036, 0, DEEP, clear, edge, .0012)
+        p.matrix_world = Matrix.Translation((0, y + DEEP, 0)) @ Matrix.Rotation(math.pi / 2, 4, "X")
+    MID = Y0 + (GAP + DEEP) / 2
+    for x in (LEFT + .034, RIGHT - .034):         # held apart at the top corners
+        lying(lathe([(0, 0), (.0062, 0), (.0066, .0005), (.0066, .0022), (0, .0022)], (x, Y0, HIGH - .024), metal, 64), "y")
+        lying(lathe([(0, 0), (.0036, 0), (.0036, GAP - DEEP), (0, GAP - DEEP)], (x, Y0 + GAP, HIGH - .024), metal, 64), "y")
+    # light in the gap takes the colours of the cover, left and right
+    for a, b, g in ((LEFT + .024, X, "c2"), (X, RIGHT - .024, "c3")):
+        bpy.ops.mesh.primitive_plane_add(size=1, location=((a + b) / 2, MID + .006, TOPZ + .0012)); o = bpy.context.object
+        o.scale = (b - a, .0030, 1); k.obj(o, k.emitter("led" + g, (1, 1, 1), 9., True), g)
+    box((RIGHT - LEFT - .040, .009, .0010), (X, MID + .006, TOPZ + .0004), smoke, .0003)
+
+    # the cones float between the panes, each on two wires, low enough that the words have only the wall behind them
+    R, CZ = .054, .121
+    face = lambda prof, x, z, y, m, s=160: lying(lathe([(r, -d) for r, d in prof], (x, y, z), m, s), "y")     # d: how far behind the front
+    D = Y0 + DEEP + .0006
+    for s in (-1, 1):
+        x = X + s * (.282 - .010 - .022 - R)
+        face([(R - .0085, 0), (R - .0078, -.0000), (R - .0010, 0), (R, .0010), (R, .0055), (R - .0015, .0068), (R - .0085, .0068), (R - .0085, 0)], x, CZ, D, metal, 256)
+        torus = [(R - .0130 + .0052 * math.cos(a), .0046 - .0040 * math.sin(a)) for a in [math.pi * q / 16 for q in range(17)]]
+        face(torus, x, CZ, D, k.rubber, 256)
+        face([(R - .0182, .0046)] + [(R - .0182 - (R - .0330) * t, .0046 + .0165 * t ** .8) for t in [q / 14 for q in range(1, 15)]], x, CZ, D, cone, 256)
+        face([(.0150 * math.cos(a), .0205 - .0075 * math.sin(a)) for a in [math.pi / 2 * q / 14 for q in range(15)]], x, CZ, D, metal, 128)
+        # behind: the basket, the magnet and its plate
+        face([(R - .002, .0066), (.030, .026), (.0290, .0268), (.0295, .0275), (.0305, .0272), (R - .001, .0070)], x, CZ, D, steel, 128)
+        face([(0, .026), (.0300, .026), (.0300, .042), (.0285, .0435), (0, .0435)], x, CZ, D, smoke, 128)
+        for q in range(6):
+            a = math.pi / 6 + q * math.pi / 3
+            face([(0, -.0008), (.0017, -.0007), (.0020, 0)], x + (R - .0045) * math.cos(a), CZ + (R - .0045) * math.sin(a), D, steel, 32)
+        for dx, m in ((-.008, k.brass), (.008, mat("copper", (.86, .42, .25), .25, 1.))):
+            tube([(x + dx, D + .038, CZ - .026), (x + dx * 1.2, D + .040, CZ - .046), (x + dx * 1.5, D + .038, TOPZ - .002)], .0011, m)
+
+    # on the slope: the rail with its light, and a disc the size of a coin that turns with the music
+    slope = math.atan2(TOPZ - FZ, BY - FY)
+    S = Matrix.Translation((X, (FY + BY) / 2, (FZ + TOPZ) / 2)) @ Matrix.Rotation(slope, 4, "X")
+    root = group(k, S); add = lambda *o: under(root, *o)
+    START, END, PX = -.246, .160, .222
+    add(box((END - START + .022, .0130, .0016), ((START + END) / 2, 0, .0004), smoke, .0006))
+    add(box((END - START + .004, .0016, .0004), ((START + END) / 2, 0, .0013), mat("groove", (.10, .095, .09), .5), 0))
+    add(lathe([(.0315, 0), (.0315, .0026), (.0303, .0036), (.0290, .0036), (.0286, .0028), (.0286, .0006), (0, .0006)], (PX, 0, 0), metal, 192))
+    small = .0278
+    disc = add(record(k, (PX, 0, .0008), small))
+    LZ = .0008 + .0023; paper = .0196
+    add(lathe([(0, 0), (paper, 0), (paper, -.0003)], (PX, 0, LZ), mat("label", (.5, .5, .5), .65, spec=.25)))
+    tip = add(lathe([(.0026, 0), (.0026, .0022), (.0019, .0030), (0, .0032)], (PX, 0, LZ), metal, 64))
+
+    bead = under(root, group(k, Matrix.Identity(4))); bead.matrix_parent_inverse = Matrix.Identity(4)
+    under(bead, lathe([(.0066, 0), (.0070, .0005), (.0070, .0032), (.0062, .0042), (.0050, .0042), (.0048, .0036)], (0, 0, .0012), metal, 96))
+    glow = under(bead, lathe([(.0049 * math.cos(a), .0034 + .0026 * math.sin(a)) for a in [math.pi / 2 * q / 12 for q in range(13)]], (0, 0, .0012), spark, 64))
+    cold = under(bead, lathe([(.0049 * math.cos(a), .0034 + .0026 * math.sin(a)) for a in [math.pi / 2 * q / 12 for q in range(13)]], (0, 0, .0012), mat("opal", (.60, .55, .47), .25, coat=.5), 64))
+    run = under(bead, box((1, .0019, .0005), (-.5, 0, .0015), lit, 0))    # the part that has been played
+    run.data.transform(Matrix.Translation((-.5, 0, 0))); run.location = (0, 0, .0015)
+    glow.lightgroup = run.lightgroup = "room"
+    LEAD, FRAMES = 3, 64
+    along = lambda i: START + (END - START) * max(0, i - LEAD) / (FRAMES - 1 - LEAD)
+
+    def pose(i):
+        bead.location = (along(i), 0, 0)
+        glow.hide_render, cold.hide_render = i == 0, i > 0
+        run.hide_render = i <= LEAD; run.scale = (max(along(i) - START, 1e-4), 1, 1)
+    k.vl.update()
+    pane = [Vector((x, Y0, z)) for x, z in ((LEFT + .010, HIGH), (RIGHT - .010, HIGH), (RIGHT - .010, TOPZ), (LEFT + .010, TOPZ))]
+    wide, mid = .425, .276; high = wide * 460 / 1040
+    words = [Vector((X + x * wide / 2, MID, mid + z * high / 2)) for x, z in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+    at = lambda x, y, z=0: root.matrix_world @ Vector((x, y, z))
+    return Player(FRAMES, LEAD, pose, lambda i: at(along(i), 0, .0015), root.matrix_world @ Matrix.Translation((PX, 0, LZ)), small, paper, [bead], [tip],
+                  [at(PX + x, y) for x in (-.034, .034) for y in (-.034, .034)], beat=26, glass=(pane, words))
+
+
+# ---------- a small jukebox: a record standing in an arch of light ----------
+def jukebox(k):
+    lathe, box, tube, mat = k.lathe, k.box, k.tube, k.mat
+    shell = pick(k, k.wood("shell", (.045, .012, .006), (.20, .065, .026), 3., axis=(14, 14, 1), rough=.28, coat=.9), mat("shell", (.60, .17, .10), .26, coat=1.), mat("shell", (.012, .012, .013), .22, coat=1.))
+    metal = pick(k, k.brass, k.alu, k.brass); steel = mat("steel", (.74, .73, .72), .16, 1.)
+    dark = mat("well", (.016, .014, .014), .6); cream = mat("cream", (.78, .70, .56), .34, coat=.3); paper = mat("card", (.72, .67, .56), .7)
+    red, ink = mat("stripe", (.45, .05, .03), .6), mat("print", (.05, .045, .045), .7)
+    cloth = grain(k, mat("cloth", pick(k, (.30, .17, .07), (.55, .47, .34), (.20, .11, .05)), .9, spec=.1), 1500, .5)
+    lit = k.emitter("dial", (1., .55, .18), 3.)
+
+    X, ZC, F, BACK = -.012, .236, -.082, .098        # F: the front of the cabinet
+    root = group(k, Matrix.Translation((X, -.012, .009)) @ Matrix.Scale(.86, 4)); add = lambda *o: under(root, *o)
+
+    def line(r, foot, n=72):                     # up one side, over the arch, down the other
+        return [(-r, foot)] + [(r * math.cos(a), ZC + r * math.sin(a)) for a in [math.pi - math.pi * q / n for q in range(n + 1)]] + [(r, foot)]
+
+    def arch(ro, ri, y, depth, m, foot=0., inner=None, bevel=.0015):     # a ring of that shape, or all of it
+        a = line(ro, foot); N = len(a); me = bpy.data.meshes.new("arch")
+        if ri:
+            b = line(ri, foot if inner is None else inner); loop = a + b[::-1]
+            quads = [(i, i + 1, 2 * N - 2 - i, 2 * N - 1 - i) for i in range(N - 1)]
+        else:
+            loop, quads = a, [tuple(range(N))]
+        M = len(loop)
+        me.from_pydata([(x, yy, z) for yy in (y, y + depth) for x, z in loop], [], quads + [tuple(M + i for i in q[::-1]) for q in quads] + [(i, M + i, M + (i + 1) % M, (i + 1) % M) for i in range(M)])
+        import bmesh; bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(me); bm.free()
+        o = bpy.data.objects.new("arch", me); k.sc.collection.objects.link(o); k.obj(o, m)
+        be = o.modifiers.new("b", "BEVEL"); be.width = bevel; be.segments = 4; be.harden_normals = True; be.limit_method = "ANGLE"
+        return o
+
+    RO, RW = .194, .146                           # the outside, and the window
+    SILL = .102
+    add(arch(RO, RW, F, BACK - F, shell, bevel=.007), arch(RW + .004, None, BACK - .012, .010, dark))
+    add(arch(RW + .0035, RW - .0005, F - .004, .016, metal, SILL - .004, bevel=.0012), arch(RO - .010, RO - .0135, F - .0022, .006, metal, .004, bevel=.0008))
+    for s in (-1, 1): add(box((.060, .150, .012), (s * .135, .010, -.004), k.black, .004))
+    add(box((2 * RO + .012, .012, .012), (0, F - .003, .006), metal, .003))
+
+    # the tubes: glass with a light in the colour of its corner of the cover, and bubbles in it
+    def glowing(name):
+        m = k.emitter(name, (1, 1, 1), 1.); t = m.node_tree; em = next(n for n in t.nodes if n.type == "EMISSION"); new, link = t.nodes.new, t.links.new
+        tc, vo, ramp, glass, both = new("ShaderNodeTexCoord"), new("ShaderNodeTexVoronoi"), new("ShaderNodeMapRange"), new("ShaderNodeBsdfPrincipled"), new("ShaderNodeAddShader")
+        vo.inputs["Scale"].default_value = 210.; vo.inputs["Randomness"].default_value = .9
+        for q, v in zip((1, 2, 3, 4), (.18, .42, 1.9, .42)): ramp.inputs[q].default_value = v
+        link(tc.outputs["Object"], vo.inputs["Vector"]); link(vo.outputs["Distance"], ramp.inputs[0]); link(ramp.outputs[0], em.inputs[1])
+        glass.inputs["Base Color"].default_value = (.60, .57, .52, 1); glass.inputs["Roughness"].default_value = .10; glass.inputs["Coat Weight"].default_value = 1.
+        link(em.outputs[0], both.inputs[0]); link(glass.outputs[0], both.inputs[1]); link(both.outputs[0], next(n for n in t.nodes if n.type == "OUTPUT_MATERIAL").inputs[0])
+        return m
+    RT = (RO - .0135 + RW + .0035) / 2; TY = F - .0045; FOOT = .022
+    add(arch(RT + .0135, RT - .0135, F - .0012, .004, steel, FOOT - .006, bevel=.0006))
+    def bow(a, b, n=40): return [(RT * math.cos(t), TY, ZC + RT * math.sin(t)) for t in [math.radians(a + (b - a) * q / n) for q in range(n + 1)]]
+    for g, pts in (("c2", [(-RT, TY, FOOT), (-RT, TY, (FOOT + ZC) / 2), (-RT, TY, ZC - .006)]), ("c0", bow(177, 93)), ("c1", bow(87, 3)), ("c3", [(RT, TY, FOOT), (RT, TY, (FOOT + ZC) / 2), (RT, TY, ZC - .006)])):
+        o = add(tube(pts, .0098, glowing(g + "tube"))); o.lightgroup = g
+    for a in (0, 90, 180):                        # the clips that hold them
+        q = math.radians(a); add(box((.0290, .0240, .0165), (RT * math.cos(q), TY, ZC + RT * math.sin(q)), metal, .0030, (0, math.pi / 2 - q, 0)))
+    for s in (-1, 1): add(lathe([(0, 0), (.0125, 0), (.0132, .001), (.0132, .010), (.0120, .012), (0, .012)], (s * RT, TY, FOOT - .008), metal, 96))
+
+    # the record stands in the middle of the arch; the rest of the evening waits behind it
+    C = Vector((0, F + .034, ZC)); radius = .1215; LR = .0420
+    face = lambda prof, x, z, y, m, s=192: lying(lathe(prof, (x, y, z), m, s), "y")
+    add(face([(0, 0), (.118, 0), (.120, .001), (.120, .006), (.118, .007), (0, .007)], C.x, C.z, C.y + .0070, k.rubber, 256))
+    add(face([(0, 0), (.030, 0), (.030, .055), (0, .055)], C.x, C.z, C.y + .062, steel, 128))
+    import random; rnd = random.Random(7)
+    sleeves = [mat(f"edge{i}", c, .6) for i, c in enumerate(((.50, .42, .28), (.30, .07, .04), (.06, .16, .20), (.42, .28, .10), (.55, .52, .46)))]
+    for q in range(-17, 18):                      # edge on, each in its sleeve
+        top = ZC - .004 + math.sqrt(max(0, 1 - (q * .0080 / .150) ** 2)) * .118 + rnd.uniform(-.003, .002)
+        add(box((.0026 + rnd.random() * .0012, .070, top - SILL), (q * .0080 + rnd.uniform(-.0009, .0009), C.y + .078, (top + SILL) / 2), rnd.choice(sleeves), .0006, (0, rnd.uniform(-.018, .018), 0), 2))
+    RY = C.y
+    add(record(k, (C.x, RY, C.z), radius, turn=(math.pi / 2, 0, 0)))
+    LY = RY - .0023
+    add(face([(0, 0), (LR, 0), (LR, -.0004)], C.x, C.z, LY, mat("label", (.5, .5, .5), .65, spec=.25)))
+    tip = add(face([(.0110, 0), (.0115, .001), (.0110, .0065), (.0095, .0078), (.0040, .0078), (.0032, .0070), (0, .0070)], C.x, C.z, LY, metal, 128))
+    # a strip over it, hidden by the arch, lights the well
+    o = box((.170, .010, .003), (0, F + .018, ZC + RW - .010), lit, 0); add(o); o.lightgroup = "room"
+    for y, z, w in ((C.y + .026, SILL + .004, .230), (C.y + .032, ZC + RW - .016, .120)):     # and two behind the record, for the ones that wait
+        o = add(box((w, .014, .003), (0, y, z), k.emitter("rack", (1., .58, .24), 9.), 0)); o.lightgroup = "room"; o.visible_camera = o.visible_glossy = False
+    add(box((2 * RW, BACK - F - .030, .004), (0, (BACK + F) / 2, SILL - .003), dark, 0))
+
+    # what is on: two rows of titles, and the keys to choose them by
+    add(box((2 * RW - .004, .020, SILL - .010), (0, F + .006, (SILL + .006) / 2), shell, .003))
+    tilt = math.radians(-24); panel = group(k, Matrix.Translation((0, F - .0125, .066)) @ Matrix.Rotation(tilt, 4, "X")); panel.parent = root; panel.matrix_parent_inverse = Matrix.Identity(4)
+    on = lambda *o: under(panel, *o)
+    on(box((.284, .0100, .066), (0, .004, 0), metal, .0028), box((.276, .0030, .058), (0, -.0015, 0), dark, .0010))
+    for q in range(5):
+        for r in range(2):
+            x, z = (q - 2) * .0545, .0185 - r * .0190
+            on(box((.0505, .0008, .0160), (x, -.0034, z), paper, .0003), box((.0505, .0004, .0016), (x, -.0039, z), red, 0))
+            for dz in (.0045, -.0045): on(box((rnd.uniform(.020, .036), .0004, .0015), (x, -.0039, z + dz), ink, 0))
+    for q in range(10):
+        x = (q - 4.5) * .0236
+        on(box((.0190, .0075, .0125), (x, -.0045, -.0195), cream if q != 9 else k.brass, .0026, seg=6))
+    add(box((.270, .004, .026), (0, F - .0050, .0235), cloth, .0010), box((.276, .003, .032), (0, F - .0025, .0235), metal, .0010))
+    for q in range(23): add(box((.0022, .0060, .026), ((q - 11) * .0119, F - .0080, .0235), metal, .0009, seg=3))
+
+    # the arm hangs from the upper right
+    P = Vector((.1235, 0, .0620)) + C; L = .1180; AY = RY - .0165
+    add(face([(0, 0), (.0135, 0), (.0135, .010), (.0120, .0115), (0, .0115)], P.x, P.z, RY + .0060, steel, 96), face([(0, 0), (.0042, 0), (.0042, .024), (0, .024)], P.x, P.z, RY + .002, steel, 64))
+    arm = under(root, group(k, Matrix.Identity(4))); arm.matrix_parent_inverse = Matrix.Identity(4)
+    under(arm, rod(k, .0036, -.020, L - .014, steel), rod(k, .0088, -.0300, -.0180, metal, bevel=.0015), lying(lathe([(0, -.006), (.0078, -.006), (.0084, -.005), (.0084, .0060), (.0074, .0070), (0, .0070)], (0, 0, 0), metal, 96), "y"),
+          box((.0300, .0100, .0125), (L - .008, .0010, 0), cream, .0030, seg=6), box((.0110, .0070, .0070), (L - .002, .0070, 0), k.black, .0010), tube([(L, .0090, 0), (L, .0140, 0)], .0006, steel))
+    towards = math.atan2(C.z - P.z, C.x - P.x)
+    out, first, last = (swing((P.x, P.z), (C.x, C.z), L, r) for r in (.1330, .1165, .0530))
+    LEAD, FRAMES = 9, 32
+
+    def pose(i):
+        turn = out + (first - out) * ease((i - 1) / 6) if i <= LEAD else first + (last - first) * (i - LEAD) / (FRAMES - 1 - LEAD)
+        arm.location = (P.x, AY - .006 * (1 - ease((i - 6) / 3)), P.z)
+        arm.rotation_euler = (0, -(towards + turn), 0)
+
+    def needle(i):
+        a = towards + first + (last - first) * (i - LEAD) / (FRAMES - 1 - LEAD)
+        return root.matrix_world @ Vector((P.x + L * math.cos(a), RY, P.z + L * math.sin(a)))
+    k.vl.update(); fan(k, root)
+    plane = root.matrix_world @ Matrix.Translation((C.x, LY, C.z)) @ Matrix.Rotation(math.pi / 2, 4, "X")
+    key = panel.matrix_world
+    return Player(FRAMES, LEAD, pose, needle, plane, radius, LR, [arm], [tip],
+                  [key @ Vector((4.5 * .0236 + x, -.009, -.0195 + z)) for x in (-.0118, .0118) for z in (-.008, .008)], ((-.240, .440), (.185, .252)), beat=60, turn=60 / 78)
+
+
+BUILD = {"horn": horn, "glass": glass, "upright": upright, "club": club, "suitcase": suitcase, "speaker": speaker, "jukebox": jukebox}

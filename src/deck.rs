@@ -83,13 +83,18 @@ pub enum Touch {
     Seek(f32),
 }
 
-/// How far from the middle of the record this player's needle is `done` (0..1) of the way through a track. The record is
-/// 1 across.
+/// Where a point of the record's own square lies on the way through a track: how far from the middle, or how far along the
+/// rail of a player without a record. The record is 1 across.
+pub fn along(p: &Machine, u: f64, v: f64) -> f32 {
+    if p.glass { u as f32 } else { (u - 0.5).hypot(v - 0.5) as f32 }
+}
+
+/// Where that is for this player's needle `done` (0..1) of the way through.
 pub fn ring(p: &Machine, done: f32) -> f32 {
     let path = p.paths[0];
     let at = done.clamp(0.0, 1.0) * (path.len() - 1) as f32;
     let (a, b) = (path[at as usize], path[(at as usize + 1).min(path.len() - 1)]);
-    (a.0 + (b.0 - a.0) * at.fract() - 0.5).hypot(a.1 + (b.1 - a.1) * at.fract() - 0.5)
+    along(p, (a.0 + (b.0 - a.0) * at.fract()) as f64, (a.1 + (b.1 - a.1) * at.fract()) as f64)
 }
 
 /// How far into the track (0..1) the needle stands at this point, if it can reach it.
@@ -154,6 +159,9 @@ pub const WHOLE: Values = [0; ROWS.len()];
 /// of the player. Where that leaves less than its place, it is smaller.
 pub fn wall(p: &Machine, w: f64, (s, x, y): (f64, f64, f64)) -> Quad {
     let clear = p.lyric;
+    if p.glass {
+        return clear;
+    }
     // under the low ones the wall is free down to the arm
     let end = if tall(p) { clear[2].1 as f64 } else { p.crop[1] as f64 - 42.0 };
     let m = square_to_quad(&clear);
@@ -171,7 +179,7 @@ pub fn wall(p: &Machine, w: f64, (s, x, y): (f64, f64, f64)) -> Quad {
 
 /// Stands so high that the lettering has to go beside it or right above it.
 fn tall(p: &Machine) -> bool {
-    p.lyric != MACHINES[0].lyric
+    p.lyric != MACHINES[0].lyric && !p.glass
 }
 
 /// What a room was drawn from: the look, the cover, which picture of it, the pile.
@@ -521,9 +529,11 @@ impl Deck {
         let p = self.player();
         let t = touch(p, x, y)?;
         let (u, v) = project(&invert(&square_to_quad(&p.record)), x, y);
-        let r = (u - 0.5).hypot(v - 0.5) as f32;
+        let r = along(p, u, v);
         let line = self.chalk.iter().map(|m| (*m, (ring(p, *m) - r).abs())).min_by(|a, b| a.1.total_cmp(&b.1)).filter(|m| m.1 < REACH);
         self.meant(match (t, line) {
+            // the glass above a line on the rail is not that line
+            (Touch::PlayPause, Some(_)) if p.glass => t,
             (Touch::PlayPause | Touch::Seek(_), Some((m, _))) => Touch::Seek(m),
             _ => t,
         })
@@ -558,17 +568,22 @@ impl Deck {
         self.track.position + if self.track.playing { now.saturating_sub(self.seen) } else { Duration::ZERO }
     }
 
+    /// The option of `LYRICS` that holds: a speaker made to show them always does.
+    fn lyrics(&self) -> u8 {
+        if self.player().glass { 2 } else { self.shown()[LYRICS] }
+    }
+
     /// Where to look up the words, only if they are wanted and the player had none. Once per song, and once more in any
     /// length when there are none in this one: players and the service often differ by some seconds.
     pub fn lookup(&mut self) -> Option<String> {
-        let ask = self.shown()[LYRICS] > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
+        let ask = self.lyrics() > 0 && self.asked.is_none() && self.lines.is_empty() && !self.covered && self.track.playing && !self.track.title.is_empty() && !self.track.artist.is_empty();
         self.waiting |= ask;
         ask.then(|| self.asked.insert(if self.missed { lyrics::wider(&self.track) } else { lyrics::url(&self.track) }).clone())
     }
 
     /// There are words, or an end, that depend on the exact position.
     pub fn singing(&self) -> bool {
-        self.track.playing && (self.shown()[LYRICS] > 0 && !self.lines.is_empty() || self.running().is_some())
+        self.track.playing && (self.lyrics() > 0 && !self.lines.is_empty() || self.running().is_some())
     }
 
     /// The answer to a `lookup`. Late answers for an earlier song are ignored.
@@ -586,7 +601,7 @@ impl Deck {
 
     /// Puts the current words on the wall and says how long they stay.
     fn sing(&mut self, now: Duration, stage: &mut impl Stage) -> Option<Duration> {
-        let (mode, t) = (self.shown()[LYRICS], self.at(now));
+        let (mode, t) = (self.lyrics(), self.at(now));
         let (line, next, until) = match &self.side {
             Some(Side { over: None, album: Some(_), .. }) => ("", "", None), // nothing but the record
             Some(Side { over: Some(_), album: Some(_), .. }) => ("The record is over", "", None),
@@ -602,6 +617,8 @@ impl Deck {
             },
         };
         let next = if mode == 2 { next } else { "" };
+        // its glass is never empty while a song is on: no words, not yet, or none for now
+        let (line, next) = if line.is_empty() && self.player().glass && !self.deep() { (&*self.track.title, &*self.track.artist) } else { (line, next) };
         let style = self.shown()[LETTERING];
         let shown = !(line.is_empty() && next.is_empty());
         let want = (line.to_string(), next.to_string(), if shown { (self.ink, style) } else { Default::default() });

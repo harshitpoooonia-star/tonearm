@@ -5,6 +5,7 @@ python bake.py player ASSETS ROOM NAME RENDERS   the room with another player, i
 python bake.py things ASSETS ROOM RENDERS    the user's things in the room with the first deck, into ASSETS/ROOM
 python bake.py only ASSETS PLAYER RENDERS    the shapes of a player's arm, for every room, into ASSETS/night/PLAYER
 python bake.py card STILL.png TO.jpg         the picture to pick a player by
+cargo run --release --example pack assets/*/*.jpg ...    packs what came out for the app; `things` needs the plain room
 python bake.py write ASSETS scene.rs         the table the app is built with
 Next to the pictures each step leaves a baked.json, which is all that `write` reads.
 """
@@ -226,7 +227,7 @@ def card(still, to):
 
 
 ROOMS = ["night", "morning", "bar"]
-PLAYERS = ["classic", "horn", "glass", "upright", "club", "suitcase"]
+PLAYERS = ["classic", "horn", "glass", "upright", "club", "suitcase", "speaker", "jukebox"]
 
 
 def write(assets, rs):
@@ -235,7 +236,7 @@ def write(assets, rs):
     geo = baked("night", "classic")["geo"]
     W, H = geo["size"]
     q = lambda ps: "[" + ", ".join(f"({p[0] * W:.3f}, {p[1] * H:.3f})" for p in ps) + "]"
-    files = lambda fs: "&[" + ", ".join(f'pic!("{f}.jpg")' for f in fs) + "]"
+    files = lambda fs: "&[" + ", ".join(f'pic!("{f}.lep")' for f in fs) + "]"
     ready = [p for p in PLAYERS if p == "classic" or all(os.path.exists(f"{assets}/{n}/{p}/baked.json") for n in ROOMS)]
     each = lambda f: "[\n    " + ",\n    ".join(f(n) for n in ROOMS) + ",\n]"
     arr = lambda fs: files(fs)[1:]
@@ -266,6 +267,7 @@ def write(assets, rs):
         turn: {g["turn"]:.4f},
         switch: {q(g["switch"])},
         lyric: {q(g["lyric"])},
+        glass: {str(g.get("glass", False)).lower()},
         spindle: {list(spindle(g))},
         spindle_a: include_bytes!("../assets/{'' if first else f'night/{name}/'}spindle.a8"),
     }},

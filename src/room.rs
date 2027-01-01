@@ -1,4 +1,5 @@
 //! Mixes the baked light layers into finished pictures. Runs once per track, then the app sleeps.
+use crate::deck::along;
 use crate::light::{Art, Glow, Rgb, srgb_to_linear};
 use crate::photo::{self, Photo};
 use crate::pics::Pic;
@@ -42,8 +43,10 @@ pub struct Machine {
     pub turn: f32,
     /// What starts and stops it, besides the record.
     pub switch: [(f32, f32); 2],
-    /// Clear wall for the lyrics.
+    /// Clear wall for the lyrics, or their place in the glass.
     pub lyric: Quad,
+    /// It has no record and always shows the words, in its glass. `record` is the glass, and the needle runs along a rail.
+    pub glass: bool,
     pub spindle: [usize; 4],
     pub spindle_a: &'static [u8],
 }
@@ -440,7 +443,7 @@ fn label(art: Option<&Art>, lit: Rgb) -> Picture {
 /// patch really changes. Strip layout, top to bottom: lamp, room, channels, then the six coloured lights at half size in
 /// pairs.
 fn patch(pic: &Pic, peak: &[f32; LIGHTS_N], mix: &Mix, crop: [usize; 4]) -> (Vec<u16>, Vec<[u8; 2]>) {
-    let l = decode(&pic.read());
+    let l = decode(&pic.jpeg());
     let (w, h) = (l.w, crop[3] - crop[1]);
     let part = |i: usize| &l.rgb[i * w * h * 3..][..w * h * 3];
     let mut sum = vec![0u16; w * h * 3];
@@ -540,12 +543,16 @@ fn light_of(sum: &[u16], i: usize) -> f32 {
 }
 
 /// `sum` is the room without the arm.
-fn chalk(sum: &[u16], record: &Quad, lit: Rgb, rings: &[f32]) -> Chalk {
+fn chalk(sum: &[u16], p: &Machine, lit: Rgb, rings: &[f32]) -> Chalk {
     const HALF: f32 = 0.0032;
     let mut specks = vec![];
-    let back = invert(&square_to_quad(record));
-    let across = |f: fn(f32, f32) -> f32| (record.iter().map(|p| p.0).reduce(f).unwrap() as usize, record.iter().map(|p| p.1).reduce(f).unwrap() as usize);
-    let ((x0, y0), (x1, y1)) = (across(f32::min), across(f32::max));
+    let to = square_to_quad(&p.record);
+    let back = invert(&to);
+    // the record, or the rail below the glass
+    let (top, bottom) = if p.glass { (p.paths[0][0].1 - 0.022, p.paths[0][0].1 + 0.022) } else { (0.0, 1.0) };
+    let place = [(0.0, top), (1.0, top), (1.0, bottom), (0.0, bottom)].map(|(u, v)| project(&to, u as f64, v as f64));
+    let across = |f: fn(f64, f64) -> f64| (place.iter().map(|p| p.0).reduce(f).unwrap() as usize, place.iter().map(|p| p.1).reduce(f).unwrap() as usize);
+    let ((x0, y0), (x1, y1)) = (across(f64::min), across(f64::max));
     for y in y0..y1 {
         for x in x0..x1 {
             let mut a = 0.0;
@@ -553,7 +560,10 @@ fn chalk(sum: &[u16], record: &Quad, lit: Rgb, rings: &[f32]) -> Chalk {
             for (sx, sy) in (0..8).map(|n| (0.25 + 0.5 * (n % 2) as f64, 0.125 + 0.25 * (n / 2) as f64)) {
                 let (u, v) = project(&back, x as f64 + sx, y as f64 + sy);
                 let (dx, dy) = ((u - 0.5) as f32, (v - 0.5) as f32);
-                let r = dx.hypot(dy);
+                let r = along(p, u, v);
+                if p.glass && !(top..bottom).contains(&(v as f32)) {
+                    continue;
+                }
                 let Some(off) = rings.iter().map(|m| (m - r).abs()).min_by(f32::total_cmp).filter(|d| *d < HALF * 1.3) else { continue };
                 // a hand on a turning record: the line is a little uneven, and the grooves show through it
                 let around = dy.atan2(dx);
@@ -672,7 +682,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
     let lit = |p: &Machine| {
         let mut sum = vec![0u16; W * H * 3];
         for (i, w) in mix.iter().enumerate().filter(|(_, w)| w.iter().any(|v| *v > 0.0)) {
-            let l = decode(&p.lights[look.scene][i].read());
+            let l = decode(&p.lights[look.scene][i].jpeg());
             let t = tables(p.peak[look.scene][i], *w);
             if l.w == W { add_full(&mut sum, &l.rgb, &t) } else { add_half(&mut sum, &l, &t) }
         }
@@ -681,7 +691,7 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
     // the pile and the user's things were baked with the first deck there
     let first = (look.player > 0 && (!pile.is_empty() || look.things != [0; 3])).then(|| {
         let sum = lit(&MACHINES[0]);
-        (cut(&sum, PILE_CROP), before(&sum, look), decode(&MACHINES[0].masks[look.scene].read()))
+        (cut(&sum, PILE_CROP), before(&sum, look), decode(&MACHINES[0].masks[look.scene].jpeg()))
     });
     let mut sum = lit(p);
     let bare = if first.is_some() { vec![] } else { before(&sum, look) };
@@ -703,10 +713,10 @@ pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, 
         darken(&mut sum, W, (0, 0), &p.record);
     }
     let lit = on_label(&sum, &p.label);
-    let chalk = if own.chalk.is_empty() { Chalk::default() } else { chalk(&sum, &p.record, lit, own.chalk) };
+    let chalk = if own.chalk.is_empty() { Chalk::default() } else { chalk(&sum, p, lit, own.chalk) };
     chalk.draw(&mut sum, [0, 0, W, H], None);
     let mask = look.cutout.then(|| {
-        let mut m = decode(&p.masks[look.scene].read());
+        let mut m = decode(&p.masks[look.scene].jpeg());
         for ([x0, y0, x1, y1], cover) in &things {
             // the soft shadow that scene/bake.py gives everything else
             let (w, h, r) = (x1 - x0, y1 - y0, W / 100);
@@ -798,7 +808,7 @@ pub fn render_arm(pose: usize, mix: &Mix, look: Look, chalk: &Chalk) -> Picture 
     let (mut sum, cover) = patch(&p.arms[look.scene][pose.min(p.poses - 1)], &p.peak[look.scene], mix, p.crop);
     let (w, h) = (p.crop[2] - p.crop[0], p.crop[3] - p.crop[1]);
     if !chalk.specks.is_empty() {
-        chalk.draw(&mut sum, p.crop, Some(&decode(&p.only[pose.min(p.poses - 1)].read())));
+        chalk.draw(&mut sum, p.crop, Some(&decode(&p.only[pose.min(p.poses - 1)].jpeg())));
     }
     if look.deep {
         darken(&mut sum, w, (p.crop[0], p.crop[1]), &p.record);
