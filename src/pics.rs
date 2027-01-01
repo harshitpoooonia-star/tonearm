@@ -34,6 +34,7 @@ impl Pic {
         }
         let mut jpeg = vec![];
         decode_lepton(&mut Cursor::new(self.read()), &mut jpeg, &EnabledFeatures::compat_lepton_vector_read(), &SingleThreadPool::default()).expect("baked asset");
+        jpeg.shrink_to_fit(); // it grew by doubling
         let jpeg = Arc::new(jpeg);
         let mut all = UNPACKED.lock().unwrap_or_else(|e| e.into_inner());
         all.push_back((self.name, jpeg.clone()));
