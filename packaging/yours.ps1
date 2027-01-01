@@ -48,7 +48,7 @@ if ($music) {
   Need ((Test-Path $picture) -and (Get-Item $picture).Length -gt 100000) 'its picture is saved'
   $i = [Drawing.Image]::FromFile($picture); $w = $i.Width; $i.Dispose(); Need ($w -eq 1600) 'in full size'
   Press 381; Need ([bool]((Get-Content "$files\mixtape.txt")[2] -match 'Second Pressing')) 'a song moves up'
-  Press 360; Need (-not (Has 361)) 'and comes off'
+  Press 360; Start-Sleep 1; Need (-not (Has 361)) 'and comes off'
   Press 67; Need (Test-Path "$files\mixtape.txt") 'starting over asks once more'
   Press 67; Need (-not (Test-Path "$files\mixtape.txt")) 'and then the tape is empty'
 } else { '::warning::NOT CHECKED with music: this Windows shows no player to any app' | Out-Host }

@@ -11,6 +11,7 @@ function Say($path, $body, $from = 'chrome-extension://check') {
   $m.Headers.Add('Origin', $from); $m.Content = New-Object Net.Http.StringContent $body
   $client.SendAsync($m)
 }
+# 0 when nobody listens: PowerShell reads a result that failed as nothing
 function Tab($playing, $position = 30, $id = '9bZkp7q19f0') {
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   [int](Say 'tab' "check`n$id`n$playing`n$position`n$now`n1`n252`n1`nhttps://i.ytimg.com/vi/$id/hqdefault.jpg`nTest Pressing`nNobody`n").Result.StatusCode
@@ -25,8 +26,7 @@ $player = Start-Process target\x86_64-pc-windows-msvc\release\examples\fake_play
 Start-Sleep 4
 $music = [bool]((Get-Content dist\film-player.txt) -match '^session')
 Open-Tonearm
-$deaf = $false; try { Tab 1 | Out-Null } catch { $deaf = $true }
-Need $deaf 'nobody listens for a browser until the user wants it'
+Need ((Tab 1) -eq 0) 'nobody listens for a browser until the user wants it'
 Press 17; Press 222; Start-Sleep 1
 Need ((Saved Film) -eq '1') 'the switch is saved'
 Need ([int](Say 'tab' "x`n" 'https://www.youtube.com').Result.StatusCode -eq 404) 'a web page is not heard'
@@ -56,8 +56,7 @@ if ($music) {
   Need (Until { (Engines).Count -eq 0 } 75) 'a minute later nothing of it is left'
 } else { '::warning::NOT CHECKED: this machine has no media controls' }
 Tell 0x8006 22 0
-$deaf = $false; try { Tab 1 | Out-Null } catch { $deaf = $true }
-Need $deaf 'switched off, nobody listens'
+Need ((Tab 1) -eq 0) 'switched off, nobody listens'
 Tell 0x8006 22 1; Tell 0x111 5 0; Press 17; Press 14; Start-Sleep 4
 Need (Test-Path "$env:LOCALAPPDATA\Tonearm\Tonearm for YouTube\manifest.json") 'the extension is there for the browser to take'
 Shot 'film-extension'

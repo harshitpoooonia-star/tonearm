@@ -27,8 +27,9 @@ Press 1173; Shot 'crate-dusty' (App); Press 1170
 Press 1162; Shot 'crate-in-colour' (App)
 Need (Has 311) 'the year has twelve months'
 Press (300 + (Get-Date).ToUniversalTime().Month - 1); Shot 'crate-letter' (App)
-Need ((Checked 1163) -and (Has 322)) 'a month opens its letter'
-Press 47; Press 320; Shot 'crate-letter-before' (App)
+Need (Checked 1163) 'a month opens its letter'
+Press 47; Need (Has 322) 'the month before has its records, also on the first of a month'
+Press 320; Shot 'crate-letter-before' (App)
 Press 18; Start-Sleep 1; $c = Green
 Need ([Math]::Abs($c.R - $then.R) -lt 12 -and [Math]::Abs($c.G - $then.G) -lt 12) 'closed, the record goes back'
 
