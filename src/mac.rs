@@ -10,7 +10,7 @@ use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_io_surface::*;
 use objc2_quartz_core::*;
-use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{self, AGAIN, Photo}, room::*, scene::*, settings::*, spotify::*, tape::SHEET, tour::Tour};
+use tonearm::{apple, deck::*, face::{Letters, PAD, State as Look, Words, face}, glass::{Backdrop, MARGIN, Style, Wish, pane, panes}, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{self, AGAIN, Photo}, room::*, scene::*, settings::*, spotify::*, tape::SHEET, tour::Tour, tube::{self, LINK}};
 use std::alloc::{self, GlobalAlloc, Layout};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
@@ -21,6 +21,8 @@ use std::sync::{LazyLock, Mutex};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::time::Duration;
 
+#[path = "mac_film.rs"]
+mod film;
 #[path = "mac_snow.rs"]
 mod snow;
 
@@ -218,7 +220,10 @@ impl Display {
         window.setOpaque(false);
         window.setBackgroundColor(Some(&NSColor::clearColor()));
         let d = Display::new(window.clone(), rect(0.0, 0.0, frame.size.width, frame.size.height), false, set, mtm);
-        window.setContentView(Some(&d.view));
+        // the room draws its own layers, so a video can't go into it, only beside it
+        let holder = NSView::initWithFrame(NSView::alloc(mtm), d.view.frame());
+        holder.addSubview(&d.view);
+        window.setContentView(Some(&holder));
         window.orderFrontRegardless();
         d
     }
@@ -403,6 +408,8 @@ impl Stage for Screen {
 enum Player {
     Spotify,
     Music,
+    /// YouTube in a browser, through our extension there.
+    Tab,
 }
 
 #[link(name = "CoreServices", kind = "framework")]
@@ -418,11 +425,12 @@ impl Player {
         match self {
             Player::Spotify => "com.spotify.client",
             Player::Music => "com.apple.Music",
+            Player::Tab => "a browser",
         }
     }
 
     fn trust(self) -> &'static AtomicU8 {
-        static TRUST: [AtomicU8; 2] = [AtomicU8::new(UNKNOWN), AtomicU8::new(UNKNOWN)];
+        static TRUST: [AtomicU8; 3] = [AtomicU8::new(UNKNOWN), AtomicU8::new(UNKNOWN), AtomicU8::new(ALLOWED)];
         &TRUST[self as usize]
     }
 
@@ -441,12 +449,15 @@ impl Player {
 
     /// Asking a closed app a question would open it.
     fn running(self) -> bool {
+        if self == Player::Tab {
+            return LINK.tab().is_some();
+        }
         !NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(self.id())).is_empty()
     }
 
     fn ask(self, what: &str) -> Option<Retained<NSAppleEventDescriptor>> {
         // without permission this would stop the whole app behind macOS's question
-        if !self.running() || self.trust().load(Relaxed) != ALLOWED {
+        if self == Player::Tab || !self.running() || self.trust().load(Relaxed) != ALLOWED {
             return None;
         }
         let source = format!("with timeout of 3 seconds\ntell application id \"{}\"\n{what}\nend tell\nend timeout", self.id());
@@ -489,9 +500,14 @@ fn seconds(v: f64) -> Duration {
 
 /// The track, without its picture, and where to get the picture.
 fn query(p: Player) -> Option<(Track, Cover)> {
+    if p == Player::Tab {
+        let t = LINK.tab()?;
+        let track = Track { playing: t.playing, length: t.length, position: t.position(), title: t.title, artist: t.artist, album: t.album, ..Default::default() };
+        return Some((track, if t.cover.is_empty() { Cover::None } else { Cover::Link(t.cover) }));
+    }
     let d = p.ask(match p {
         Player::Spotify => "set t to current track\nreturn {player state is playing, name of t, artist of t, (duration of t) / 1000, player position, artwork url of t, album of t}",
-        Player::Music => {
+        _ => {
             "set t to current track\nset a to \"\"\ntry\nset a to raw data of artwork 1 of t\nend try\nset p to 0\ntry\nset p to player position\nend try\nset w to \"\"\ntry\nset w to lyrics of t\nend try\nreturn {player state is playing, name of t, artist of t, duration of t, p, a, album of t, w}"
         }
     })?;
@@ -499,7 +515,7 @@ fn query(p: Player) -> Option<(Track, Cover)> {
     let track = Track { title: text(&d, 2), artist: text(&d, 3), album: text(&d, 7), words: text(&d, 8), playing, length: seconds(number(&d, 4)), position: seconds(number(&d, 5)), ..Default::default() };
     let cover = match p {
         Player::Spotify => Some(text(&d, 6)).filter(|u| u.starts_with("https://")).map_or(Cover::None, Cover::Link),
-        Player::Music => d.descriptorAtIndex(6).map(|d| d.data()).filter(|d| d.length() > 64).map_or(Cover::None, Cover::Data),
+        _ => d.descriptorAtIndex(6).map(|d| d.data()).filter(|d| d.length() > 64).map_or(Cover::None, Cover::Data),
     };
     Some((track, cover))
 }
@@ -924,6 +940,17 @@ define_class!(
             self.heard(Player::Music, n);
         }
 
+        /// The tab in the browser or YouTube's player has something to say.
+        #[unsafe(method(film:))]
+        fn tab(&self, _: Option<&AnyObject>) {
+            self.heard_tab();
+        }
+
+        #[unsafe(method(filmOver:))]
+        fn film_over(&self, _: &NSTimer) {
+            film::over();
+        }
+
         #[unsafe(method(occlusion:))]
         fn occlusion(&self, _: &NSNotification) {
             self.with(App::look_again);
@@ -1036,9 +1063,49 @@ impl Controller {
             snow::follow(a.deck.set[SNOW] == 1, a.tour.is_none() && a.deck.track.playing, self.mtm());
         }
         self.refresh();
+        self.film();
         if let Some(url) = words {
             self.look_up(url);
         }
+    }
+
+    /// Brings the video on the sleeve in line with everything else.
+    fn film(&self) {
+        let Ok(a) = self.ivars().app.try_borrow() else { return };
+        let Some(a) = a.as_ref() else { return };
+        film::listen(a.deck.set[FILM] == 1, self);
+        let still = || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        let tab = LINK.tab().filter(|t| t.film && t.playing && a.tour.is_none() && self.ivars().player.get() == Some(Player::Tab) && a.deck.film() && tube::same_song(t, &a.deck.track.title) && !still());
+        // in the window if it is open and shows the sleeve, and never twice
+        let free = |d: &&Display| {
+            let clear = || if d.stage { tube::clear(&self.ivars().shown.borrow().iter().map(|s| s.0.clone()).collect::<Vec<_>>()) } else { a.deck.set[SNOW] == 0 };
+            d.window.occlusionState().contains(NSWindowOcclusionState::Visible) && clear()
+        };
+        let d = tab.as_ref().and_then(|_| a.screen.displays.iter().find(free));
+        film::follow(tab, d, self);
+    }
+
+    fn heard_tab(&self) {
+        let tab = LINK.tab();
+        let ours = self.ivars().player.get() == Some(Player::Tab);
+        let busy = self.ivars().app.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.deck.track.playing));
+        match tab {
+            _ if self.touring() => {}
+            // a paused tab must not take over from the player that is playing
+            Some(t) if ours || t.playing || !busy => {
+                self.ivars().player.set(Some(Player::Tab));
+                if let Some((t, c)) = query(Player::Tab) {
+                    return self.show(t, c);
+                }
+            }
+            None if ours => {
+                self.ivars().player.set(None);
+                self.show(Track::default(), Cover::None);
+                return self.look();
+            }
+            _ => {}
+        }
+        self.with(|_| {});
     }
 
     // ------------------------------------------------------------ the window
@@ -1519,6 +1586,9 @@ impl Controller {
             if row == DESKTOP || a.deck.set[DESKTOP] == 1 && (row == OWN || moves(&before, &a.deck.set)) {
                 a.rebuild(mtm);
             }
+            if row == FILM {
+                film::forgive();
+            }
             if row == DIARY && a.tour.is_none() {
                 a.hear();
                 asks = a.page == Page::Diary || value == 0 && a.mine.kept();
@@ -1592,7 +1662,7 @@ impl Controller {
         if self.touring() {
             return; // the deck is taken, `listen` follows afterwards
         }
-        for p in [Player::Spotify, Player::Music] {
+        for p in [Player::Spotify, Player::Music, Player::Tab] {
             if let Some((t, c)) = query(p) {
                 let playing = t.playing;
                 self.ivars().player.set(Some(p));
@@ -1663,6 +1733,14 @@ impl Controller {
             CONNECT => self.connect(),
             DISCONNECT => self.on_the_side(sel!(signedIn:), || SPOTIFY.disconnect()),
             DASHBOARD_PAGE => Native.browse(DASHBOARD),
+            EXTENSION => {
+                let dir = Mine::folder().join(tube::EXTENSION);
+                match tube::unpack(&dir) {
+                    Ok(()) => Native.browse(&dir.to_string_lossy()),
+                    Err(e) => log(&format!("no extension: {e}")),
+                }
+                Native.browse(tube::GUIDE);
+            }
             RESET => {
                 set_at_login(false);
                 self.with(|a| {
@@ -1975,6 +2053,16 @@ impl Controller {
 
     /// Asks the player on this Mac first. Spotify's own service is for when that is not possible.
     fn control(&self, c: Command) {
+        if self.ivars().player.get() == Some(Player::Tab) {
+            return LINK.order(match c {
+                Command::PlayPause => "toggle".into(),
+                Command::Play => "play".into(),
+                Command::Pause => "pause".into(),
+                Command::Next => "next".into(),
+                Command::Previous => "previous".into(),
+                Command::Seek(t) => format!("seek {}", t.as_secs_f64()),
+            }); // it tells how it went
+        }
         let p = self.ivars().player.get().filter(|p| p.running());
         let what = match c {
             Command::PlayPause => "playpause".into(),
@@ -2054,7 +2142,7 @@ impl Controller {
                 let (k, x, y) = fit(f.size.width, f.size.height, if d.stage { &WHOLE } else { &a.deck.set });
                 let covered = d.stage && self.ivars().glass.borrow().panes.iter().any(|(p, _)| holds(p.0, [px as i32, py as i32, 1, 1]));
                 let (x, y) = ((px - x) / k, (py - y) / k);
-                (within && !covered).then(|| if a.tour.is_some() { touch(a.deck.player(), x, y) } else { a.deck.aim(x, y) }).flatten()
+                (within && !covered).then(|| if film::is_on(&d.view) && inside(&tonearm::scene::SLEEVE, x, y) { LINK.order("show"); None } else if a.tour.is_some() { touch(a.deck.player(), x, y) } else { a.deck.aim(x, y) }).flatten()
             })
         });
         let Some(t) = hit else { return };

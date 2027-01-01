@@ -318,6 +318,11 @@ impl Deck {
         self.shown()[OWN] == 1 && self.shown()[DESKTOP] == 1
     }
 
+    /// A video may play on the sleeve: somebody can see it, the light is on, and it is this song's sleeve that stands there.
+    pub fn film(&self) -> bool {
+        self.set[FILM] == 1 && self.show.is_none() && self.track.playing && !self.covered && self.out.is_none() && self.dim == 0 && !self.deep()
+    }
+
     /// The record player that is shown.
     pub fn player(&self) -> &'static Machine {
         &MACHINES[self.shown()[PLAYER] as usize]
@@ -716,7 +721,7 @@ mod tests {
     }
 
     const POSES: usize = 32;
-    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const SET: Values = [0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     fn song(id: u64) -> Track {
         Track {

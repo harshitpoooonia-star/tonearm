@@ -57,6 +57,30 @@ Both of these are off until you switch them on:
 
 ![Tonearm's window](docs/window.jpg)
 
+### Music videos on the sleeve
+
+Play a song on YouTube or YouTube Music in your browser, and Tonearm plays its video on the record sleeve. The sound stays in the
+browser. Click the sleeve and the YouTube tab comes to the front. On the Mac the tab also turns the record and the buttons work it; on
+Windows they do that already.
+
+1. In Tonearm's Settings, switch on **Music videos on the sleeve** and click **Add to Browser**. Tonearm puts a folder called "Tonearm
+   for YouTube" on your computer and opens the place it is in.
+2. Give that folder to your browser, once:
+
+| Browser | How | It stays |
+|---|---|---|
+| Chrome, Brave, Opera, Vivaldi, Arc and others like them | Open `chrome://extensions`, switch on **Developer mode**, click **Load unpacked** and choose the folder | yes |
+| Edge | The same at `edge://extensions` | yes |
+| Firefox 140 or later | Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and choose `manifest.json` in the folder | until Firefox closes |
+| Safari 26 | Safari > Settings > Advanced: switch on **Show features for web developers**. Then, under Developer, **Add Temporary Extension** and choose the folder | until Safari closes, at most a day |
+
+3. Reload the YouTube tab. Settings in Tonearm then says that your browser is connected.
+
+Firefox keeps only extensions that Mozilla has signed, and Safari only those from a paid Apple developer, so those two forget it.
+
+The cover stays when a song has no video, when its owner doesn't allow it outside YouTube, in the rooms without light, and while your
+system is set to less motion. Windows 10 may need [Microsoft's WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
+
 **Something wrong?** Click Open Log Folder in Settings and send `log.txt`. It holds no track names.
 
 ## What it does
@@ -73,6 +97,7 @@ Both of these are off until you switch them on:
 - **A pile of played records.** The last five covers, newest on top. Play one again and it comes off the pile.
 - **Synced lyrics on the wall**, if you turn them on in Settings. Plain, in chalk, in print, or as a neon sign filled
   with the colour of the cover.
+- **Music videos on the sleeve,** off by default, [when you play YouTube in a browser](#music-videos-on-the-sleeve).
 - **A photo of yours, in a frame** above the lamp, lit by the room it hangs in.
 - **Things of yours on the desk.** A plant, a mug, books or a camera, in three places, each lit by the lamp and the cover.
 - **Mixtapes.** Put up to ten songs you play in order, give the tape a title and say who it is for. Tonearm paints a sleeve from the
@@ -116,6 +141,8 @@ Tonearm goes online only for:
   timed lyrics saved in the track. Spotify and Apple don't let other apps read their synced lyrics.
 - **New versions:** at start it reads one small file here on GitHub, and only tells you if there is a newer one. You can switch
   that off.
+- **Music videos, off by default:** YouTube's own player shows them, without a sound, so YouTube sees the video play a second time. What
+  the tab plays goes from your browser to Tonearm inside your computer, and only from a browser's extension, never from a web page.
 - **Spotify on other devices, off by default:** see below.
 
 <details>
@@ -138,6 +165,7 @@ ends it after six months.
 | Windows 11 and Windows Server 2025: the introduction, a test player, cover, light, window, desktop and clicks | Apple Music on Windows |
 | Windows Server 2022: the introduction, window and desktop, no music | Lyrics of real songs inside the apps |
 | macOS 26: the introduction, permission question, window and desktop | Windows 10 PCs, large displays |
+| Chromium and Firefox: the extension, with a stand-in for YouTube | The extension in Safari, and real videos: YouTube doesn't play for build machines |
 
 ## Why it is light
 
@@ -182,6 +210,8 @@ a real Mac or PC yet.
 | `src/spotify.rs` | Optional Spotify control: sign-in with PKCE and a few commands |
 | `src/apple.rs` | Fills the gaps Apple Music leaves in covers and names |
 | `src/win.rs`, `src/mac.rs` | The two native apps; `win_snow.rs` and `mac_snow.rs` belong to them |
+| `src/tube.rs`, `src/film.html` | What the browser's extension says, and the page with YouTube's player; `win_film.rs` and `mac_film.rs` put it on the sleeve |
+| `extension/` | The extension for every browser |
 | `src/log.rs` | The log file |
 | `packaging/` | Installers, and the checks CI runs on real desktops |
 | `preview/` | The same core compiled for the browser |

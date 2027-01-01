@@ -38,6 +38,11 @@ case "sweep": // along the bottom of the screen
     }
 case "window": print(window.map { "\($0.id)" } ?? "")
 case "on-desktop": print(ours.contains { $0.layer < 0 } ? "yes" : "no")
+case "dark": // whether a picture of the window is black at this place of the room
+    let i = NSBitmapImageRep(data: try! Data(contentsOf: URL(fileURLWithPath: a[1])))!, k = Double(i.pixelsWide) / 2880
+    let c = i.colorAt(x: Int(v[v.count - 2] * k), y: Int(v[v.count - 1] * k))!.usingColorSpace(.sRGB)!
+    print("sleeve", c.redComponent, c.greenComponent, c.blueComponent)
+    exit(c.redComponent + c.greenComponent + c.blueComponent < 0.24 ? 0 : 1)
 case "dot": // a small picture turning like the record, for so many seconds: what the system takes for that alone
     _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
     let w = NSWindow(contentRect: CGRect(x: 200, y: 200, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: false)

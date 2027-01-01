@@ -163,6 +163,8 @@ pub const CONNECT: usize = 10;
 pub const DISCONNECT: usize = 11;
 pub const DASHBOARD_PAGE: usize = 12;
 pub const SEEK: usize = 13;
+/// Puts the extension where the browser can take it from, and says how.
+pub const EXTENSION: usize = 14;
 pub const RESET: usize = 15;
 pub const HELP: usize = 16;
 pub const SETTINGS: usize = 17;
@@ -556,7 +558,7 @@ fn settings(l: &mut List, f: &Facts) {
     c.group(l, 2);
     l.add(LOGIN, Kind::Check, c.row(), LOGIN_LABEL, (f.login)() as usize);
     c.flip(l, UPDATES, f);
-    c.y += 20;
+    c.y += 14;
     c.heading(l, "Spotify on other devices");
     let (connected, said) = (f.spotify)();
     c.group(l, 1);
@@ -570,18 +572,31 @@ fn settings(l: &mut List, f: &Facts) {
         l.add(DASHBOARD_PAGE, Kind::Button, [x + 302, y, 106, 28], "Dashboard", 0);
     }
     let sharper = if f.mac { "" } else { ", and gets sharper covers" };
-    c.note(l, 5, format!("Optional, needs Premium. Controls Spotify on your phone or speakers{sharper}. In the dashboard, create an app with the redirect address {} and paste its Client ID above.", crate::spotify::REDIRECT));
-    if !said.is_empty() {
-        c.note(l, 2, said);
+    let redirect = crate::spotify::REDIRECT;
+    if said.is_empty() {
+        c.note(l, 4, format!("Optional, needs Premium. Controls Spotify on your phone or speakers{sharper}. In the dashboard, create an app with the redirect address {redirect} and paste its Client ID here."));
+    } else {
+        c.note(l, 4, format!("{said} Your app in Spotify's dashboard needs the redirect address {redirect}."));
     }
-    c.y += 20;
+    c.y += 14;
+    c.heading(l, "YouTube in your browser");
+    let on = f.set[FILM] == 1;
+    c.group(l, 1);
+    let [x, y, w, h] = c.row();
+    l.flip(FILM, [x, y, w - 134, h], f);
+    l.add(EXTENSION, Kind::Button, [x + w - 126, y, 126, 28], "Add to Browser", 0).live = on;
+    c.note(l, 2, match on.then(|| crate::tube::LINK.met()) {
+        None => ROWS[FILM].note,
+        Some(false) => "Add Tonearm to your browser once, then play a song on YouTube. Its video shows in YouTube's own player.",
+        Some(true) => "Your browser is connected. Play a song on YouTube and its video comes to the sleeve.",
+    });
+    c.y += 14;
     let more = f.set[DIARY] == 1 || f.mine.kept();
     c.heading(l, "Listening diary");
-    c.group(l, 1 + more as i32);
-    c.flip(l, DIARY, f);
+    c.group(l, 1);
+    let [x, y, w, h] = c.row();
+    l.flip(DIARY, [x, y, w - 118, h], f);
     if more {
-        let [x, y, w, _] = c.row();
-        l.say(Kind::Body, [x, y + 5, 240, 18], "What it has so far");
         l.add(DIARY_PAGE, Kind::Button, [x + w - 110, y, 110, 28], "Open Diary", 0);
     }
     c.note(l, 2, ROWS[DIARY].note);
@@ -630,7 +645,7 @@ mod tests {
             for (track, n, connected, trust) in [(&quiet, 1, false, UNKNOWN), (&song, 6, true, ASKING), (&song, 2, false, REFUSED), (&quiet, 2, false, MISSING)] {
                 let displays = || (0..n).map(|i| (format!("Display {} (2560×1440)", i + 1), true)).collect();
                 for refused in [false, true] {
-                    let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2], mine: &mine, side: None, now: Duration::ZERO, today: 20_815 };
+                    let f = Facts { mac, set: &load(|k| (k == "Film").then_some(refused as u8)), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2], mine: &mine, side: None, now: Duration::ZERO, today: 20_815 };
                     for p in (0..STEPS).map(Page::Tour).chain([Page::Now, Page::Rooms, Page::Players, Page::Settings]) {
                         check(&format!("{p:?} mac {mac}"), page(p, &f));
                     }

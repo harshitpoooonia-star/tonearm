@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Tonearm</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden }
+  #film { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0 }
+</style>
+<div id="film"></div>
+<script>
+  // YouTube's own player, unchanged and with nothing in front of it. The sound stays in the browser's tab: this one is
+  // muted, and keeps to the tab's time.
+  let player, ready = false, want = null, loaded = '', size = [480, 480], shape = '', sought = 0, chasing = false, started = 0;
+  const tell = (word) => (window.chrome?.webview ?? window.webkit?.messageHandlers?.tonearm)?.postMessage(`${word} ${loaded}`);
+
+  // the corners of the sleeve, clockwise from the top left
+  function place(q) {
+    const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+    const w = Math.max(200, Math.round(Math.hypot(x1 - x0, y1 - y0))), h = Math.max(200, Math.round(Math.hypot(x3 - x0, y3 - y0)));
+    const sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3, a = x1 - x2, b = x3 - x2, c = y1 - y2, d = y3 - y2, n = a * d - b * c;
+    const g = (sx * d - b * sy) / n, k = (a * sy - sx * c) / n;
+    shape = `matrix3d(${[(x1 - x0 + g * x1) / w, (y1 - y0 + g * y1) / w, 0, g / w, (x3 - x0 + k * x3) / h, (y3 - y0 + k * y3) / h, 0, k / h, 0, 0, 1, 0, x0, y0, 0, 1]})`;
+    size = [w, h];
+    if (ready) player.setSize(w, h);
+    document.getElementById('film').style.transform = shape;
+  }
+
+  // plays this video as the tab does: where that was at a moment, and how fast it goes
+  function film(id, position, at, rate) {
+    want = { id, position, at, rate };
+    if (ready) go();
+  }
+
+  function stop() {
+    want = null;
+    if (ready) player.pauseVideo();
+  }
+
+  const there = () => Math.max(0, want.position + (Date.now() - want.at) / 1000 * want.rate);
+
+  function go() {
+    if (loaded !== want.id) {
+      loaded = want.id;
+      started = Date.now();
+      player.loadVideoById(loaded, there());
+      tell('ready');
+    } else {
+      if (player.getPlayerState() !== 1) started = Date.now();
+      player.playVideo();
+      keep_time();
+      tell('ready');
+    }
+  }
+
+  function keep_time() {
+    if (!ready || !want) return;
+    if (player.getPlayerState() !== 1) {
+      // an advert, a slow connection, or YouTube doesn't want to
+      if (player.getPlayerState() !== 3 && started && Date.now() - started > 12000) { started = 0; tell('error'); }
+      return;
+    }
+    started = 0;
+    const off = there() - player.getCurrentTime(), far = Math.abs(off);
+    chasing = far > (chasing ? 0.05 : 0.12) && far < 2 && want.rate === 1;
+    player.setPlaybackRate(chasing ? (off > 0 ? 1.25 : 0.75) : want.rate);
+    if (!chasing && far > 0.4 && Date.now() - sought > 4000) {
+      sought = Date.now();
+      player.seekTo(there() + 0.2, true);
+    }
+  }
+  setInterval(keep_time, 250);
+  tell('open');
+
+  function onYouTubeIframeAPIReady() {
+    player = new YT.Player('film', {
+      width: size[0], height: size[1], host: 'https://www.youtube-nocookie.com',
+      playerVars: { mute: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0, fs: 0, origin: location.origin },
+      events: {
+        onReady() { ready = true; player.mute(); player.setSize(...size); document.getElementById('film').style.transform = shape; if (want) go(); },
+        onError() { tell('error'); },
+      },
+    });
+  }
+</script>
+<script src="https://www.youtube.com/iframe_api" async></script>
