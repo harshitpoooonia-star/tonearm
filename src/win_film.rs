@@ -41,7 +41,7 @@ enum Thread {
 }
 
 static WANT: Mutex<(Option<Want>, Thread)> = Mutex::new((None, Thread::None));
-/// What the page says: "ready" or "error", and the video.
+/// What the page says: "ready" or "error" with the video, and then why.
 pub static SAID: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 const LOOK: u32 = WM_APP;

@@ -178,8 +178,9 @@ impl Reel {
                         self.fade(1.0, 0.5);
                     }
                 }
-                ("error", id) => {
-                    log("YouTube won't play this video here");
+                ("error", said) => {
+                    let (id, why) = said.split_once(' ').unwrap_or((said, ""));
+                    log(&format!("YouTube won't play this video here: {why}"));
                     self.no.push(id.into());
                 }
                 ("gone", _) => {

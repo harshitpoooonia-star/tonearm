@@ -10,8 +10,8 @@
 <script>
   // YouTube's own player, unchanged and with nothing in front of it. The sound stays in the browser's tab: this one is
   // muted, and keeps to the tab's time.
-  let player, ready = false, want = null, loaded = '', size = [480, 480], shape = '', sought = 0, chasing = false, started = 0;
-  const tell = (word) => (window.chrome?.webview ?? window.webkit?.messageHandlers?.tonearm)?.postMessage(`${word} ${loaded}`);
+  let player, ready = false, want = null, loaded = '', size = [480, 480], shape = '', sought = 0, chasing = false, started = 0, begun = 0;
+  const tell = (word, why = '') => (window.chrome?.webview ?? window.webkit?.messageHandlers?.tonearm)?.postMessage(`${word} ${loaded} ${why}`.trim());
 
   // the corners of the sleeve, clockwise from the top left
   function place(q) {
@@ -41,9 +41,8 @@
   function go() {
     if (loaded !== want.id) {
       loaded = want.id;
-      started = Date.now();
+      started = begun = Date.now();
       player.loadVideoById(loaded, there());
-      tell('ready');
     } else {
       if (player.getPlayerState() !== 1) started = Date.now();
       player.playVideo();
@@ -54,9 +53,11 @@
 
   function keep_time() {
     if (!ready || !want) return;
+    // seen from its first picture on, or a little later if YouTube has something else to show first
+    if (begun && (player.getPlayerState() === 1 || Date.now() - begun > 1500)) { begun = 0; tell('ready'); }
     if (player.getPlayerState() !== 1) {
       // an advert, a slow connection, or YouTube doesn't want to
-      if (player.getPlayerState() !== 3 && started && Date.now() - started > 12000) { started = 0; tell('error'); }
+      if (player.getPlayerState() !== 3 && started && Date.now() - started > 12000) { started = 0; tell('error', 'nothing came'); }
       return;
     }
     started = 0;
@@ -77,7 +78,7 @@
       playerVars: { mute: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0, fs: 0, origin: location.origin },
       events: {
         onReady() { ready = true; player.mute(); player.setSize(...size); document.getElementById('film').style.transform = shape; if (want) go(); },
-        onError() { tell('error'); },
+        onError({ data }) { started = begun = 0; tell('error', data); },
       },
     });
   }

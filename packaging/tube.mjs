@@ -5,6 +5,7 @@ import { spawn } from 'child_process';
 import { mkdtempSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
+import { api } from './youtube.mjs';
 const { chromium } = createRequire(join(process.env.NODE_PATH ?? process.cwd(), 'x'))('playwright');
 const root = resolve(import.meta.dirname, '..'), at = (p) => join(root, p);
 const need = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
@@ -27,13 +28,6 @@ const site = `<!doctype html><title>Stand-in</title><div id="movie_player"><vide
   function go(n) { id = list[(list.indexOf(id) + n + 2) % 2]; v.load(); v.play(); }
   addEventListener('load', () => v.play());
 </script>`;
-// YouTube's player, as far as the page for the sleeve knows it
-const api = `window.YT = { Player: class {
-  constructor(id, o) { const v = this.v = document.createElement('video'); v.id = id; v.src = '/film.webm'; v.muted = true; v.style.cssText = 'background:#000;object-fit:contain'; document.getElementById(id).replaceWith(v); this.setSize(o.width, o.height); setTimeout(() => o.events.onReady({ target: this }), 300); }
-  setSize(w, h) { this.v.style.width = w + 'px'; this.v.style.height = h + 'px'; } mute() { this.v.muted = true; }
-  loadVideoById(id, t) { this.id = id; this.v.currentTime = t; this.v.play(); } playVideo() { this.v.play(); } pauseVideo() { this.v.pause(); }
-  seekTo(t) { this.v.currentTime = t; } getCurrentTime() { return this.v.currentTime; } setPlaybackRate(r) { this.v.playbackRate = r; } getPlayerState() { return this.v.paused ? 2 : 1; }
-} }; onYouTubeIframeAPIReady();`;
 
 const browser = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'tube-')), {
   channel: 'chromium', headless: true, viewport: { width: 360, height: 360 },

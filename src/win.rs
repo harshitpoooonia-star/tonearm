@@ -2012,8 +2012,9 @@ impl App {
                     _ = self.screen.fade(0.0, 1.0, 0.5).and_then(|f| v.SetEffect(&f));
                     _ = self.screen.comp.Commit();
                 },
-                (("error", id), _) => {
-                    log("YouTube won't play this video here");
+                (("error", said), _) => {
+                    let (id, why) = said.split_once(' ').unwrap_or((said, ""));
+                    log(&format!("YouTube won't play this video here: {why}"));
                     self.reel.no.push(id.into());
                 }
                 (("gone", _), _) => self.reel.no.push(String::new()),
