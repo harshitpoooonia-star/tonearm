@@ -1,7 +1,7 @@
 //! Windows: a DirectComposition tree behind the desktop icons. The system compositor turns the
 //! record; this process only wakes for a new track, a click, or the arm's next step.
 use crate::letters;
-use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, Photo, kept}, room::*, scene::*, settings::*, spotify::*, tape::{SHEET, Tape}, tour::Tour};
+use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, Photo, kept}, room::*, scene::*, settings::*, spotify::*, tape::{SHEET, Tape}, tour::Tour, tube::{self, LINK}};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
@@ -38,6 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 use windows_numerics::{Matrix3x2, Matrix4x4};
 
+#[path = "win_film.rs"]
+mod film;
 #[path = "win_snow.rs"]
 mod snow;
 
@@ -56,6 +58,8 @@ const MSG_SEEK: u32 = WM_APP + 11;
 const MSG_CLOSED: u32 = WM_APP + 12;
 const MSG_DRESSED: u32 = WM_APP + 13;
 const MSG_PLAYER: u32 = WM_APP + 14;
+/// The browser's extension or YouTube's player has something to say.
+const MSG_FILM: u32 = WM_APP + 15;
 const MSG_FACE: u32 = WM_APP + 16;
 const MSG_PHOTO: u32 = WM_APP + 17;
 const TIMER_DECK: usize = 1;
@@ -99,6 +103,8 @@ struct Display {
     spindle: IDCompositionVisual,
     lyric: IDCompositionVisual,
     tilt: IDCompositionVisual,
+    /// For a video, where the sleeve is. Above the whole room, under the controls.
+    film: IDCompositionVisual,
     /// Its `fit`.
     at: (f64, f64, f64),
     /// The controls and their glass, in the app's window.
@@ -296,18 +302,20 @@ impl Screen {
                 // "above no one in particular" means last, so this is back to front
                 root.AddVisual(v, false, None)?;
             }
+            let (top, film) = (c.CreateVisual()?, c.CreateVisual()?);
+            top.AddVisual(&root, false, None)?;
+            top.AddVisual(&film, false, None)?;
+            target.SetRoot(&top)?;
             let skin = if stage {
-                let (top, panes, faces) = (c.CreateVisual()?, c.CreateVisual()?, c.CreateVisual()?);
-                for v in [&root, &panes, &faces] {
+                let (panes, faces) = (c.CreateVisual()?, c.CreateVisual()?);
+                for v in [&panes, &faces] {
                     top.AddVisual(v, false, None)?;
                 }
-                target.SetRoot(&top)?;
                 Some(Skin { panes, faces, write: letters::Write::new()?, behind: None, glass: vec![], drawn: vec![], gone: vec![] })
             } else {
-                target.SetRoot(&root)?;
                 None
             };
-            let d = Display { window, stage, area, target, back, arm, label, spindle, lyric, tilt, at, skin, shown: Default::default() };
+            let d = Display { window, stage, area, target, back, arm, label, spindle, lyric, tilt, film, at, skin, shown: Default::default() };
             self.arrange(&d)?;
             Ok(d)
         }
@@ -612,36 +620,36 @@ impl Screen {
         }
     }
 
-    /// True when nobody can see the room: the window is closed or minimised, and maximised or
-    /// full-screen windows hide every desktop we draw on.
-    fn covered(&self) -> bool {
-        /// Places not hidden yet, and whether each one is in the app's window.
-        type Left = Vec<(RECT, bool)>;
+    /// The displays that somebody can see: not the window when it is closed or minimised, and no desktop that a
+    /// maximised or full-screen window hides.
+    fn seen(&self) -> Vec<usize> {
+        /// Places not hidden yet, and which display each one is. `None` once nothing else can hide it.
+        type Left = Vec<(RECT, usize, Option<bool>)>;
         unsafe extern "system" fn each(w: HWND, out: LPARAM) -> BOOL {
             unsafe {
                 let left = &mut *(out.0 as *mut Left);
-                if w == app_window() && left.iter().any(|a| a.1) {
-                    return false.into(); // what lies below our own window doesn't hide it
+                if w == app_window() {
+                    left.iter_mut().filter(|a| a.2 == Some(true)).for_each(|a| a.2 = None); // what lies below our own window doesn't hide it
                 }
                 let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
                 let glass = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOREDIRECTIONBITMAP.0;
                 let mut r = RECT::default();
                 if IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && !is_shell(w) && !cloaked(w) && GetWindowRect(w, &mut r).is_ok() {
                     let zoomed = IsZoomed(w).as_bool();
-                    left.retain(|(a, _)| {
+                    left.retain(|(a, _, open)| {
                         let mid = POINT { x: (a.left + a.right) / 2, y: (a.top + a.bottom) / 2 };
                         let inside = r.left <= mid.x && mid.x < r.right && r.top <= mid.y && mid.y < r.bottom;
                         let full = r.left <= a.left && r.top <= a.top && r.right >= a.right && r.bottom >= a.bottom;
-                        !(inside && zoomed && ex & WS_EX_TRANSPARENT.0 == 0 || full && ex & glass == 0)
+                        open.is_none() || !(inside && zoomed && ex & WS_EX_TRANSPARENT.0 == 0 || full && ex & glass == 0)
                     });
                 }
-                (!left.is_empty()).into()
+                left.iter().any(|a| a.2.is_some()).into()
             }
         }
         let away = |d: &Display| unsafe { d.stage && (!IsWindowVisible(app_window()).as_bool() || IsIconic(app_window()).as_bool()) };
-        let mut left: Left = self.displays.iter().filter(|d| !away(d)).map(|d| (d.place(), d.stage)).collect();
+        let mut left: Left = self.displays.iter().enumerate().filter(|d| !away(d.1)).map(|(n, d)| (d.place(), n, Some(d.stage))).collect();
         unsafe { _ = EnumWindows(Some(each), LPARAM(&raw mut left as _)) };
-        left.is_empty()
+        left.into_iter().map(|a| a.1).collect()
     }
 }
 
@@ -1761,6 +1769,7 @@ struct App {
     off: Vec<String>,
     /// The thread that listens for clicks.
     clicks: Option<u32>,
+    reel: Reel,
     /// How often the picture of this song has not come.
     failed: usize,
     /// When the needle was last moved by hand, so the player's next word on it is heard at once.
@@ -1773,6 +1782,17 @@ struct App {
     /// The run before this one ended without a goodbye.
     broke: bool,
     update: Option<String>,
+}
+
+/// The video on the sleeve.
+#[derive(Default)]
+struct Reel {
+    /// Where it is, what it was last asked to do, and whether it can be seen.
+    on: Option<(IDCompositionVisual, [String; 2], bool)>,
+    /// Videos that YouTube wouldn't play here. An empty one stands for all, where there is nothing to play them with.
+    no: Vec<String>,
+    /// The port for the browser is taken.
+    deaf: bool,
 }
 
 impl App {
@@ -1890,6 +1910,10 @@ impl App {
         }
         self.words();
         self.weather();
+        if row == FILM {
+            self.reel.no.clear(); // another try for everything
+        }
+        self.film();
         if row == DIARY && self.tour.is_none() {
             self.hear();
             if self.page == Page::Diary || value == 0 && self.mine.kept() {
@@ -1921,6 +1945,82 @@ impl App {
     fn weather(&mut self) {
         let playing = self.tour.is_none() && self.deck.track.playing;
         self.snow.follow(&self.screen, self.deck.set[SNOW] == 1, playing);
+    }
+
+    /// Brings the video on the sleeve in line with everything else.
+    fn film(&mut self) {
+        if self.deck.set[FILM] == 1 {
+            let r = LINK.open(|| post(MSG_FILM, 0, 0));
+            if let Err(e) = &r && !self.reel.deaf {
+                log(&format!("can't hear the browser: {e}"));
+            }
+            self.reel.deaf = r.is_err();
+        } else {
+            LINK.close();
+        }
+        let no = &self.reel.no;
+        let tab = LINK.tab().filter(|t| t.film && t.playing && self.tour.is_none() && self.deck.film() && !self.screen.still && !no.contains(&t.id) && !no.contains(&String::new()) && tube::same_song(t, &self.deck.track.title));
+        let place = tab.and_then(|t| {
+            // in the window if it is open and shows the sleeve, and never twice
+            let free = |d: &&Display| if d.stage { SHOWN.with_borrow(|s| tube::clear(&s.items)) } else { self.deck.set[SNOW] == 0 };
+            let d = self.screen.seen().into_iter().map(|n| &self.screen.displays[n]).find(free)?;
+            let ([x, y, w, h], on) = tube::sleeve(d.at);
+            (w.min(h) >= tube::LEAST).then(|| (d.film.clone(), [x, y, w, h], [tube::place(on), t.script()]))
+        });
+        match place {
+            Some((v, at, scripts)) => {
+                if self.reel.on.as_ref().is_some_and(|o| o.0 == v && o.1 == scripts) {
+                    return;
+                }
+                let shown = self.reel.on.take_if(|o| o.0 == v).is_some_and(|o| o.2);
+                self.dark();
+                unsafe {
+                    _ = v.SetOffsetX2(at[0] as f32);
+                    _ = v.SetOffsetY2(at[1] as f32);
+                    if !shown {
+                        _ = self.screen.fade(0.0, 0.0, 1.0).and_then(|f| v.SetEffect(&f));
+                    }
+                    _ = self.screen.comp.Commit();
+                }
+                film::ask(film::Want::new(&v, (at[2], at[3]), scripts.clone()), || post(MSG_FILM, 0, 0));
+                self.reel.on = Some((v, scripts, shown));
+            }
+            None if self.reel.on.is_some() => {
+                self.dark();
+                film::ask(None, || {});
+            }
+            None => {}
+        }
+    }
+
+    /// The cover comes back.
+    fn dark(&mut self) {
+        if let Some((v, _, true)) = self.reel.on.take() {
+            unsafe {
+                _ = self.screen.fade(1.0, 0.0, 0.4).and_then(|f| v.SetEffect(&f));
+                _ = self.screen.comp.Commit();
+            }
+        }
+    }
+
+    /// What the player on the sleeve has said since.
+    fn hear_film(&mut self) {
+        for said in film::SAID.lock().unwrap().drain(..) {
+            match (said.split_once(' ').unwrap_or((&said, "")), &mut self.reel.on) {
+                (("ready", _), Some((v, _, shown @ false))) => unsafe {
+                    *shown = true;
+                    _ = self.screen.fade(0.0, 1.0, 0.5).and_then(|f| v.SetEffect(&f));
+                    _ = self.screen.comp.Commit();
+                },
+                (("error", said), _) => {
+                    let (id, why) = said.split_once(' ').unwrap_or((said, ""));
+                    log(&format!("YouTube won't play this video here: {why}"));
+                    self.reel.no.push(id.into());
+                }
+                (("gone", _), _) => self.reel.no.push(String::new()),
+                _ => {}
+            }
+        }
     }
 
     fn words(&mut self) {
@@ -1981,10 +2081,11 @@ impl App {
 
     fn windows_moved(&mut self) {
         self.screen.surface();
-        let covered = self.screen.covered();
+        let covered = self.screen.seen().is_empty();
         self.deck.cover(covered, clock(), &mut self.screen);
         self.words();
         self.weather();
+        self.film();
         // Watch the mouse while there is a room on the desktop. Waiting for the desktop to get the focus is too late:
         // the click that gives it the focus is the click on the record. Nor does Windows tell when a maximised window
         // becomes small again. Only games and films, which fill the screen, are left in peace.
@@ -2021,6 +2122,7 @@ impl App {
         self.show();
         self.words();
         self.weather();
+        self.film();
         let spotify = || self.media.as_ref()?.session.as_ref()?.SourceAppUserModelId().ok().filter(|i| i.to_string_lossy().contains("Spotify"));
         if id != old && id != 0 && spotify().is_some() {
             sharpen(id, title);
@@ -2046,8 +2148,8 @@ impl App {
     fn click(&mut self, p: POINT) {
         let under = unsafe { WindowFromPoint(p) };
         let inside = |d: &&Display| if d.window == under { true } else { !d.stage && class_of(under) != "TonearmRoom" && unsafe { PtInRect(&d.area, p).as_bool() } };
-        let Some(d) = self.screen.displays.iter().find(inside).filter(|d| d.stage || !on_icon(p)).map(|d| (d.place(), if d.stage { &WHOLE } else { &self.deck.set })) else { return };
-        let (d, set) = d;
+        let Some(d) = self.screen.displays.iter().find(inside).filter(|d| d.stage || !on_icon(p)).map(|d| (d.place(), if d.stage { &WHOLE } else { &self.deck.set }, d.film.clone())) else { return };
+        let (d, set, on) = d;
         let (k, x, y) = fit((d.right - d.left) as f64, (d.bottom - d.top) as f64, set);
         let (x, y) = (((p.x - d.left) as f64 - x) / k, ((p.y - d.top) as f64 - y) / k);
         if let Some(tour) = &mut self.tour {
@@ -2055,6 +2157,9 @@ impl App {
                 tour.touch(t, &mut self.deck, clock(), &mut self.screen);
             }
         } else if let Some(t) = self.deck.aim(x, y) {
+            if t == Touch::Next && self.reel.on.as_ref().is_some_and(|o| o.2 && on == o.0) {
+                return LINK.order("show"); // a click on a video goes to its page
+            }
             self.act(t);
         }
     }
@@ -2089,6 +2194,14 @@ impl App {
                 });
             }
             DASHBOARD_PAGE => Native.browse(DASHBOARD),
+            EXTENSION => {
+                let dir = Mine::folder().join(tube::EXTENSION);
+                match tube::unpack(&dir) {
+                    Ok(()) => Native.browse(&dir.to_string_lossy()),
+                    Err(e) => log(&format!("no extension: {e}")),
+                }
+                Native.browse(tube::GUIDE);
+            }
             RESET => {
                 self.deck.set = load(|_| None);
                 self.off.clear();
@@ -2380,6 +2493,16 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             });
             LRESULT(0)
         }
+        MSG_FILM => {
+            with(m, |a| {
+                a.hear_film();
+                a.film();
+                if a.page == Page::Settings {
+                    a.show(); // it says whether there is a browser
+                }
+            });
+            LRESULT(0)
+        }
         MSG_FACE => {
             with(m, |a| a.screen.dress());
             LRESULT(0)
@@ -2599,7 +2722,7 @@ fn start() -> Result<()> {
         let off: Vec<String> = read(KEY, w!("DisplaysOff")).unwrap_or_default().split('|').filter(|s| !s.is_empty()).map(Into::into).collect();
         let screen = Screen::new(&off, &WHOLE, false, HWND::default())?;
         let media = Media::new().inspect_err(|e| log(&format!("no media controls: {:#x}", e.code().0))).ok();
-        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, snow: Default::default(), media, off, clicks: None, sought: None, failed: 0, page: Page::Now, tour: None, signing: false, broke, update: None };
+        let mut app = App { deck: Deck::new(set), mine: Mine::open(Mine::folder()), screen, snow: Default::default(), media, off, clicks: None, reel: Reel::default(), sought: None, failed: 0, page: Page::Now, tour: None, signing: false, broke, update: None };
         tray(NIM_ADD, "");
         if read(KEY, &HSTRING::from(TOURED)).is_none() {
             app.begin_tour(); // before there is a window, so that it is the first thing in it

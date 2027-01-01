@@ -41,6 +41,9 @@ windows = { version = "0.101", features = [
 ] }
 windows-core = "0.101"
 windows-numerics = "*"
+# the system's own browser, for YouTube's player; it is built for this older `windows`
+webview2-com = "0.39"
+windows62 = { package = "windows", version = "0.62", features = ["Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.101", features = ["Media_Control", "Media_Playback", "Storage_Streams"] }
 
@@ -52,4 +55,5 @@ objc2-quartz-core = "0.3"
 objc2-core-graphics = "0.3"
 objc2-core-foundation = "0.3"
 objc2-io-surface = "0.3"
+objc2-web-kit = "0.3"
 block2 = "0.6"

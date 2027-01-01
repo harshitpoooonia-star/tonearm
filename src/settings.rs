@@ -48,6 +48,8 @@ pub const ORDER: usize = 17;
 pub const PLACES: [usize; 3] = [18, 19, 20];
 /// How the sleeve of a mixtape is painted. `tape` has the options.
 pub const DESIGN: usize = 21;
+/// Music videos that play in the browser, on the sleeve. `tube` knows how.
+pub const FILM: usize = 22;
 /// The options of `LETTERING` that the drawing knows more about than a typeface.
 pub const HANDWRITTEN: u8 = 1;
 pub const NEON: u8 = 2;
@@ -58,7 +60,7 @@ pub const QUESTIONS: u8 = 2;
 
 pub type Values = [u8; ROWS.len()];
 
-pub const ROWS: [Row; 22] = [
+pub const ROWS: [Row; 23] = [
     Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "To find lyrics, sends title, artist and length of each track to lrclib.net, unless the player has them itself." },
@@ -82,6 +84,7 @@ pub const ROWS: [Row; 22] = [
     Row { key: "PlaceMiddle", label: "In front of the sleeve", options: THINGS, default: 0, note: "" },
     Row { key: "PlaceFront", label: "In front of the player", options: THINGS, default: 0, note: "" },
     Row { key: "Design", label: "Sleeve", options: &["Rings", "Brush", "Hills"], default: 0, note: "" },
+    Row { key: "Film", label: "Music videos on the sleeve", options: ON_OFF, default: 0, note: "When your browser plays a song on YouTube, its video plays here too, in YouTube's own player. The sound stays in the browser." },
 ];
 
 /// Saved once the introduction has been finished or skipped.
@@ -124,7 +127,7 @@ mod tests {
             "Lamp" => Some(0),
             _ => None,
         });
-        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(v, [0, 2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

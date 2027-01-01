@@ -30,4 +30,6 @@ pub mod spotify;
 pub mod tape;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tour;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tube;
 pub mod wear;

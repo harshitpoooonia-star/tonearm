@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Tonearm for YouTube",
+  "version": "1.0.0",
+  "description": "Tells Tonearm on this computer which music video YouTube plays, so it can play on the record sleeve. Nothing leaves your computer.",
+  "icons": { "128": "icon.png" },
+  "host_permissions": ["http://127.0.0.1/*"],
+  "content_scripts": [
+    { "matches": ["https://www.youtube.com/*", "https://music.youtube.com/*"], "js": ["page.js"], "world": "MAIN", "run_at": "document_start" },
+    { "matches": ["https://www.youtube.com/*", "https://music.youtube.com/*"], "js": ["link.js"], "run_at": "document_start" }
+  ],
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "content_security_policy": { "extension_pages": "script-src 'self'; connect-src http://127.0.0.1:47824" },
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": { "gecko": { "id": "tonearm@tonearm.desktop", "strict_min_version": "140.0", "data_collection_permissions": { "required": ["none"] } } }
+}
