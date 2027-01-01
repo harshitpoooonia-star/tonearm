@@ -48,6 +48,7 @@ const FRAMES: [Frame; SCENES] = [
     Frame { wood: [0.30, 0.13, 0.055], wall: 0.34, shadow: (6.0, -9.0) },
     Frame { wood: [0.55, 0.36, 0.20], wall: 0.55, shadow: (12.0, 10.0) },
     Frame { wood: [0.50, 0.30, 0.10], wall: 0.075, shadow: (4.0, -10.0) },
+    Frame { wood: [0.24, 0.11, 0.05], wall: 0.16, shadow: (6.0, -9.0) },
 ];
 
 /// The middle of the frame in the room, and the space there is for it: under the window's toolbar and above the lamp.

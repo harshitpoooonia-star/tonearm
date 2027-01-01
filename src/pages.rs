@@ -244,10 +244,10 @@ impl List {
         self.add(FLIP + row, Kind::Check, at, ROWS[row].label, f.set[row] as usize)
     }
     /// The options of a setting as pictures, so many in a row. `first` is where its pictures start in `CARDS`.
-    fn cards(&mut self, row: usize, first: usize, x: i32, y: i32, across: i32, f: &Facts) {
+    fn cards(&mut self, row: usize, first: usize, x: i32, y: i32, across: i32, (w, h): (i32, i32), f: &Facts) {
         for (i, name) in ROWS[row].options.iter().enumerate() {
             let n = i as i32;
-            self.add(choice(row, i), Kind::Card(first + i), [x + n % across * (CARD_AT.0 + 8), y + n / across * (CARD_AT.1 + 8), CARD_AT.0, CARD_AT.1], *name, (f.set[row] as usize == i) as usize);
+            self.add(choice(row, i), Kind::Card(first + i), [x + n % across * (w + 8), y + n / across * (h + 8), w, h], *name, (f.set[row] as usize == i) as usize);
         }
     }
     /// The panel on the right, for a page next to the room. Put its items in `PANEL_IN`.
@@ -385,7 +385,7 @@ fn tour(l: &mut List, step: usize, f: &Facts) {
             },
             if f.mac { "The button opens the player, then macOS asks. You can also do this later." } else { "No account is needed." },
         ),
-        5 => ("Pick a room", "Three scenes for the same turntable. You can change it any time.", ""),
+        5 => ("Pick a room", "Four scenes for the same turntable. You can change it any time.", ""),
         _ => (
             "Where Tonearm lives",
             if f.mac { "Tonearm is a window like this one. Close it and Tonearm stays in the menu bar." } else { "Tonearm is a window like this one. Close it and Tonearm stays by the clock." },
@@ -396,7 +396,7 @@ fn tour(l: &mut List, step: usize, f: &Facts) {
     let [x, y, w, h] = [24, 507, 700, 144];
     l.add(0, Kind::Panel, [x, y, w, h], "", 26);
     // how much of it the words take, the rest is for controls
-    let words = match step { 3 | 6 => 316, 4 if f.mac => 396, 5 => 216, _ => 656 };
+    let words = match step { 3 | 6 => 316, 4 if f.mac => 396, 5 => 172, _ => 656 };
     l.say(Kind::Title, [x + 22, y + 14, words, 28], title);
     l.say(Kind::Body, [x + 22, y + 46, words, if words > 600 { 54 } else if words == 316 { 54 } else { 90 }], body);
     let right = x + 22 + words + 24;
@@ -423,7 +423,7 @@ fn tour(l: &mut List, step: usize, f: &Facts) {
             }
             l.say(Kind::Small, [right, y + 98, 236, 32], hint);
         }
-        5 => l.cards(SCENE, 0, x + w - 18 - 3 * CARD_AT.0 - 16, y + 16, 3, f),
+        5 => l.cards(SCENE, 0, x + w - 18 - 4 * 112 - 24, y + 25, 4, (112, 94), f),
         6 => {
             l.add(LOGIN, Kind::Check, [right, y + 12, 316, 28], LOGIN_LABEL, (f.login)() as usize);
             l.say(Kind::Small, [right, y + 40, 256, 16], "It opens this window then, too.");
@@ -490,7 +490,7 @@ fn player(l: &mut List, f: &Facts, x: i32, p: Page) {
 fn rooms(l: &mut List, f: &Facts) {
     l.panel("Rooms");
     let [x, y, w, _] = PANEL_IN;
-    l.cards(SCENE, 0, x, y, 2, f);
+    l.cards(SCENE, 0, x, y, 2, CARD_AT, f);
     let mut c = Column { x, y: y + 2 * (CARD_AT.1 + 8) + 12, w };
     c.group(l, 1);
     c.flip(l, DESKTOP, f);
@@ -500,19 +500,21 @@ fn rooms(l: &mut List, f: &Facts) {
 }
 
 /// What each one does besides turning, in the order of the setting.
-const TOUCH: [&str; 6] = [
+const TOUCH: [&str; 8] = [
     "Click the record to play or pause. Click the needle's path to jump.",
     "Click the crank to wind it up or stop it. The needle's path works too.",
     "Click the motor beside it to start or stop the belt. The needle's path works too.",
     "Click a key, or the record. The arm slides: click its rail or the groove to jump.",
     "Click the square button to start or stop. Its row of lights counts through the song.",
     "Click the big knob to switch it on or off. The needle's path works too.",
+    "Click the glass, or its rail to jump. Title, artist and length go to lrclib.net for the words.",
+    "Click the brass key or the record. The needle's path works too.",
 ];
 
 fn players(l: &mut List, f: &Facts) {
     l.panel("Record Players");
     let [x, y, w, _] = PANEL_IN;
-    l.cards(PLAYER, SCENES, x, y, 2, f);
+    l.cards(PLAYER, SCENES, x, y, 2, CARD_AT, f);
     let rows = (MACHINES.len() as i32 + 1) / 2;
     l.say(Kind::Small, [x, y + rows * (CARD_AT.1 + 8) + 6, w, 32], TOUCH[f.set[PLAYER] as usize]);
 }
@@ -603,12 +605,15 @@ pub static CARDS: &[&[u8]] = &[
     include_bytes!("../assets/night/card.jpg"),
     include_bytes!("../assets/morning/card.jpg"),
     include_bytes!("../assets/bar/card.jpg"),
+    include_bytes!("../assets/cafe/card.jpg"),
     include_bytes!("../assets/night/classic.jpg"),
     include_bytes!("../assets/night/horn/card.jpg"),
     include_bytes!("../assets/night/glass/card.jpg"),
     include_bytes!("../assets/night/upright/card.jpg"),
     include_bytes!("../assets/night/club/card.jpg"),
     include_bytes!("../assets/night/suitcase/card.jpg"),
+    include_bytes!("../assets/night/speaker/card.jpg"),
+    include_bytes!("../assets/night/jukebox/card.jpg"),
 ];
 pub const CARD: (usize, usize) = (256, 160);
 const _: () = assert!(CARDS.len() == SCENES + MACHINES.len() && TOUCH.len() == MACHINES.len() && ROWS[PLAYER].options.len() == MACHINES.len());
@@ -645,6 +650,12 @@ mod tests {
         use crate::mine::*;
         let song = Track { title: "A song with quite a long name, live".into(), artist: "Somebody & Somebody Else".into(), album: "An album with a name that goes on and on".into(), ..Default::default() };
         let s = Duration::from_secs;
+        for player in 0..MACHINES.len() {
+            let mut set = load(|_| None);
+            set[PLAYER] = player as u8;
+            let mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
+            check(&format!("Players {player}"), page(Page::Players, &Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: None, now: s(0), today: 20_816 }));
+        }
         let mut mine = Mine::open(std::env::temp_dir().join("tonearm-nowhere"));
         let over = |mut side: Side| {
             side.over = Some(s(9000));

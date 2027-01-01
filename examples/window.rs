@@ -1,4 +1,4 @@
-//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|players|settings|things|album|mixtape|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [horn|glass|upright|club|suitcase] [solid] [edges] [notice] [silent]
+//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|players|settings|things|album|mixtape|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar|cafe] [horn|..|jukebox] [k=2] [horn|glass|upright|club|suitcase] [solid] [edges] [notice] [silent]
 #[path = "seed.rs"]
 mod seed;
 #[path = "tape.rs"]
@@ -64,9 +64,9 @@ fn main() {
         Art { size: im.width().min(im.height()) as usize, rgb: im.into_raw() }
     });
     let mut set = load(|_| None);
-    set[SCENE] = has("morning") as u8 + 2 * has("bar") as u8;
+    set[SCENE] = ["night", "morning", "bar", "cafe"].iter().position(|n| has(n)).unwrap_or(0) as u8;
     let num = |s: &str| a.iter().find_map(|x| x.strip_prefix(s)).map_or(0, |v| v.parse().unwrap());
-    set[PLAYER] = ["classic", "horn", "glass", "upright", "club", "suitcase"].iter().position(|n| has(n)).unwrap_or(0) as u8;
+    set[PLAYER] = ["classic", "horn", "glass", "upright", "club", "suitcase", "speaker", "jukebox"].iter().position(|n| has(n)).unwrap_or(0) as u8;
     let machine = &MACHINES[set[PLAYER] as usize];
     let look = Look { player: set[PLAYER] as usize, scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim="), deep: false, things: [num("left="), num("middle="), num("front=")] };
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));

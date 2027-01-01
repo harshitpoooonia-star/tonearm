@@ -139,11 +139,14 @@ pub fn fit(w: f64, h: f64, set: &Values) -> (f64, f64, f64) {
         return (s, (w - W as f64 * s) / 2.0, h - H as f64 * s);
     }
     // what to look at: everything, all but the lamp, or the sleeve and the turntable
-    let (near, x, y) = [(1.0, W as f64 / 2.0, H as f64 / 2.0), (1.286, 1180.0, 870.0), (1.5, 1020.0, 850.0)][if set[OWN] == 1 { 0 } else { set[FRAMING] as usize }];
+    let glass = MACHINES[set[PLAYER] as usize].glass; // wide, and no good without its right edge
+    let close = if glass { (1.4, 1088.0, 850.0) } else { (1.5, 1020.0, 850.0) };
+    let (near, x, y) = [(1.0, W as f64 / 2.0, H as f64 / 2.0), (1.286, 1180.0, 870.0), close][if set[OWN] == 1 { 0 } else { set[FRAMING] as usize }];
     // on a very wide display, never so near that the sleeve loses its top, or a tall player and the words beside it
     let (top, high) = if tall(&MACHINES[set[PLAYER] as usize]) { (0.0, 1180.0) } else { (320.0, 860.0) };
     let s = whole * f64::min(near, h / whole / high).max(1.0);
     let y = if near > 1.0 || top == 0.0 { y.min(top + h / s / 2.0) } else { y };
+    let x = if glass && near > 1.0 { x.max(2080.0 - w / s / 2.0) } else { x };
     (s, (w / 2.0 - x * s).clamp(w - W as f64 * s, 0.0), (h / 2.0 - y * s).clamp(h - H as f64 * s, 0.0))
 }
 
@@ -435,6 +438,7 @@ impl Deck {
             if self.drawn.as_ref().is_some_and(|d| d.0.player != want.0.player) {
                 // another machine starts from rest, and the words move to its clear piece of wall
                 (self.pose, self.sung) = (0, Default::default());
+                stage.lyric(None);
             }
             self.drawn = Some(want);
             self.arm_drawn = false;
@@ -903,6 +907,22 @@ mod tests {
         assert!(d.lookup().is_some(), "words without times cannot be followed, so look further");
         d.play(Track { words: "[00:01.00]from the player".into(), ..song(4) }, now, &mut s);
         assert!(d.lines.len() == 1 && d.lookup().is_none(), "the player's own words come first and nothing is sent");
+    }
+
+    #[test]
+    fn a_speaker_always_shows_words_or_the_title() {
+        let (mut d, mut s, mut now) = (Deck::new(SET), Fake::default(), Duration::ZERO);
+        d.set[PLAYER] = MACHINES.iter().position(|m| m.glass).unwrap() as u8;
+        d.play(song(1), now, &mut s);
+        let name = format!("{}|{}", song(1).title, song(1).artist);
+        assert_eq!(s.words.last(), Some(&name), "until the words are there");
+        let url = d.lookup().expect("it needs them, whatever the wall is set to");
+        d.answer(&url, r#"{"syncedLyrics":"[00:10.00]a\n[00:20.00]b\n[00:30.00]"}"#, now, &mut s);
+        run(&mut d, &mut s, &mut now, Duration::from_secs(209));
+        assert_eq!(s.words[s.words.len() - 3..], ["a|b", "b|", &name], "and again when nobody sings");
+        d.set[PLAYER] = 0;
+        d.refresh(now, &mut s);
+        assert_eq!(s.words.last().unwrap(), "-", "the wall keeps to its own setting");
     }
 
     #[test]

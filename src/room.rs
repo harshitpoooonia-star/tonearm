@@ -120,6 +120,7 @@ const LEVELS: [Levels; SCENES] = [
     Levels { lamp: [1.0, 0.42, 0.7], room: [0.9, 0.9, 1.15], cover: 1.0 },
     Levels { lamp: [0.8, 0.45, 0.6], room: [0.85, 0.55, 0.85], cover: 1.25 },
     Levels { lamp: [1.0, 0.6, 0.8], room: [1.0, 1.0, 1.4], cover: 1.0 },
+    Levels { lamp: [1.0, 0.5, 0.75], room: [1.0, 1.0, 1.3], cover: 1.1 },
 ];
 
 const LIGHTS_N: usize = 8;
@@ -479,6 +480,8 @@ fn before(sum: &[u16], look: Look) -> Vec<Vec<u16>> {
 /// there, for a room with another player. Returns their coverage. Around a thing only the change it makes counts, since
 /// its shadow may fall on the next one or on the pile.
 fn lay_things(sum: &mut [u16], look: Look, mix: &Mix, bare: &[Vec<u16>], deck: Option<&Layer>) -> Vec<([usize; 4], Vec<u8>)> {
+    // In the first deck's deep shadow a share of next to nothing is noise, which a desk that is lit there would show.
+    let least = if deck.is_some() { 64 } else { 0 };
     let put = |((place, thing), bare): ((usize, u8), &Vec<u16>)| {
         let crop = PLACE_CROPS[place];
         let [x0, y0, x1, _] = crop;
@@ -491,7 +494,7 @@ fn lay_things(sum: &mut [u16], look: Look, mix: &Mix, bare: &[Vec<u16>], deck: O
             let desk = deck.map_or(255, |deck| bare_desk(deck, at));
             for k in 0..3 {
                 let (new, old, c) = (s[k] as u32, b[k].max(1) as u32, *c as u32);
-                let around = (d[k] as u32 * new / old).min(65535);
+                let around = (d[k] as u64 * (new + least) as u64 / (old + least) as u64).min(65535) as u32;
                 let around = (around * desk + d[k] as u32 * (255 - desk)) / 255;
                 d[k] = ((around * (255 - c) + new * c) / 255) as u16;
             }
@@ -679,6 +682,8 @@ fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
 pub fn render_room(art: Option<&Art>, sharp: Option<&Art>, glow: Option<&Glow>, look: Look, pile: &[&Art], own: &Own) -> Room {
     let mix = mix(glow, look);
     let p = &MACHINES[look.player];
+    let things = look.things.iter().enumerate().filter(|t| *t.1 > 0).map(|(place, t)| &THINGS[look.scene][(*t as usize - 1) * PLACE_CROPS.len() + place]);
+    unpack(things.chain((!pile.is_empty()).then(|| &PILES[look.scene][pile.len() - 1])).chain(look.cutout.then(|| &p.masks[look.scene])));
     let lit = |p: &Machine| {
         let mut sum = vec![0u16; W * H * 3];
         unpack(p.lights[look.scene].iter().zip(&mix).filter(|(_, w)| w.iter().any(|v| *v > 0.0)).map(|l| l.0));

@@ -12,7 +12,7 @@ A turntable for whatever you play, lit by the album's cover. In its own window a
 |---|---|
 | ![The morning room, sunlight from a window on the wall](docs/morning.jpg) | ![The listening bar, a black turntable and bottles in front of a slatted wall](docs/bar.jpg) |
 
-![The six record players: classic, horn, glass, upright, club and suitcase](docs/players.jpg)
+![The eight players: classic, horn, glass, club, upright, suitcase, jukebox and lyric speaker](docs/players.jpg)
 
 ## Install
 
@@ -62,9 +62,10 @@ Both of these are off until you switch them on:
 ## What it does
 
 - **Light from the cover.** Its four quarters light the desk and its two main colours light the wall.
-- **Six record players:** the classic one, a gramophone with a horn and a crank, a glass one with a motor of its own, one that
-  stands upright, a DJ deck and a suitcase from the sixties. Each starts and stops in its own way, by the part made for it.
-- **Three rooms:** night, morning and a listening bar. On the desktop you can also keep
+- **Eight players:** the classic one, a gramophone with a horn and a crank, a glass one with a motor of its own, one that
+  stands upright, a DJ deck, a suitcase from the sixties, a jukebox with lit tubes, and a see-through speaker with the lyrics
+  inside its glass. Each starts and stops in its own way, by the part made for it.
+- **Four rooms:** night, morning, a listening bar and a tiled corner café. On the desktop you can also keep
   your own wallpaper behind the turntable.
 - **Snow**, if you like. It falls while music plays and settles on the taskbar, or around the Dock. Brush it away with the
   pointer. Off by default, because it keeps the screen moving.
