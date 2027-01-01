@@ -211,6 +211,8 @@ pub struct Facts<'a> {
     pub at: Duration,
     pub notice: Option<(String, &'static str)>,
     pub login: &'a dyn Fn() -> bool,
+    /// From the Microsoft Store, which brings new versions by itself.
+    pub store: bool,
     pub displays: &'a dyn Fn() -> Vec<(String, bool)>,
     /// Connected, and how the last try went.
     pub spotify: &'a dyn Fn() -> (bool, String),
@@ -553,9 +555,11 @@ fn settings(l: &mut List, f: &Facts) {
     let left = c.y;
     let mut c = Column { x: 560, y: 116, w: 436 };
     c.heading(l, "The app");
-    c.group(l, 2);
+    c.group(l, if f.store { 1 } else { 2 });
     l.add(LOGIN, Kind::Check, c.row(), LOGIN_LABEL, (f.login)() as usize);
-    c.flip(l, UPDATES, f);
+    if !f.store {
+        c.flip(l, UPDATES, f);
+    }
     c.y += 20;
     c.heading(l, "Spotify on other devices");
     let (connected, said) = (f.spotify)();
@@ -630,7 +634,7 @@ mod tests {
             for (track, n, connected, trust) in [(&quiet, 1, false, UNKNOWN), (&song, 6, true, ASKING), (&song, 2, false, REFUSED), (&quiet, 2, false, MISSING)] {
                 let displays = || (0..n).map(|i| (format!("Display {} (2560×1440)", i + 1), true)).collect();
                 for refused in [false, true] {
-                    let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2], mine: &mine, side: None, now: Duration::ZERO, today: 20_815 };
+                    let f = Facts { mac, set: &load(|_| None), track, at: Duration::from_secs(67), notice: notice(refused, true, None, false), login: &|| false, store: false, displays: &displays, spotify: &|| (connected, WAITING.into()), trust: [trust; 2], mine: &mine, side: None, now: Duration::ZERO, today: 20_815 };
                     for p in (0..STEPS).map(Page::Tour).chain([Page::Now, Page::Rooms, Page::Players, Page::Settings]) {
                         check(&format!("{p:?} mac {mac}"), page(p, &f));
                     }
@@ -665,12 +669,12 @@ mod tests {
                     (set[WALL], set[DIARY]) = (on, on.min(1));
                     for book in 0..4 {
                         (set[BOOK], set[ORDER]) = (book, on);
-                        let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: None, now: s(0), today: 20_816 };
+                        let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, store: false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: None, now: s(0), today: 20_816 };
                         check(&format!("Diary {book} sorted {on} plays {n}"), page(Page::Diary, &f));
                     }
                     for side in &sides {
                         for now in [s(60), s(1319), s(9000)] {
-                            let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: side.as_ref(), now, today: 20_816 };
+                            let f = Facts { mac: false, set: &set, track: &song, at: s(0), notice: None, login: &|| false, store: false, displays: &Vec::new, spotify: &|| (false, String::new()), trust: [UNKNOWN; 2], mine: &mine, side: side.as_ref(), now, today: 20_816 };
                             [Page::Listen, Page::Things, Page::Tape, Page::Sleeve, Page::Diary].into_iter().for_each(|p| check(&format!("{p:?} wall {on} plays {n}"), page(p, &f)));
                         }
                     }

@@ -145,7 +145,7 @@ fn main() {
     let items = page(p, &Facts {
         mac: has("mac"), set: &set, track: &track, at: std::time::Duration::from_secs(91),
         notice: has("notice").then(|| ("Press play in Spotify, Apple Music or any other player.".into(), "Open Spotify")),
-        login: &|| false, displays: &|| vec![("Display 1 (2560×1440)".into(), true), ("Display 2 (1920×1080)".into(), false)],
+        login: &|| false, store: false, displays: &|| vec![("Display 1 (2560×1440)".into(), true), ("Display 2 (1920×1080)".into(), false)],
         spotify: &|| (false, String::new()), trust: [ALLOWED, UNKNOWN],
         mine: &mine, side: side.as_ref(), now: minute(8), today: 20_815,
     });

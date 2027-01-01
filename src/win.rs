@@ -4,9 +4,10 @@ use crate::letters;
 use tonearm::{apple, deck::*, face::*, glass::*, light::Art, log::log, lyrics::{FACES, typeface}, mine::*, pages::*, photo::{AGAIN, Photo, kept}, room::*, scene::*, settings::*, spotify::*, tape::{SHEET, Tape}, tour::Tour};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use windows::ApplicationModel::{StartupTask, StartupTaskState};
 use windows::Foundation::{PropertyType, PropertyValue, TypedEventHandler, Uri};
 use windows::Graphics::Imaging::*;
 use windows::Media::Control::*;
@@ -1189,11 +1190,54 @@ fn write(key: PCWSTR, name: impl Param<PCWSTR>, value: &str) {
     unsafe { _ = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2) };
 }
 
+/// The family name of the package Tonearm runs from, when it came from the Microsoft Store.
+fn package() -> Option<&'static str> {
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentPackageFamilyName(n: *mut u32, name: *mut u16) -> u32);
+    static FAMILY: OnceLock<Option<String>> = OnceLock::new();
+    FAMILY.get_or_init(|| {
+        let mut b = [0u16; 65]; // the longest there is, and its end
+        let mut n = b.len() as u32;
+        (unsafe { GetCurrentPackageFamilyName(&mut n, b.as_mut_ptr()) } == 0).then(|| String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)]))
+    }).as_deref()
+}
+
+/// Where the log really is. New files of a Store app go to a folder of its own, which other programs, like Explorer, only find there.
+fn log_folder() -> std::path::PathBuf {
+    let usual = tonearm::log::path().with_file_name("");
+    let own = package().map(|p| usual.with_file_name("").join("Packages").join(p).join("LocalCache\\Local\\Tonearm"));
+    own.filter(|d| d.join("log.txt").exists()).unwrap_or(usual)
+}
+
+/// What a Store app has in place of the registry's list of programs to start. packaging/store.xml declares it, switched off.
+fn startup() -> Result<StartupTask> {
+    StartupTask::GetAsync(h!("Tonearm"))?.join()
+}
+
 fn at_login() -> bool {
+    if package().is_some() {
+        return startup().and_then(|t| t.State()).is_ok_and(|s| s == StartupTaskState::Enabled || s == StartupTaskState::EnabledByPolicy);
+    }
     read(RUN, w!("Tonearm")).is_some()
 }
 
 fn set_at_login(on: bool) {
+    if package().is_some() {
+        let set = || -> Result<()> {
+            let t = startup()?;
+            if !on {
+                return t.Disable();
+            }
+            // Once it was switched off in Windows' settings, it can only be switched on again there.
+            if t.RequestEnableAsync()?.join()? == StartupTaskState::DisabledByUser {
+                Native.browse("ms-settings:startupapps");
+            }
+            Ok(())
+        };
+        if let Err(e) = set() {
+            log(&format!("could not change the start at login: {:#x}", e.code().0));
+        }
+        return;
+    }
     match std::env::current_exe() {
         Ok(p) if on => write(RUN, w!("Tonearm"), &format!("\"{}\"", p.display())),
         _ => unsafe { _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Tonearm")) },
@@ -1811,6 +1855,7 @@ impl App {
             at: self.deck.at(clock()),
             notice: notice(false, self.broke, self.update.as_deref(), t.title.is_empty()),
             login: &at_login,
+            store: package().is_some(),
             displays: &displays,
             spotify: &|| (SPOTIFY.connected(), if self.signing { WAITING.into() } else { SPOTIFY.status() }),
             trust: [UNKNOWN; 2],
@@ -2072,7 +2117,7 @@ impl App {
                 set_at_login(!at_login());
                 self.show();
             }
-            LOGS => Native.browse(&tonearm::log::path().with_file_name("").to_string_lossy()),
+            LOGS => Native.browse(&log_folder().to_string_lossy()),
             CONNECT => {
                 let client = control_of(CLIENT).map(text_of).unwrap_or_default();
                 self.signing = true;
@@ -2581,7 +2626,7 @@ fn start() -> Result<()> {
         }
         watch();
         let broke = tonearm::log::broke();
-        log(&format!("Tonearm {} starts, {} displays, Windows {}", env!("CARGO_PKG_VERSION"), monitors().len(), read_machine(w!("CurrentBuildNumber"))));
+        log(&format!("Tonearm {} starts{}, {} displays, Windows {}", env!("CARGO_PKG_VERSION"), if package().is_some() { " from the Store" } else { "" }, monitors().len(), read_machine(w!("CurrentBuildNumber"))));
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         for (name, f) in [(w!("Tonearm"), on_message as unsafe extern "system" fn(_, _, _, _) -> _), (w!("TonearmRoom"), on_room), (w!("TonearmWindow"), on_window), (w!("TonearmSnow"), on_snow)] {
@@ -2606,11 +2651,11 @@ fn start() -> Result<()> {
         }
         app.open()?; // however Tonearm was started, at login too
         app.media_changed();
-        if at_login() {
+        if package().is_none() && at_login() {
             set_at_login(true); // the program may have moved since
         }
         app.save();
-        if app.deck.set[UPDATES] == 1 {
+        if package().is_none() && app.deck.set[UPDATES] == 1 {
             std::thread::spawn(|| {
                 if let Some(v) = newer(&Native.http("GET", LATEST, None, "").1) {
                     *UPDATE.lock().unwrap() = Some(v);

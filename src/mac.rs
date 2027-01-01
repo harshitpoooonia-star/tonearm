@@ -1073,6 +1073,7 @@ impl Controller {
                 at: a.deck.at(clock()),
                 notice: a.notice(),
                 login: &at_login,
+                store: false,
                 displays: &displays,
                 spotify: &|| (SPOTIFY.connected(), if a.signing { WAITING.into() } else { SPOTIFY.status() }),
                 trust: [Player::Spotify, Player::Music].map(|p| p.trust().load(Relaxed)),
