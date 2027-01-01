@@ -103,6 +103,8 @@ Both of these are off until you switch them on:
 
 ## Privacy
 
+In short, and in full in the [privacy policy](PRIVACY.md).
+
 No account needed and no telemetry. Sleeve notes, chalk marks, mixtapes, your words and the diary stay in a few files on your computer
 (`%LOCALAPPDATA%\Tonearm` or `~/Library/Application Support/Tonearm`). The diary is off until you switch it on, nothing you
 play is written down while it is off, and switching it off offers to delete what it has. The diary also keeps small copies
@@ -184,6 +186,7 @@ a real Mac or PC yet.
 | `src/win.rs`, `src/mac.rs` | The two native apps; `win_snow.rs` and `mac_snow.rs` belong to them |
 | `src/log.rs` | The log file |
 | `packaging/` | Installers, and the checks CI runs on real desktops |
+| `packaging/store.ps1`, `packaging/store.xml` | The package for the Microsoft Store, which signs it; `store-check.ps1` installs and uses it on Windows |
 | `preview/` | The same core compiled for the browser |
 
 ### Build

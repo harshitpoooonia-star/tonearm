@@ -44,6 +44,12 @@ jobs:
         if: ${{ !cancelled() }}
       - run: packaging\click.ps1
         if: ${{ !cancelled() }}
+      - run: packaging\store.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\store-check.ps1
+        if: ${{ !cancelled() }}
+      - run: packaging\store-certify.ps1
+        if: ${{ !cancelled() && matrix.os == 'windows-2025' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Tonearm-${{ matrix.os }}", path: dist }

@@ -1,4 +1,4 @@
-//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|players|settings|things|album|mixtape|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [horn|glass|upright|club|suitcase] [solid] [edges] [notice] [silent]
+//! Draws the app's window as Windows would, to look at a page without one: window COVER OUT.png [now|rooms|players|settings|things|album|mixtape|listen|side|over|evening|sleeve|diary|crate|year|letter|nodiary|tour0..6] [mac] [morning|bar] [k=2] [pile=COVER] [horn|glass|upright|club|suitcase] [solid] [edges] [notice] [silent]
 #[path = "seed.rs"]
 mod seed;
 #[path = "tape.rs"]
@@ -69,14 +69,29 @@ fn main() {
     set[PLAYER] = ["classic", "horn", "glass", "upright", "club", "suitcase"].iter().position(|n| has(n)).unwrap_or(0) as u8;
     let machine = &MACHINES[set[PLAYER] as usize];
     let look = Look { player: set[PLAYER] as usize, scene: set[SCENE] as usize, lamp: true, glow: 2, playing: true, cutout: false, day: num("day="), dim: num("dim="), deep: false, things: [num("left="), num("middle="), num("front=")] };
+    let under = a.iter().find_map(|x| x.strip_prefix("pile=")).map(|f| {
+        let im = image::open(f).unwrap().to_rgb8();
+        Art { size: im.width().min(im.height()) as usize, rgb: im.into_raw() }
+    });
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
-    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[&art], &Own::default());
+    let r = render_room(Some(&art), worn.as_ref(), Some(&glow(&art)), look, &[under.as_ref().unwrap_or(&art)], &Own::default());
     let arm = render_arm(machine.pose_at(0.3), &r.mix, look, &Chalk::default());
     let mut room = r.back;
     let behind = glass::Backdrop::new(&room);
-    for (i, p) in arm.bgra.as_chunks::<4>().0.iter().enumerate() {
-        let at = ((machine.crop[1] + i / arm.w) * W + machine.crop[0] + i % arm.w) * 4;
-        room.bgra[at..][..4].iter_mut().zip(p).for_each(|(d, s)| *d = (*s as u32 + *d as u32 * (255 - p[3] as u32) / 255).min(255) as u8);
+    let mut over = |x: usize, y: usize, p: &[u8; 4]| room.bgra[(y * W + x) * 4..][..4].iter_mut().zip(p).for_each(|(d, s)| *d = (*s as u32 + *d as u32 * (255 - p[3] as u32) / 255).min(255) as u8);
+    let from = invert(&square_to_quad(&machine.label));
+    for (x, y) in (0..W * H).map(|i| (i % W, i / W)).filter(|&(x, y)| inside(&machine.label, x as f64, y as f64)) {
+        // the mean of 16 places in the pixel, as the label is larger than its place
+        let mut sum = [0u32; 4];
+        for s in 0..16 {
+            let (u, v) = project(&from, x as f64 + (s % 4) as f64 / 4.0, y as f64 + (s / 4) as f64 / 4.0);
+            let at = |t: f64| ((t * LABEL_SIZE as f64).max(0.0) as usize).min(LABEL_SIZE - 1);
+            (0..4).for_each(|c| sum[c] += r.label.bgra[(at(v) * LABEL_SIZE + at(u)) * 4 + c] as u32);
+        }
+        over(x, y, &sum.map(|c| (c / 16) as u8));
+    }
+    for (pic, [x, y]) in [(&r.spindle, [machine.spindle[0], machine.spindle[1]]), (&arm, [machine.crop[0], machine.crop[1]])] {
+        pic.bgra.as_chunks::<4>().0.iter().enumerate().for_each(|(i, p)| over(x + i % pic.w, y + i / pic.w, p));
     }
     let (w, h) = ((SIZE.0 as f64 * k) as usize, (SIZE.1 as f64 * k) as usize);
     let mut out = vec![255u8; w * h * 4];
@@ -88,7 +103,7 @@ fn main() {
         let (tx, ty) = (fx.max(0.0).fract(), fy.max(0.0).fract());
         (0..3).for_each(|c| o[c] = ((p(x0, y0, c) * (1.0 - tx) + p(x0 + 1, y0, c) * tx) * (1.0 - ty) + (p(x0, y0 + 1, c) * (1.0 - tx) + p(x0 + 1, y0 + 1, c) * tx) * ty) as u8);
     }
-    let track = if has("silent") { Track::default() } else { Track { title: "Harvest Moon".into(), artist: "Neil Young".into(), album: "Harvest Moon".into(), playing: true, art: Some((*art).clone()), length: std::time::Duration::from_secs(303), ..Default::default() } };
+    let track = if has("silent") { Track::default() } else { Track { title: "Evening Sun".into(), artist: "The Harbour Four".into(), album: "Evening Sun".into(), playing: true, art: Some((*art).clone()), length: std::time::Duration::from_secs(303), ..Default::default() } };
     let name = a.get(2).map_or("now", |s| s.as_str());
     let p = match name {
         "rooms" => Page::Rooms,
@@ -145,7 +160,7 @@ fn main() {
     let items = page(p, &Facts {
         mac: has("mac"), set: &set, track: &track, at: std::time::Duration::from_secs(91),
         notice: has("notice").then(|| ("Press play in Spotify, Apple Music or any other player.".into(), "Open Spotify")),
-        login: &|| false, displays: &|| vec![("Display 1 (2560×1440)".into(), true), ("Display 2 (1920×1080)".into(), false)],
+        login: &|| false, store: false, displays: &|| vec![("Display 1 (2560×1440)".into(), true), ("Display 2 (1920×1080)".into(), false)],
         spotify: &|| (false, String::new()), trust: [ALLOWED, UNKNOWN],
         mine: &mine, side: side.as_ref(), now: minute(8), today: 20_815,
     });
