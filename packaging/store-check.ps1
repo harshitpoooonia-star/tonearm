@@ -9,8 +9,8 @@ $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\sign
 function Note($what) { "$what" | Tee-Object dist\checks.txt -Append | Out-Host }
 
 $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Tonearm Test' -KeyUsage DigitalSignature -FriendlyName 'Tonearm Test' -CertStoreLocation Cert:\CurrentUser\My -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
-Export-Certificate $cert -FilePath dist\test.cer | Out-Null
-Import-Certificate dist\test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+Export-Certificate -Cert $cert -FilePath dist\test.cer | Out-Null
+Import-Certificate -FilePath dist\test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 Copy-Item dist\Tonearm-Store.msix dist\test-signed.msix
 & $kit sign /fd SHA256 /sha1 $cert.Thumbprint dist\test-signed.msix | Out-Host; if ($LASTEXITCODE) { throw 'signing for the test failed' }
 

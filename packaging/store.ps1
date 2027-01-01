@@ -27,7 +27,8 @@ function Logo($file, $size) {
   $i.Save("$box\Assets\$file.png", [Drawing.Imaging.ImageFormat]::Png); $i.Dispose()
 }
 foreach ($s in 100, 125, 150, 200, 400) {
-  Logo "StoreLogo.scale-$s" ([int](50 * $s / 100)); Logo "Square44x44Logo.scale-$s" ([int](44 * $s / 100)); Logo "Square150x150Logo.scale-$s" ([int](150 * $s / 100))
+  Logo "StoreLogo.scale-$s" ([int](50 * $s / 100)); Logo "Square44x44Logo.scale-$s" ([int](44 * $s / 100))
+  if ($s -lt 400) { Logo "Square150x150Logo.scale-$s" ([int](150 * $s / 100)) } # at 400 the file is over the 200 KB that are allowed
 }
 # unplated, or the taskbar would put the icon on a coloured square
 foreach ($s in 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256) { foreach ($k in '', '_altform-unplated', '_altform-lightunplated') { Logo "Square44x44Logo.targetsize-$s$k" $s } }
