@@ -59,7 +59,7 @@ pub const QUESTIONS: u8 = 2;
 pub type Values = [u8; ROWS.len()];
 
 pub const ROWS: [Row; 22] = [
-    Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar"], default: 0, note: "" },
+    Row { key: "Scene", label: "Room", options: &["Night", "Morning", "Listening bar", "Corner café"], default: 0, note: "" },
     Row { key: "AlbumLight", label: "Light from the cover", options: &["Off", "Soft", "Natural", "Vivid"], default: 2, note: "" },
     Row { key: "Lyrics", label: "Lyrics on the wall", options: &["Off", "One line", "Two lines"], default: 0, note: "To find lyrics, sends title, artist and length of each track to lrclib.net, unless the player has them itself." },
     Row { key: "Lamp", label: "Lamp", options: ON_OFF, default: 1, note: "" },
@@ -71,7 +71,7 @@ pub const ROWS: [Row; 22] = [
     Row { key: "DayLight", label: "The room follows my day", options: ON_OFF, default: 0, note: "Morning light in the morning, dusk at dusk, by your computer's clock." },
     Row { key: "Wall", label: "Words on the wall", options: &["Empty", "My words", "A question"], default: 0, note: "Lyrics come first. Each song has its question." },
     Row { key: "Diary", label: "Keep a listening diary", options: ON_OFF, default: 0, note: "Writes down what you play and when, on this computer only. While it's off, nothing is written down." },
-    Row { key: "Player", label: "Record player", options: &["Classic", "Horn", "Glass", "Upright", "Club", "Suitcase"], default: 0, note: "" },
+    Row { key: "Player", label: "Record player", options: &["Classic", "Horn", "Glass", "Upright", "Club", "Suitcase", "Lyric speaker", "Jukebox"], default: 0, note: "" },
     Row { key: "Lettering", label: "Lettering on the wall", options: &["Clean", "Chalk", "Neon", "Print"], default: 0, note: "" },
     Row { key: "Framing", label: "View of the room", options: &["Whole room", "Closer", "Close-up"], default: 0, note: "" },
     Row { key: "Size", label: "Size on the desktop", options: &["Full", "Medium", "Small"], default: 0, note: "" },

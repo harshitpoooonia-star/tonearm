@@ -6,9 +6,9 @@ python room.py SCENE OUT WIDTH SPP again X0 Y0 X1 Y1   -> again-X0-Y0-X1-Y1.exr,
 python room.py SCENE OUT WIDTH SPP pile A B  -> pileNN.exr with NN+1 sleeves on the desk (cropped)
 python room.py SCENE OUT WIDTH SPP thing A B -> thingNN.exr, a thing of the user's at a spot: 3 * its number + the spot (cropped)
 python room.py SCENE OUT WIDTH SPP only A B  -> onlyNN.exr, the shape of the arm in poses A..B-1, the same in every room (cropped)
-SCENE is night, morning or bar. With another player, as in night+horn, arm and base are of the room with that one.
+SCENE is night, morning, bar or cafe. With another player, as in night+horn, arm and base are of the room with that one.
 """
-import bpy, sys, json, math, os
+import bpy, sys, json, math, os, numpy as np
 from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import things
@@ -20,7 +20,7 @@ import players
 
 (SCENE, _, PLAYER), OUT, W, SPP = sys.argv[1].partition("+"), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 PART, SPAN = (sys.argv[5], range(int(sys.argv[6]), int(sys.argv[7]))) if len(sys.argv) > 5 else ("base", None)
-MORNING, BAR = SCENE == "morning", SCENE == "bar"
+MORNING, BAR, CAFE = (SCENE == n for n in ("morning", "bar", "cafe"))
 H = W * 10 // 16
 os.makedirs(OUT, exist_ok=True)
 
@@ -88,6 +88,33 @@ def plaster(color):
     link(tc.outputs["Object"], no.inputs["Vector"])
     bump = n("ShaderNodeBump", Strength=.22, Distance=.006)
     link(no.outputs[0], bump.inputs["Height"]); link(bump.outputs[0], b.inputs["Normal"])
+    return m
+
+
+def marble():
+    """Pale, with veins where two warped layers of noise cross their middle."""
+    m = mat("marble", rough=.16, coat=.5)
+    t, n, b, link = nodes(m)
+    tc = n("ShaderNodeTexCoord"); mp = n("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (1., 1.5, 1.); mp.inputs["Rotation"].default_value = (0, 0, .62)
+    link(tc.outputs["Object"], mp.inputs["Vector"])
+    shade = []
+    for scale, warp, wide, deep in ((1.5, 1.6, .030, .62), (3.9, 2.2, .014, .30), (.9, .5, .30, .16)):
+        no = n("ShaderNodeTexNoise", Scale=scale, Detail=9, Roughness=.56, Distortion=warp); link(mp.outputs[0], no.inputs["Vector"])
+        off = n("ShaderNodeMath"); off.operation = "SUBTRACT"; off.inputs[1].default_value = .5; link(no.outputs[0], off.inputs[0])
+        ab = n("ShaderNodeMath"); ab.operation = "ABSOLUTE"; link(off.outputs[0], ab.inputs[0])
+        ra = n("ShaderNodeMapRange"); ra.interpolation_type = "SMOOTHSTEP"
+        for k, v in zip((1, 2, 3, 4), (0, wide, 1 - deep, 1)): ra.inputs[k].default_value = v
+        link(ab.outputs[0], ra.inputs[0]); shade.append(ra)
+    # a vein comes and goes
+    gate = n("ShaderNodeTexNoise", Scale=1.1, Detail=2); link(mp.outputs[0], gate.inputs["Vector"])
+    fade = n("ShaderNodeMapRange"); link(gate.outputs[0], fade.inputs[0]); fade.inputs[1].default_value, fade.inputs[2].default_value = .40, .60
+    both = n("ShaderNodeMath"); both.operation = "MULTIPLY"; link(shade[0].outputs[0], both.inputs[0]); link(shade[1].outputs[0], both.inputs[1])
+    come = n("ShaderNodeMix"); come.data_type = "FLOAT"; link(fade.outputs[0], come.inputs[0]); come.inputs[2].default_value = 1; link(both.outputs[0], come.inputs[3])
+    last = n("ShaderNodeMath"); last.operation = "MULTIPLY"; link(come.outputs[0], last.inputs[0]); link(shade[2].outputs[0], last.inputs[1])
+    r = n("ShaderNodeValToRGB"); e = r.color_ramp.elements
+    e[0].position, e[0].color = .30, (.17, .165, .16, 1); e[1].position, e[1].color = 1, (.66, .63, .58, 1)
+    x = e.new(.72); x.color = (.47, .44, .40, 1)
+    link(last.outputs[0], r.inputs[0]); link(r.outputs[0], b.inputs["Base Color"])
     return m
 
 
@@ -194,6 +221,8 @@ if MORNING:
     walnut = wood("oak", (.36, .215, .11), (.66, .47, .29), 2.6, rough=.55, coat=.05)
 elif BAR:
     walnut = wood("ash", (.007, .006, .006), (.045, .034, .028), 2.6, rough=.36, coat=.3)
+elif CAFE:
+    walnut = marble()
 else:
     walnut = wood("walnut", (.06, .024, .010), (.33, .155, .066), 2.6, rough=.5, coat=.08)
 ledge_m = wood("ledge", *(((.30, .17, .08), (.56, .37, .21)) if MORNING else ((.05, .02, .009), (.26, .12, .05))), 4.)
@@ -210,6 +239,19 @@ if BAR:       # slatted walnut, the acoustic panels of a listening bar
     slat = wood("slat", (.05, .021, .010), (.24, .115, .052), 2.2, axis=(14, 14, 1), rough=.45)
     walls = [box((6, .02, 4), (0, WALL_Y + .045, .8), mat("felt", (.012, .011, .011), .95))]
     walls += [box((.034, .032, 4), (k * .05, WALL_Y + .016, .8), slat, .002, seg=2) for k in range(-26, 27)]
+elif CAFE:    # glazed by hand: no two tiles have the same green or lie quite flat, so each throws the lights elsewhere
+    import random
+    rnd, glaze = random.Random(11), []
+    for i, c in enumerate(((.016, .105, .068), (.022, .130, .084), (.012, .082, .058), (.034, .150, .092), (.018, .112, .090), (.028, .120, .066))):
+        m = mat(f"glaze{i}", c, .30, coat=.8); t, n, b, link = nodes(m); b.inputs["Coat Roughness"].default_value = .07
+        tc, no, bu = n("ShaderNodeTexCoord"), n("ShaderNodeTexNoise", Scale=26., Detail=3, Roughness=.5), n("ShaderNodeBump", Strength=.22, Distance=.0024)
+        link(tc.outputs["Object"], no.inputs["Vector"]); link(no.outputs[0], bu.inputs["Height"]); link(bu.outputs[0], b.inputs["Normal"]); link(bu.outputs[0], b.inputs["Coat Normal"])
+        glaze.append(m)
+    TILE = .104
+    walls = [box((6, .1, 4), (0, WALL_Y + .054, .8), mat("grout", (.115, .120, .105), .95))]
+    for a in range(-13, 14):
+        for c in range(-1, 11):
+            walls.append(box((TILE - .0026, .010, TILE - .0026), (a * TILE, WALL_Y + .005, (c + .5) * TILE + .012), rnd.choice(glaze), .0012, (rnd.gauss(0, .013), 0, rnd.gauss(0, .013)), 2))
 else:
     walls = [box((6, .1, 4), (0, WALL_Y + .05, .8), plaster((.80, .77, .72) if MORNING else (.62, .58, .53)))]
 
@@ -343,6 +385,21 @@ if BAR:
         lathe([(0, 0), (.036 * k, 0), (.038 * k, .003), (.038 * k, .118 * k), (.034 * k, .135 * k), (.016 * k, .158 * k), (.0135 * k, .17 * k), (.0135 * k, .212 * k), (0, .212 * k)], (x, y, 0), m)
         lathe([(.0145 * k, 0), (.0145 * k, .02), (.013 * k, .022), (0, .022)], (x, y, .205 * k), brass, 96)
         lathe([(.0384 * k, 0), (.0384 * k, .055 * k)], (x, y, .035 * k), mat("paper", (.62, .54, .40), .7))
+elif CAFE:    # cups for the next guests, and the sugar
+    china = mat("china", (.80, .77, .70), .16, coat=.8); band = mat("band", (.02, .11, .07), .2, coat=.8)
+    saucer = [(0, .0020), (.018, .0015), (.020, 0), (.023, 0), (.025, .0025), (.045, .0095), (.0505, .0125), (.0510, .0135), (.0500, .0138), (.040, .0100), (.026, .0060), (0, .0055)]
+    cup = [(0, .002), (.0165, .0015), (.0175, 0), (.0190, 0), (.0200, .0030), (.0285, .0120), (.0340, .0260), (.0362, .0440), (.0360, .0452), (.0350, .0445), (.0325, .0270), (.0265, .0135), (0, .0070)]
+    at = (.372, .275); z = 0
+    for q in range(3): lathe(saucer, (*at, z), china); z += .0062
+    z -= .0010
+    for q in range(3):
+        d = (at[0] + random.uniform(-.0015, .0015), at[1] + random.uniform(-.0015, .0015)); lathe(cup, (*d, z), china); lathe([(.0362, .0375), (.0365, .0400), (.0364, .0418)], (*d, z), band)
+        a = (-.55, 2.5, .9)[q]; w = lambda r, h: (d[0] + r * math.cos(a), d[1] + r * math.sin(a), z + h)
+        tube([w(.0345, .0385), w(.0480, .0395), w(.0510, .0280), w(.0420, .0170), w(.0310, .0185)], .0029, china); z += .0290
+    jar = (.452, .315)
+    lathe([(0, 0), (.030, 0), (.033, .003), (.033, .088), (.027, .100), (0, .100)], (*jar, 0), china)
+    for z, h in ((.066, .004), (.074, .0012)): lathe([(.0331, 0), (.0332, h / 2), (.0331, h)], (*jar, z), band)
+    lathe([(.0285, 0), (.0290, .001), (.0290, .012), (.0270, .016), (.012, .028), (.0052, .034), (.0050, .050), (.0040, .051), (.0040, .034), (0, .034)], (*jar, .0965), alu)
 else:
     def smooth(p, n=12):   # Catmull-Rom through the profile points
         q = [p[0], *p, p[-1]]
@@ -377,7 +434,7 @@ else:
 # ---------- wall wash and night ambience ----------
 for name, x in (("wl", -.62), ("wr", .62)):
     bpy.ops.mesh.primitive_plane_add(size=1, location=(x, WALL_Y - .028, -.05)); o = bpy.context.object
-    o.scale = (1.15, .02, 1); obj(o, emitter(name, (1, 1, 1), 80. if BAR else 26.), name); o.visible_camera = False
+    o.scale = (1.15, .02, 1); obj(o, emitter(name, (1, 1, 1), 80. if BAR else 55. if CAFE else 26.), name); o.visible_camera = False
 bpy.ops.mesh.primitive_plane_add(size=1, location=(-1.5, -1.9, 1.9)); o = bpy.context.object
 o.scale = (1.3, .9, 1); o.rotation_euler = Vector((1.5, 1.9, -1.8)).to_track_quat("-Z", "Y").to_euler()
 obj(o, emitter("window", (.86, .90, 1.), 7. if MORNING else 3.2 if BAR else 2.8), "room"); o.visible_camera = False
@@ -397,7 +454,7 @@ o.scale = (.5, .16, 1); o.rotation_euler = (Vector((RC.x, RC.y, RZ)) - o.locatio
 obj(o, emitter("sheen", (.95, .95, 1.), 14. if BAR else 22.), "room"); o.visible_camera = False   # rakes across the grooves
 sc.world = bpy.data.worlds.new("w"); sc.world.use_nodes = True
 sc.world.node_tree.nodes["Background"].inputs[0].default_value = (.5, .62, 1, 1)
-sc.world.node_tree.nodes["Background"].inputs[1].default_value = .35 if MORNING else .06 if BAR else .05
+sc.world.node_tree.nodes["Background"].inputs[1].default_value = .35 if MORNING else .06 if BAR else .05 if not CAFE else .09
 sc.world.lightgroup = "room"
 
 # ---------- camera ----------
@@ -436,18 +493,22 @@ else:
     crop, per_frame, switch = span(OLD), None, [[0, 0], [0, 0]]
     tip = [px((RC.x + sx * .0065, RC.y, LZ + z)) for sx, z in ((-1, .0125), (1, -.004))]
 (lx0, lz1), (lx1, lz0) = machine.lyric
+if machine.glass: pane, words = ([px(v) for v in q] for q in machine.glass)
 on_record = machine.face.inverted()
 def groove(p):           # a point in the record's own square, as clicks are measured
+    if machine.glass:    # or in the pane's
+        x, y = px(p); A = [[*((u, v, 1, 0, 0, 0) if k == 0 else (0, 0, 0, u, v, 1)), -u * q[k], -v * q[k]] for (u, v), q in zip(((0, 0), (1, 0), (1, 1), (0, 1)), pane) for k in (0, 1)]
+        u, v, w = np.linalg.inv(np.append(np.linalg.solve(A, [c for q in pane for c in q]), 1).reshape(3, 3)) @ (x, y, 1); return [u / w, v / w]
     # where the eye sees it on the record, for what stands off it
     a, b = on_record @ cam.location, on_record @ p; v = a + (b - a) * (a.z / (a.z - b.z)); return [.5 + v.x / machine.radius / 2, .5 - v.y / machine.radius / 2]
 geo = {
     "pile_crop": span(around), "pile": [flat(i, THICK) for i in range(PILE)], "pile_foot": [flat(i, 0) for i in range(PILE)],
-    "lyric": [px((x, WALL_Y, z)) for x, z in ((lx0, lz1), (lx1, lz1), (lx1, lz0), (lx0, lz0))],
+    "lyric": words if machine.glass else [px((x, WALL_Y, z)) for x, z in ((lx0, lz1), (lx1, lz1), (lx1, lz0), (lx0, lz0))],
     "spots": [[v * W // 2880 for v in r] for r in things.AROUND],
     "size": [W, H], "groups": GROUPS, "poses": machine.frames, "lead_in": machine.lead_in, "crop": crop, "per_frame": per_frame,
     "sleeve": [px(m @ Vector((sx * SZ / 2, -.0001, z * SZ))) for sx, z in ((-1, 1), (1, 1), (1, 0), (-1, 0))],
     "label": disc(machine.label), "spindle": tip, "switch": switch,
-    "hit_record": disc(machine.radius, -.0023), "beat": machine.beat, "turn": machine.turn,
+    "hit_record": pane if machine.glass else disc(machine.radius, -.0023), "beat": machine.beat, "turn": machine.turn, "glass": bool(machine.glass),
     "paths": [[groove(at(i)) for i in range(machine.lead_in, machine.frames)] for at in (machine.needle, machine.grip) if at],
     "hit_lamp": [px((LX - .1, LY, .345)), px((LX + .1, LY, .0))],
 }
@@ -470,8 +531,9 @@ def shoot(name):
     sc.render.filepath = os.path.join(OUT, name + ".exr"); bpy.ops.render.render(write_still=True)
 
 def only_objects():       # coverage against nothing, for people who keep their own wallpaper
-    for o in [desk, *walls]: o.hide_render = True
+    for o in [desk, *walls, *(o for o in sc.objects if not o.visible_camera)]: o.hide_render = True    # the glass would show the lamps behind the desk
     sc.render.film_transparent = True; c.samples = 16; c.max_bounces = 0
+    if machine.glass: c.film_transparent_glass = True; c.samples = 64; c.max_bounces = c.transmission_bounces = 12    # the wallpaper shows through
 
 def crop_to(r):          # a quarter pixel in, because Blender rounds these down and would drop a row and a column
     sc.render.use_border = sc.render.use_crop_to_border = True

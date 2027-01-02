@@ -30,12 +30,13 @@ unsafe extern "C" {}
 // ---------------------------------------------------------------- memory
 
 /// Pictures go straight to the system and back. macOS 26 keeps large freed blocks and counts them as the app's: 27 to 71 MB here.
+/// macOS 15 does the same with those from 32 KB, which the packed pictures and their coder are made of: 14 MB.
 struct Memory;
 
 #[global_allocator]
 static MEMORY: Memory = Memory;
 
-const LARGE: usize = 1 << 20;
+const LARGE: usize = 1 << 15;
 
 unsafe extern "C" {
     fn mmap(at: *mut c_void, size: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut c_void;

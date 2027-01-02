@@ -1,4 +1,4 @@
-//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar] [horn|glass|upright|club|suitcase] [paused] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [deep] [left=N] [middle=N] [front=N] [chalk=PART,PART] [at=PART] [worn] [pile=COVER,COVER] [photo=PICTURE] [line=WORDS font=FILE style=N] [view=N] [screen=WIDTHxHEIGHT]
+//! Composes a still exactly as the app would: still COVER OUT.png [morning|bar|cafe] [horn|glass|upright|club|suitcase|speaker|jukebox] [paused] [cutout] [nolamp] [noalbum] [vivid] [day=HALFHOUR] [dim=STEP] [deep] [left=N] [middle=N] [front=N] [chalk=PART,PART] [at=PART] [worn] [pile=COVER,COVER] [photo=PICTURE] [line=WORDS font=FILE style=N] [view=N] [screen=WIDTHxHEIGHT]
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use tonearm::{deck::{fit, ring, wall}, lyrics, settings::*, light::*, photo::*, room::*, scene::*, wear};
 
@@ -12,10 +12,10 @@ fn main() {
     let number = |k: &str| a.iter().find_map(|x| x.strip_prefix(k)?.parse().ok()).unwrap_or(0);
     let art = load(&a[0]);
     let pile: Vec<Art> = a.iter().filter_map(|x| x.strip_prefix("pile=")).flat_map(|x| x.split(',')).map(load).collect();
-    let player = ["classic", "horn", "glass", "upright", "club", "suitcase"].iter().position(|n| has(n)).unwrap_or(0);
+    let player = ["classic", "horn", "glass", "upright", "club", "suitcase", "speaker", "jukebox"].iter().position(|n| has(n)).unwrap_or(0);
     let p = &MACHINES[player];
     let at = a.iter().find_map(|x| x.strip_prefix("at=")?.parse().ok()).unwrap_or(0.3);
-    let look = Look { player, scene: has("morning") as usize + 2 * has("bar") as usize, lamp: !has("nolamp"), glow: if has("noalbum") { 0 } else { 2 + has("vivid") as u8 }, playing: !has("paused"), cutout: has("cutout"), day: number("day="), dim: number("dim="), deep: has("deep"), things: ["left=", "middle=", "front="].map(&number) };
+    let look = Look { player, scene: ["night", "morning", "bar", "cafe"].iter().position(|n| has(n)).unwrap_or(0), lamp: !has("nolamp"), glow: if has("noalbum") { 0 } else { 2 + has("vivid") as u8 }, playing: !has("paused"), cutout: has("cutout"), day: number("day="), dim: number("dim="), deep: has("deep"), things: ["left=", "middle=", "front="].map(&number) };
     let worn = has("worn").then(|| wear::aged(&art, (wear::LOVED, 7)));
     let photo = a.iter().find_map(|x| x.strip_prefix("photo=")).map(|p| {
         let im = image::open(p).unwrap().thumbnail(KEPT as u32, KEPT as u32).to_rgb8();

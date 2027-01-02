@@ -17,6 +17,7 @@ press() { click "$(control "$1")"; }
 pick() { click "$(option "$1" "$2")"; }
 # a real click in the middle of it
 click() {
+  for _ in 1 2 3 4; do [ "$(ui "exists $1")" = true ] && break; sleep 1; done # a slow Mac may still be drawing the room
   [ "$(ui "exists $1")" = true ] || { echo "the window has no \"$1\""; screencapture -x "dist/missing-$(basename "$0" .sh).png" || true; ui 'get {role, name, description} of UI elements'; exit 1; }
   # shellcheck disable=SC2046
   set -- $(ui "set e to $1

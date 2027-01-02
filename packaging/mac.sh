@@ -10,7 +10,7 @@ rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/tonearm" target/aarch64-apple-darwin/release/tonearm target/x86_64-apple-darwin/release/tonearm
 cp packaging/Info.plist "$app/Contents/"
 cp packaging/icon.icns "$app/Contents/Resources/"
-(cd assets && find night morning bar -name "*.jpg" | sort | COPYFILE_DISABLE=1 tar --format ustar -cf - -T -) > "$app/Contents/Resources/pictures.tar"
+(cd assets && find * -name "*.lep" | sort | COPYFILE_DISABLE=1 tar --format ustar -cf - -T -) > "$app/Contents/Resources/pictures.tar"
 # the colour of switches, unless the user has picked one for all apps
 xcrun actool packaging/Assets.xcassets --compile "$app/Contents/Resources" --platform macosx --minimum-deployment-target 13.0 --accent-color AccentColor --output-partial-info-plist "$(mktemp)" > /dev/null
 if [ -n "${SIGN:-}" ]; then
