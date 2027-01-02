@@ -4,7 +4,7 @@ A turntable for whatever you play, lit by the album's cover. In its own window a
 
 | [![Download for Windows](docs/get-windows.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm-Setup.exe) | [![Download for Mac](docs/get-mac.svg)](https://github.com/harshitpoooonia-star/tonearm/raw/downloads/Tonearm.dmg) |
 |:---:|:---:|
-| Windows 10 (1809) or 11 · 94 MB | macOS 13 or later, Apple silicon or Intel · about 85 MB |
+| Windows 10 (1809) or 11 · 94 MB | macOS 13 or later, Apple silicon or Intel · about 96 MB |
 
 ![A record playing on a walnut desk, the wall glowing in the colours of its cover, played records piled at the side](docs/night.jpg)
 
